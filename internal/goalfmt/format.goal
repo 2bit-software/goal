@@ -24,6 +24,7 @@ package goalfmt
 import (
 	"strings"
 
+	"goal/internal/ast"
 	"goal/internal/lexer"
 	"goal/internal/parser"
 	"goal/internal/token"
@@ -31,14 +32,84 @@ import (
 
 // Source formats goal source and returns the canonical form. It preserves every
 // comment and all intra-line content verbatim, normalizing only leading
-// indentation, trailing whitespace, and blank-line runs, and is idempotent. It
-// returns the parse error (and "" output) for source that does not parse — goalfmt
-// never guesses at malformed input.
+// indentation, trailing whitespace, and blank-line runs, expanding every `match`
+// block to one arm per line, and is idempotent. It returns the parse error (and ""
+// output) for source that does not parse — goalfmt never guesses at malformed input.
 func Source(src string) (string, error) {
-	if _, err := parser.ParseFile(src); err != nil {
+	file, err := parser.ParseFile(src)
+	if err != nil {
 		return "", err
 	}
-	return reindent(src), nil
+	return reindent(expandMatchArms(src, file)), nil
+}
+
+// expandMatchArms rewrites src so every `match` arm — and the closing `}` — begins a
+// fresh line, the canonical one-arm-per-line layout (the house style already used
+// throughout the corpus). It inserts only newlines, at arm/brace boundaries located
+// from the parsed AST, so the lexer token stream is unchanged (goal has no automatic
+// semicolon insertion — a newline is skipped exactly like a space) and every
+// non-whitespace byte, comments included, is emitted verbatim. reindent then supplies
+// the leading tabs. A boundary already at line start is left untouched, so the pass
+// is idempotent. src must already have parsed to file.
+func expandMatchArms(src string, file *ast.File) string {
+	inserts := map[int]bool{}
+	for _, m := range collectMatches(file) {
+		for _, arm := range m.Arms {
+			markNewline(src, arm.Pos().Offset, inserts)
+		}
+		markNewline(src, m.Rbrace.Offset, inserts)
+	}
+	if len(inserts) == 0 {
+		return src
+	}
+	var b strings.Builder
+	for i := 0; i < len(src); i++ {
+		if inserts[i] {
+			b.WriteByte('\n')
+		}
+		b.WriteByte(src[i])
+	}
+	return b.String()
+}
+
+// markNewline records that a newline must be inserted immediately before off (the
+// start of a match arm, or the match's closing brace), unless the run of spaces and
+// tabs immediately preceding off already follows a newline or the start of source —
+// in which case the boundary is already at line start and inserting again would break
+// idempotence.
+func markNewline(src string, off int, inserts map[int]bool) {
+	i := off - 1
+	for i >= 0 && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r') {
+		i--
+	}
+	if i < 0 || src[i] == '\n' {
+		return
+	}
+	inserts[off] = true
+}
+
+// collectMatches returns every *ast.MatchExpr in file, in an unspecified order
+// (offset boundaries are independent, so order does not matter to the caller).
+func collectMatches(file *ast.File) []*ast.MatchExpr {
+	var matches []*ast.MatchExpr
+	ast.Walk(matchCollector(func(n ast.Node) {
+		if m, ok := n.(*ast.MatchExpr); ok {
+			matches = append(matches, m)
+		}
+	}), file)
+	return matches
+}
+
+// matchCollector adapts a func to ast.Visitor, invoking it for every node and always
+// descending into children.
+type matchCollector func(ast.Node)
+
+func (f matchCollector) Visit(n ast.Node) ast.Visitor {
+	if n == nil {
+		return nil
+	}
+	f(n)
+	return f
 }
 
 // reindent rewrites src's leading indentation from delimiter-nesting depth, trims
