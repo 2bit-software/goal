@@ -87,6 +87,8 @@ siblings" limitation is already **fixed**; cross-package *type checking* of
 siblings with committed generated `.go` works today (`typecheck.goal:78`,
 `docs/STATUS.md:83`). It is still the wrong foundation for navigation:
 
+The two **decisive** blockers (verified in the audit):
+
 1. **Positions are line-only.** The sole goal↔Go bridge is `//line` directives —
    line-accurate, **column best-effort** (`typecheck.goal:170`, worked around in
    `diagnostics.goal:302` by spanning column→EOL). Rename needs the exact
@@ -95,11 +97,20 @@ siblings with committed generated `.go` works today (`typecheck.goal:78`,
    `match`/`derive`/`?` are rewritten; gensym invents `err`/`out`. `Defs`/`Uses`
    keys are *generated* idents, so enums/variants/sealed interfaces — the symbols
    nav most cares about — often have **no 1:1 goal identifier**.
-3. **No reverse index.** `//line` is Go→goal only; nav needs goal-cursor→symbol.
-4. **Reads committed `.go` on disk**, not editor buffers — stale mid-edit.
+
+Two lesser, contributing points (weaker than the above, kept for completeness):
+
+3. **No reverse index built in.** `//line` is Go→goal only. (`Info.Uses` *is* a
+   scannable occurrence→object map, so this is surmountable — it is the coordinate
+   and identifier problems above, not this, that are fatal.)
+4. **Imported siblings are read from committed `.go` on disk.** (The *current*
+   package's depth stage already transpiles from the open-buffer overlay
+   (`diagnostics.goal:76`), so this staleness is confined to *imported* packages —
+   still a drawback for cross-package nav, but not a whole-program one.)
 
 One line: *go/types sees a program that is no longer the goal program, at
-coordinates that don't round-trip to goal columns.*
+coordinates that don't round-trip to goal columns* — and no hybrid over the lowered
+Go recovers exact goal identifier spans for the erased/synthetic constructs.
 
 The native binder inverts all four: exact byte columns, operates on goal
 constructs directly, is bidirectional by construction, and reads open buffers.
@@ -113,7 +124,7 @@ constructs directly, is bidirectional by construction, and reads open buffers.
 
 One new shared component, four capabilities layered on it. The binder is
 **engine-neutral** and lives beside the checker so the compiler and every tool
-share it (consistent with `REWRITE-ARCHITECTURE.md` §3: "tools consume `ast` +
+share it (consistent with `docs/archive/REWRITE-ARCHITECTURE.md` §3: "tools consume `ast` +
 `sema`").
 
 ```
@@ -179,7 +190,7 @@ Placement: new file(s) in `internal/sema` (e.g. `bind.goal`) producing `Bindings
 alongside the existing `Info`. If `sema` grows unwieldy it can graduate to
 `internal/binder`, but starting in `sema` keeps resolution cohesive and lets the
 checker adopt located bindings incrementally (retiring name-keyed lookups that
-have caused comma-split bugs — `REWRITE-ARCHITECTURE.md:116`).
+have caused comma-split bugs — `docs/archive/REWRITE-ARCHITECTURE.md:116`).
 
 ### 3.2 The package index
 
@@ -246,8 +257,11 @@ basic jump needs no `go/types`. `go/types` stays a *later refinement* only for
 method-through-interface/embedding resolution, not a dependency of the jump.
 
 **Explicitly not adopted:** vendoring gopls / `golang.org/x/tools/go/packages`.
-That breaks the zero-dependency, stdlib-only constraint and is far heavier than the
-resolve-and-parse path above, which the codebase already implements minus positions.
+That breaks the **stdlib-only-analysis constraint** (the compiler's *analysis* stack
+takes no third-party deps; note `go.mod` does depend on `urfave/cli/v3`, so "zero
+third-party analysis/tooling deps" is the accurate framing, not "zero dependencies")
+and is far heavier than the resolve-and-parse path above, which the codebase already
+implements minus positions.
 
 goal↔goal always prefers the `.goal` declaration; only genuinely non-goal symbols
 take the Go jump. The rule is decided by whether the resolved `Object` has an owning
@@ -361,10 +375,22 @@ indicative; node references are grounded in `internal/ast/ast.goal`,
 `e.NamePos.Offset/Line/Col` throughout), and **every `Ident` has `NamePos`** plus a
 computed `End()`. So a declaration's range is available directly from its `*Ident`
 — no offset recomputation, no re-lexing. The binder's job is purely to *link*
-occurrence idents to declaration idents; the positions are already on both ends.
-(LSP line/char is 0-based UTF-16; conversion stays at the LSP boundary, reusing the
-existing `rangeOf`/`offsetForPosition` and the UTF-16 handling already tested in
-`internal/lsptest/utf16_test.go`.)
+occurrence idents to declaration idents; the positions are already on both ends. The
+binder works in **byte offsets** only (`Ident.End()`'s `Col` arithmetic adds byte
+length to a rune-based `Col`, and the lexer accepts Unicode identifiers, so `Col` is
+not reliable — trust `Offset`).
+
+**UTF-16 correction (was wrong in an earlier draft).** LSP positions are 0-based and
+UTF-16 by default. The nav helpers this design reuses at the boundary —
+`offsetForPosition` (`definition.goal:239`, which treats `Character` as a *byte*
+index under a "source is ASCII" assumption) and `rangeOf` (`symbols.goal`, rune-based
+`Col-1`) — are **not** UTF-16-aware. Only the *diagnostics* path is
+(`utf16Char`, `diagnostics.goal:367`), and that is all `internal/lsptest/utf16_test.go`
+covers. **Slice 1 must therefore make the inbound cursor→offset and outbound
+offset→Range conversions UTF-16-correct** (lift the diagnostics-path logic into a
+shared helper), or negotiate LSP 3.17 `positionEncoding: "utf-8"` where the client
+supports it. Until then any line containing a non-ASCII rune (a string literal with
+an emoji suffices) misresolves. This is a Slice 1 work item, not a free reuse.
 
 ### 7.2 The `Object` model
 
@@ -385,94 +411,158 @@ enum ObjKind {
 	Builtin        // predeclared (len, cap, make, true, error, int, ...)
 }
 
+// ObjID is an Object's STABLE identity — the key everything matches on. It must be
+// value-comparable and survive a package rebuild (fresh *Object pointers), because
+// cross-package references/rename compare identity across independently-built
+// packages (see §8.8, §10.2). NEVER compare Objects by pointer across a boundary.
+type ObjID struct {
+	Pkg    string   // owning package import path ("" = current/local, "builtin" = predeclared)
+	Kind   ObjKind
+	Name   string
+	Parent string   // qualified name of the enclosing Object (receiver type / enum), or ""
+}
+
 // Object is a resolved declaration: what an identifier occurrence binds to.
 type Object struct {
-	Name      string
-	Kind      ObjKind
-	Pkg       string      // import path of the owning package; "" = current pkg or builtin
+	ID        ObjID
+	Pkg       string      // = ID.Pkg, for convenience
+	Kind      ObjKind     // = ID.Kind
+	Name      string      // = ID.Name
 	File      string      // declaring file (cleaned path); "" for builtins
-	DeclName  *ast.Ident  // the declaring identifier (carries NamePos/End)
-	Parent    *Object     // enclosing Object: a Variant's Enum, a Field's TypeName/Enum, a Method's receiver type; or nil
+	DeclName  *ast.Ident  // the declaring identifier (carries NamePos/End); nil for builtins/foreign-Go
+	Parent    *Object     // in-package enclosing Object (a Variant's Enum, a Method's/Field's owner type); or nil
+	Exported  bool        // derived from Name's first rune (Go rule); gates cross-package lookup (§8.6)
 }
 ```
 
-`DeclName` (not a copied `Range`) keeps the binder honest: the range is always the
-live identifier's, and `Parent` gives go-to-implementation and member queries their
-structure for free (Slice 4 reads `Enum → Variants`, `Sealed → implementors`).
-`Pkg` is populated now (`""` for local) so **Slice 2 is a data-source swap, not a
-model change** — cross-package resolution fills `Pkg`/`File` from the imported
-package's index and nothing above it changes.
+Rules the model must hold, per the audit:
+
+- **Identity is `ObjID`, not the pointer.** Within one build, pointer equality is a
+  fast path; across packages or across a rebuild, match on `ID`. This closes the
+  §8.8/§10.2 contradiction where a rebuilt `P` would strand stale `*Object`s in an
+  importer's occurrence tables. Adding this later would be an Object-model change —
+  so it is in the Slice 1 model now.
+- **`Parent` carries structure, not scope.** Methods, variants, and fields are **not**
+  package-scope names (see §7.4): a method `String` hangs off its receiver
+  `TypeName` via `Parent`; a variant `Pending` hangs off its `Enum`. They are
+  reachable through their owner, never as bare `Decls` entries — otherwise a bare
+  local `Pending` would falsely resolve to the variant.
+- **`DeclName`** (not a copied `Range`) keeps the range tied to the live identifier;
+  it is `nil` for builtins and for foreign-Go symbols resolved by the Slice 4 jump
+  (whose position lives in a Go `token.FileSet`, not a goal `Ident`).
+- **`Pkg`/`File` populated now** (`""`/local) so **Slice 2 is a data-source swap, not
+  a model change**.
 
 ### 7.3 The `Scope` tree and what opens a scope
 
 ```go
 type Scope struct {
 	Parent  *Scope
-	Objects map[string]*Object   // name ▸ Object declared directly in this scope
+	Objects map[string]*Object   // value namespace: name ▸ Object
+	Labels  map[string]*Object   // SEPARATE namespace for statement labels (Go rule)
 }
 ```
+
+Labels occupy their own namespace (a `loop:` label does not collide with a `loop`
+variable), so they get a distinct map, resolved only from `BranchStmt.Label`
+(`goal_stmt`/`ast.goal:865`) against the enclosing function.
 
 Scope nesting, each grounded in a real node:
 
 | Scope | Opened by | Declares |
 |---|---|---|
 | Universe | synthetic | builtins / predeclared identifiers |
-| Package | the package (all files' `File.Decls` merged) | funcs, methods, types, enums+variants, sealed, package var/const |
+| Package | the package (all files' `File.Decls` merged) | funcs, **types** (incl. enums/sealed), package var/const — **not** methods/variants (those hang off their owner via `Parent`, §7.4) |
 | File | each `ast.File` | `ImportSpec` names (file-scoped, per Go) |
-| Function | `FuncDecl` / `FuncLit` | `Recv` names, `FuncType.TypeParams`, `Params`, `Results` |
+| Type-params | `TypeSpec.TypeParams` (`ast.goal:253`) | `type Pair[K, V] …` — K/V over the spec's type expression |
+| Function | `FuncDecl` / `FuncLit` | `Recv` names; **receiver type params** (`func (b Box[T])` declares `T` from the receiver type expr, *not* `FuncType.TypeParams`); `FuncType.TypeParams`; `Params`; `Results` |
 | Block | `BlockStmt` | `DeclStmt` vars/consts/types, `AssignStmt`(DEFINE) LHS |
 | Control-init | `IfStmt.Init`, `ForStmt.Init`, `SwitchStmt.Init`, `TypeSwitchStmt.Init` | init-statement `:=` bindings, scoped to the stmt + its body |
 | Range | `RangeStmt` (Tok == DEFINE) | `Key`, `Value` bound in the body scope |
 | Type-switch | `TypeSwitchStmt.Assign` | the `v := x.(type)` binding, re-typed per clause |
 | Case | `CaseClause` / `CommClause` | clause-local declarations |
 | Match-arm | `MatchArm` | `VariantPattern.Binding`, `TypePattern.Binding` — scoped to that arm's `Body` |
+| Label | per-function | `LabeledStmt.Label` (separate `Labels` namespace) |
 
-The match-arm row is the goal-specific one: a pattern's `Binding *Ident`
-(`goal_expr.goal:69,117`) declares a `Var` visible only inside that arm's `Body`.
+Two goal/Go-specific notes:
+- **Match-arm bindings** — a pattern's `Binding *Ident` (`goal_expr.goal:69,117`)
+  declares a `Var` visible only inside that arm's `Body`.
+- **Receiver type params** are declared by the receiver *type expression*
+  (`(b *Box[T])`), a case Go's own binder handles specially; the walk must read `T`
+  from `Recv`, not from `FuncType.TypeParams`.
 
 ### 7.4 The binder algorithm (per package)
 
 Two passes over the package's parsed files, so forward references resolve (a call to
 a function declared later, an enum used before its `enum` line):
 
-**Pass 1 — declare.** Walk every file's top-level `File.Decls`; for each, add an
-`Object` to the **Package** scope: `FuncDecl.Name` (Func/Method), `TypeSpec.Name`
-(TypeName), `EnumDecl.Name` + each `Variant.Name` (Enum + Variants, `Parent` = the
-enum), `SealedInterfaceDecl.Name` (Sealed), `GenDecl(VAR/CONST)` `ValueSpec.Names`.
-Add each file's `ImportSpec` names to that **File** scope. This is today's
-`buildDeclIndex` (`definition.goal:68`) generalized from one file to the package and
-from a `Range` map to `Object`s.
+**Pass 1 — declare.** Walk every file's top-level `File.Decls` and populate the
+**Package** scope with *only genuine package-scope names*: `FuncDecl.Name` where
+`Recv == nil` (Func), `TypeSpec.Name` (TypeName), `EnumDecl.Name` (Enum),
+`SealedInterfaceDecl.Name` (Sealed), `GenDecl(VAR/CONST)` `ValueSpec.Names`. In the
+**same pass**, attach the non-package-scope members via `Parent`:
+
+- a `FuncDecl` with `Recv != nil` → a `Method` `Object` hung off its receiver
+  `TypeName` (keyed by `(receiver, name)`), **not** placed in `Decls`. Two `String`
+  methods on different receivers no longer collide, and a bare `String` cannot
+  falsely resolve to one.
+- each `Variant.Name` → a `Variant` `Object` hung off its `Enum` via `Parent`, reached
+  only through `Enum.Variant` selectors or (contextually) inside a match arm — never
+  as a bare `Decls` entry.
+- struct/payload `Field`s → hung off their owning `TypeName`/`Enum`.
+
+`init` functions (multiple `func init()` are legal) and blank `_` declarations are
+**not** keyed by name — record them in a side list so a name-keyed `Decls` map never
+has to hold duplicates or the blank identifier. This generalizes today's
+`buildDeclIndex` (`definition.goal:68`) from one file to the package and from a
+`Range` map to `Object`s.
 
 **Pass 2 — resolve.** Walk each file's decls and bodies with a scope stack
-(push/pop per §7.3). Declare locals as encountered (params at function entry, `:=`
-LHS at the statement, pattern bindings at the arm). For every identifier:
+(push/pop per §7.3). Declaration order matters: **resolve a statement's RHS before
+declaring its LHS**, so `x := x` binds the RHS to the outer `x`, not to itself;
+params bind at function entry, pattern bindings at the arm. For every identifier:
 
 - **Bare `*Ident` in value/type position** → look up the scope chain → `Object`;
   record in `Uses[ident]`. Unresolved ⇒ leave absent (best-effort, matches today).
+- **Bare variant pattern in a match arm** (`Pending =>`, the spec's canonical form,
+  where `VariantPattern.Enum == nil`, `goal_expr.goal:66`) → resolving the tag needs
+  the **subject's** enum type, i.e. `typeOf(MatchExpr.Subject)` — a Slice 2 step.
+  **In Slice 1 a bare-tag pattern is left unresolved** (the qualified `Enum.Variant`
+  pattern resolves fine). Named explicitly so the flagship `match` construct's
+  partial coverage in Slice 1 is not mistaken for a bug.
 - **`SelectorExpr{X, Sel}`** →
-  - `X` resolves to an `ImportName` ⇒ `pkg.Sym` — **deferred to Slice 2** (record as
-    a pending foreign selector; resolves once the import index exists).
-  - `X` resolves to an `Enum` (or `VariantLit.Enum`/`VariantPattern.Enum` is an
-    enum) ⇒ resolve `Sel`/`Variant` against that enum's variant set.
-  - `X` is a value whose type is a locally-declared struct ⇒ resolve `Sel` against
-    that type's fields/methods. **Bounded:** this needs the *type of `X`*, i.e. a
-    light "type-of-expression" step. Slice 1 covers the cases where the type is
-    syntactically present (a `CompositeLit{Type: Point}` key resolves against
-    `Point`'s fields; a receiver's own fields inside a method); arbitrary
-    `someExpr.field` where the type must be inferred is **explicitly out of Slice 1**
-    and folds into the type work alongside Slice 2. Left unresolved, not wrong.
+  - `X` resolves to an `ImportName` ⇒ `pkg.Sym` — **deferred to Slice 2**.
+  - `X` resolves to an `Enum` ⇒ resolve `Sel` against that enum's variant set (via
+    `Parent`).
+  - `X` is a value whose type is **syntactically evident** ⇒ resolve `Sel` against
+    that type's fields/methods. Slice 1 covers only the evident cases (a
+    `CompositeLit{Type: Point}` key against `Point`'s fields; a method's own receiver
+    fields). Arbitrary `someExpr.field`/`.method` needing inference is the bounded
+    `typeOf` step (§8.5), **explicitly out of Slice 1**. Left unresolved, not wrong.
 
-Output per package:
+**Method-call go-to-def (regression guard, B6).** Today `x.Foo()` resolves by *name*
+(`refFunc(fun.Sel)`, `definition.goal:139`) — imprecise but useful. The binder leaves
+`value.method` unresolved until §8.5, so a naive switch **regresses** this. Slice 1
+therefore keeps a **name-keyed method fallback**: when a `Sel` in call position
+matches exactly one package method name, offer it as a *definition* result, tagged
+best-effort. This fallback is **never** used for references or rename (which require
+exact resolution, §7.5). So "the binder is a superset of today" holds for definition
+without the fallback being trusted for edits.
+
+Output per package (occurrences carry their file, since `ast.File` has no filename
+and `token.Pos` no file — references/rename and range-building both need it):
 
 ```go
 type Bindings struct {
-	Pkg   string                    // import path ("" for the main/local package)
-	Files []string                  // member file paths
-	Decls map[string]*Object        // package-scope name ▸ Object
-	Uses  map[*ast.Ident]*Object    // every resolved occurrence ▸ its Object
-	Defs  map[*ast.Ident]*Object    // declaring idents ▸ their Object
-	// occ index for reverse lookup, built from Uses+Defs:
-	Occurrences map[*Object][]*ast.Ident
+	Pkg     string                       // import path ("" for the main/local package)
+	Files   []string                     // member file paths
+	Texts   map[string]string            // file path ▸ source text (for building Ranges)
+	Decls   map[string]*Object           // package-scope names ONLY (no methods/variants)
+	Members map[ObjID][]*Object          // owner ObjID ▸ its methods/variants/fields
+	Uses    map[*ast.Ident]*Object       // every resolved occurrence ▸ its Object
+	Defs    map[*ast.Ident]*Object       // declaring idents ▸ their Object
+	// reverse index for references/rename, matched by stable ObjID (§7.2), with file:
+	Occurrences map[ObjID][]Occurrence    // Occurrence = {file string; ident *ast.Ident}
 }
 ```
 
@@ -482,19 +572,33 @@ Given a cursor `(uri, line, char)` → byte offset (existing `offsetForPosition`
 find the `*ast.Ident` whose `[Pos().Offset, End().Offset)` covers it (a positional
 walk, or a precomputed sorted occurrence list):
 
-- **definition** → `obj := Uses[ident]` (or `Defs[ident]` if the cursor is on the
-  declaration) → `Location{URI: fileURI(obj.File), Range: rangeOf(obj.DeclName)}`.
-  Within Slice 1 `obj.File` may be a **sibling file** in the same package — that is
-  the cross-file win.
-- **references** → resolve `ident → obj` → `Occurrences[obj]` → `[]Location`
+- **definition** → `obj := Uses[ident]` (or `Defs[ident]`) →
+  `Location{URI: fileURI(obj.File), Range: rangeOf(obj.DeclName)}`. `obj.File` may be a
+  **sibling file** in the same package — the cross-file win.
+- **references** → resolve `ident → obj` → `Occurrences[obj.ID]` → `[]Location`
   (respecting `IncludeDeclaration`).
-- **rename** → same occurrence set, grouped by file into per-file
-  `TextDocumentEdit`s → one multi-file `WorkspaceEdit` (validate `isIdent`, reuse
-  `references.goal:283`). This replaces today's single-document rename.
-- **hover** → `obj.Kind` + signature rebuilt from the decl node (precise, replaces
-  the current name-matched hover).
-- **documentSymbol** → re-expressed over `Defs` filtered to the file (optional; the
-  existing implementation can stand).
+- **rename** — **gated by resolution completeness (B1).** An incomplete occurrence
+  set does not produce a *safe partial* like definition does; it produces a **broken
+  program** (renaming a field but missing the `p.X` uses whose receiver type wasn't
+  evident). So rename is offered **only for `ObjKind`s whose resolution is provably
+  total** in the current slice: package-level `Func`/`TypeName`/`Enum`/`Sealed`,
+  `Var`/`Const`/`Param` locals, and `Label`. For `Field`, `Method`, and `Variant`,
+  rename is **refused with a clear message** (or gated behind explicit confirmation)
+  until resolution for that symbol is provably complete — never silently partial. The
+  same occurrence set as references, grouped into per-file edits (validate `isIdent`,
+  reuse `references.goal:283`), returned as one `WorkspaceEdit`.
+  - **Protocol (B9):** multi-file rename edits sibling files that may not be open, so
+    it must use `OptionalVersionedTextDocumentIdentifier` (null version) for those —
+    `versionedTextDocumentIdentifier.Version` is a non-optional `int` today
+    (`protocol.goal:294`) and needs an optional-version variant. Honor the client's
+    `workspace.workspaceEdit.documentChanges` capability. This is Slice 1 protocol
+    work, not an afterthought.
+- **prepareRename** (new, cheap) → clients probe rename validity before prompting;
+  answer from the same gate so a refused kind never shows a rename box.
+- **hover** → `obj.Kind` + signature rebuilt from the decl node.
+- **documentHighlight** (new, cheap once `Occurrences` exists) → same-file subset of
+  the occurrence set.
+- **documentSymbol** → re-expressed over `Defs` filtered to the file (optional).
 
 ### 7.6 Server integration
 
@@ -502,7 +606,8 @@ Add a **package-bindings cache** on `Server`:
 
 ```go
 type pkgBindings struct {
-	versions map[string]int      // file path ▸ doc version used to build
+	versions map[string]int      // OPEN file path ▸ doc version used to build
+	stamps   map[string]int64    // DISK file path ▸ mtime (or content hash) used to build
 	bindings *sema.Bindings
 }
 // keyed by package directory:
@@ -511,12 +616,19 @@ bindingsCache map[string]*pkgBindings   // guarded by a mutex
 
 - On a nav request for `uri`: `dir := filepath.Dir(path)`; assemble the package file
   set with the existing overlay (`mergePackageView`, `diagnostics.goal:200`) so open
-  buffers win over disk; if the cache entry's `versions` match, reuse; else re-bind
-  the package and store. Building one package is cheap (one directory), so Slice 1
-  needs no finer invalidation — that arrives in Slice 3.
-- Serialize builds under a mutex; queries read an immutable `*Bindings` snapshot.
-  This mirrors the existing `analysisMu` discipline for diagnostics
-  (`server.goal:56`).
+  buffers win over disk. Reuse the cache **only if both** the open-buffer `versions`
+  **and** the disk-file `stamps` still match; else re-bind and store.
+- **Disk-change invalidation (B8):** the version cache tracks only open buffers, so a
+  sibling changed on disk (git checkout, `goal fmt`, codegen) would otherwise never
+  invalidate. Either stamp disk-sourced members by mtime/content-hash (above), or —
+  simplest and matching the diagnostics path — **re-read the directory per nav
+  request** (diagnostics already re-reads disk every compile, so this is proven cheap
+  for one package).
+- Serialize builds under a mutex; queries read an immutable `*Bindings` snapshot,
+  mirroring `analysisMu` (`server.goal:56`). Note the current request loop is
+  single-threaded (`server.goal:104`); a slow bind blocks other requests — acceptable
+  for one package in Slice 1, but see §10.7 (cancellation) once Slice 3 adds
+  module-wide operations.
 
 ### 7.7 Test strategy
 
@@ -528,22 +640,28 @@ bindingsCache map[string]*pkgBindings   // guarded by a mutex
   injected multi-file `dirReader` (no disk, no `go` toolchain), `didOpen` the files,
   and assert `definition`/`references`/`rename` payloads — including a definition
   that lands in a **sibling file** and a rename that edits **two files**.
-- Keep the existing single-file nav tests green through the switchover (the new
-  binder must be a superset), then delete the ad-hoc `declIndex`/`refVisitor` once
-  the binder subsumes them.
+- Keep the existing single-file nav tests green through the switchover — the binder
+  is a **definition** superset (with the §7.4 method fallback), though `value.method`
+  is best-effort until §8.5. Delete the ad-hoc `declIndex`/`refVisitor` only once the
+  binder subsumes them. Add UTF-16 cases (a non-ASCII line) to the nav suite, since
+  §7.1 makes that a Slice 1 correctness item.
 
 ### 7.8 Slice 1 scope boundary (explicit)
 
-**In:** one package, all files; locals, params, shadowing; funcs/types/enums/
-variants/sealed/package vars; struct-literal type names and their keys; match-arm
-pattern bindings; within-package cross-file definition/references/rename (multi-file
-`WorkspaceEdit`); `Object.Pkg` populated so Slice 2 slots in.
+**In:** one package, all files; locals, params, shadowing (incl. `x := x`); type
+params + receiver type params; labels (separate namespace); package-scope
+funcs/types/enums/sealed/vars; **qualified** `Enum.Variant`; struct-literal type
+names and their keys; match-arm *binding* variables; within-package cross-file
+definition/references; **gated** rename (§7.5); UTF-16-correct positions;
+`Object.ID`/`Pkg` populated so Slices 2–3 slot in.
 
-**Out (named so they are not mistaken for bugs):** `pkg.Sym` cross-package
-resolution (Slice 2); arbitrary `value.field`/`value.method` where the receiver type
-must be inferred (the bounded type-of step, with Slice 2's type work);
-go-to-implementation (Slice 4); the non-goal Go jump (Slice 4). All of these degrade
-to "unresolved / no result," never to a wrong jump.
+**Out (named so they are not mistaken for bugs):** bare-tag match patterns (need
+`typeOf(Subject)`, Slice 2); `pkg.Sym` cross-package resolution (Slice 2); arbitrary
+`value.field`/`value.method` needing inference (bounded `typeOf`, Slice 2 — only a
+best-effort method-name fallback for *definition* in Slice 1); rename of
+`Field`/`Method`/`Variant` (refused until resolution is total); go-to-implementation
+and the Go jump (Slice 4). Reads degrade to "no result"; **rename degrades to
+"refused," never to a partial edit.**
 
 ---
 
@@ -601,12 +719,14 @@ The file-scope `ImportName` object carries its import path. Resolution of
 
 1. `dir, local, _ := module.DirFor(P)`.
 2. If `local` and the dir holds `.goal` files → build that package's `Bindings`
-   (§8.4); `obj := imported.Decls[Sel.Name]`; require `obj.Exported` (§8.6) →
-   `Object{Pkg: P, File: obj.File, DeclName: obj.DeclName}`. **This is the jump into
-   the imported `.goal` source.**
+   (§8.4); `obj := imported.Decls[Sel.Name]`; require `obj.Exported` (§8.6). The
+   returned Object carries the imported symbol's `ID` (`ID.Pkg == P`), `File`, and
+   `DeclName` — cross-package matches use `ID`, never the pointer (§7.2). **This is
+   the jump into the imported `.goal` source.**
 3. Selector chains resolve left-to-right on the same machinery:
-   `pkg.Enum.Variant` (imported enum → its variant, via `Object.Parent`),
-   `pkg.Type` then a further `.Method`/`.Field` (via the type-of step, §8.5).
+   `pkg.Enum.Variant` (imported enum → its variant, via `imported.Members[enum.ID]`),
+   `pkg.Type` then a further `.Method`/`.Field` (via `Members` + the type-of step,
+   §8.5). Cross-package member visibility still requires `Exported`.
 4. If `P` is **not** module-local, or the dir has no `.goal` (an external/Go
    package) → hand off to the Slice 4 non-goal Go jump (§3.5). Slice 2's precise
    win is **module-local goal imports**; Go/stdlib is Slice 4.
@@ -645,18 +765,28 @@ Slice 2 adds a deliberately shallow `typeOf`:
 func (b *binder) typeOf(x ast.Expr, scope *Scope) (*Object, bool)
 ```
 
-Cases it handles (each syntactically evident — no flow analysis):
+The boundary is definable, but **only if written as an explicit case list with
+tests** — otherwise it creeps toward full inference. Cases it **resolves** (each
+syntactically evident, no flow analysis):
 - an `Ident` bound to a `Var`/`Param`/`Field` whose declaration has an explicit
-  `Type` expression → resolve that type name to its `Object`;
-- a `:=` whose RHS is a `CompositeLit` → the literal's `Type`;
-- a `:=` whose RHS is a `CallExpr` to a function/method with a known result type →
-  that result type (read from the callee `Object`'s signature);
-- the receiver inside a method body → the receiver's `TypeName` `Object`.
+  `Type` expression → that type name's `Object` (chase `type A = B` aliases and
+  `type M Point` named-of-named to the underlying type for member lookup);
+- a `:=` whose RHS is a `CompositeLit`, or `&CompositeLit` (a `UnaryExpr`/`StarExpr`
+  wrapping it, e.g. `x := &Point{}`) → the literal's `Type`;
+- a `:=` whose RHS is a `CallExpr` to a func/method with a **single** known result →
+  that result type; a **conversion** `T(x)` (callee resolves to a `TypeName`) → `T`;
+- the receiver inside a method body → the receiver's `TypeName`.
 
-Everything else (a value whose type needs real inference, an interface value's
-dynamic type) → `false`, and the selector is left unresolved. This unblocks the
-common `p.X` / `p.Method()` cases **both** within a package (the §7 deferral) and
-across one (`imported.Value.Method`), while staying honest about what it can't see.
+Cases it **explicitly refuses** (returns `false` → selector unresolved, and — per B1
+— rename of the selector target refused, never partial): multi-value `a, b := f()`
+(result-index mapping), interface-typed receivers resolved to a dynamic type, and any
+value whose type needs real inference. Resolving an interface value's *static* method
+to the interface's method decl is fine for **definition** but **must not** drive
+rename (folds into the B1 gate).
+
+Note this introduces a **third** type representation alongside sema's type-*strings*
+and go/types (§8.4). That coexistence is acceptable, but design the binder's type
+objects so they can later subsume `sema.FuncSig`/`Field` rather than forking a fourth.
 
 ### 8.6 Visibility
 
@@ -682,19 +812,32 @@ visibility.
 
 ### 8.8 Freshness & caching across packages
 
-The bindings cache now holds the current package **and** imported packages, all
-keyed by dir:
-- An imported package that is **open** in the editor: its `Bindings` invalidate on
-  `didChange` to any of its files, via the same version check as Slice 1 — and a
-  change there should invalidate *importers'* cached resolutions too. For Slice 2
-  (pull-based, no reverse graph) the cheap correct move is to **not cache resolved
-  cross-package `Object`s** beyond the target package's own `Bindings`; each query
-  re-looks-up through the (cached) imported `Bindings`, so a rebuild of the imported
-  package is picked up on the next query with no importer-side invalidation. Precise
-  reverse invalidation arrives with the Slice 3 graph.
-- An imported package that is **on disk only**: read once, cache by dir; a coarse
-  invalidation (e.g. on `didSave` anywhere under the module, or mtime check) is
-  enough — it is not being edited in-session.
+The bindings cache now holds the current package **and** imported packages, keyed by
+dir. Two correctness rules the audit forced:
+
+- **Match by `ObjID`, never by pointer (B2).** A rebuild of package `P` allocates
+  fresh `*Object`s. Any place that compares "is this the same symbol?" across a
+  package boundary or across a rebuild — references, rename, the `Occurrences` index
+  (§7.4) — compares `Object.ID`, the stable value key. This is why identity lives in
+  the Slice 1 model, not bolted on here. It means the earlier draft's "don't cache
+  resolved cross-package Objects" is unnecessary: caching a resolved Object is safe
+  because it is re-*matched* by `ID`, and a rebuilt `P` simply produces Objects with
+  the same `ID`s.
+- **Pin a per-query snapshot (B2, race).** Binds run on debounce/timer goroutines
+  while requests run on the main loop. A single reference/rename query must resolve
+  the cursor symbol **and** scan candidate packages against **one** immutable
+  snapshot of each consulted package's `Bindings`. Grab the snapshot pointers under
+  the cache mutex once at the start of the query; do not re-fetch mid-scan, or the
+  cursor-side and scan-side could see different builds and split identity.
+
+Invalidation:
+- An imported package **open** in the editor invalidates on `didChange` (version
+  check, Slice 1). Importers need no push-invalidation: a reference query re-scans
+  live through the (freshly rebuilt) imported `Bindings` and matches by `ID`.
+- An imported package **on disk only**: read once, cache by dir with an mtime/hash
+  stamp (§7.6); the server receives no `didSave` for files it hasn't opened, so a
+  coarse mtime check — not a `didSave` hook — is the correct trigger. Watched-file
+  events (Slice 3) make this precise.
 
 ### 8.9 Slice 2 scope boundary (explicit)
 
@@ -720,15 +863,15 @@ already produce. Neither depends on Slice 3.
 
 `textDocument/implementation` maps to goal's closed-hierarchy constructs:
 
-| Cursor on | Returns |
-|---|---|
-| a **sealed interface** name | every type declaring `implements ThatInterface` (its implementors) |
-| an **enum** name | its variants (the enum's "implementations") |
-| a **struct** with an `implements` clause | the interface(s) it implements (the inverse jump) |
-| a **regular (non-sealed) interface** name | implementors found in-workspace — **best-effort** (see §9.3) |
+| Cursor on | Returns | Scope |
+|---|---|---|
+| an **enum** name | its variants (the enum's "implementations") | **local & precise** — variants are declared inside the `EnumDecl` |
+| a **struct** with an `implements` clause | the interface(s) it implements (inverse jump) | **local** — read off the struct |
+| a **sealed interface** name | every type declaring `implements ThatInterface` | **module-wide** (see §9.3) — needs the Slice 3 graph for completeness |
+| a **regular (non-sealed) interface** name | implementors in the module | **module-wide, best-effort** — needs Slice 3 |
 
-The sealed and enum rows are the precise, high-value ones; goal's whole design is
-built on those being closed and enumerable.
+The **enum** row is the precise, fully-local one; the sealed/regular-interface rows
+are module-scoped (§9.3) and reach full completeness only with Slice 3's graph.
 
 ### 9.2 The located `implements` relation
 
@@ -737,30 +880,44 @@ The binder already visits `StructType.Implements` (`ImplementsClause`, used toda
 located relation built during Pass 2:
 
 ```go
-// on Bindings:
-Implementors map[*Object][]*Object   // interface/enum Object ▸ implementor/variant Objects
-Implements   map[*Object][]*Object   // struct Object ▸ interfaces it declares implements
+// on Bindings (keyed by stable ObjID, not pointer — §7.2/B2):
+Implementors map[ObjID][]*Object   // interface/enum ▸ implementor/variant Objects
+Implements   map[ObjID][]*Object   // struct ▸ interfaces it declares implements
 ```
 
 Both sides store located `Object`s (so the result is a real jump target), derived by
 pairing the existing name-list data (`info.SealedImpls`, already cascaded up nested
 sealed hierarchies by `cascadeSealedImpls`, `resolve.goal:119`) with the `TypeName`
-`Object`s in the package. Enum→variant is just the inverse of `Variant.Parent` from
-§7.2 — no new scan.
+`Object`s. Enum→variant is the inverse of the enum's `Members` (§7.4) — no new scan,
+and fully local. The sealed-interface relation is only *complete* at module scope
+(§9.3): a package's `Bindings` holds the implementors declared **in that package**;
+Slice 3 unions across the module.
 
-### 9.3 sealed vs. regular interface (a correctness win goal gives us)
+### 9.3 sealed scope: module-wide (corrected)
 
-A **sealed** interface's implementors are, by language rule, **closed to its
-declaring package** (spec §soundness: a consumer cannot add a variant/implementor).
-So go-to-implementation on a sealed interface is **precise and fully local** — it
-needs only the declaring package's `Bindings`, no workspace scan, and it can never be
-incomplete. This is a real advantage over Go, where `implementation` must scan the
-world.
+An earlier draft claimed a sealed interface's implementors are closed to its
+*declaring package*. **That contradicts the spec** — the language spec says the
+declaring **module** owns the implementor set (spec §2.1: "the declaring module owns
+the full set"; §2.6: "compiler gathers all implementors in the module"). The
+soundness rule (a *consumer* cannot add a variant) is about closure against
+downstream modules, not package confinement. And today's checker does **not** reject
+a cross-package `implements pkg.Sealed`: `CheckImplements` *defers* any qualified
+interface with a warning (`implements.goal:72`), so the violation would only surface
+at `go build`. So package-closure is neither the spec's rule nor an enforced
+invariant. **Decision: sealed is module-wide** (matches the spec).
 
-A **regular** interface (an ordinary Go-style `interface{...}`) can be implemented
-anywhere. Slice 4 answers it **best-effort** from packages already loaded (the
-current package + imported ones), and marks full-workspace completeness as dependent
-on the Slice 3 reverse graph. Never wrong, possibly partial — and the doc says so.
+Consequence for go-to-implementation:
+- **Enum → variants** stays local and precise (variants live in the `EnumDecl`).
+- **Sealed interface → implementors** is **module-scoped**: complete only with the
+  Slice 3 reverse-import graph. Within Slice 4 alone it is **best-effort** from
+  packages already loaded (the current + imported ones), same as a regular interface.
+- **Regular interface** — likewise module-wide, best-effort in Slice 4, complete in
+  Slice 3.
+
+So Slice 4 ships enum implementation as precise, and sealed/regular-interface
+implementation as best-effort; Slice 3 (§10.6) closes both to module completeness.
+Still never wrong — only, until Slice 3, possibly incomplete, and the response should
+not claim exhaustiveness it can't guarantee.
 
 ### 9.4 Request handlers
 
@@ -796,11 +953,16 @@ already places on disk. This is also the path for the sign-off decision "also ju
 into generated Go": an external goal package with no `.goal` on disk resolves through
 its generated `.go` by exactly this route.
 
-Two honest caveats: (a) the jump needs the target source present — stdlib always is
-(GOROOT), third-party needs `go mod download` to have populated the cache; absent
-that, it degrades to "no result." (b) Go has no overloading, so name lookup is
-unambiguous; `go/types` would only be needed for method-set-through-embedding
-resolution, which is a later refinement, not part of the basic jump.
+Honest caveats: (a) the jump needs the target source present — stdlib always is
+(GOROOT; a `-nosrc` distro install degrades to "no result"), third-party needs
+`go mod download` to have populated the cache. (b) Go has no overloading, so name
+lookup is unambiguous; `go/types` would only be needed for
+method-set-through-embedding, a later refinement. (c) **Build tags:** parsing *all*
+`.go` files in the dir can surface a symbol defined per-platform in the wrong
+platform's file — a *plausible-but-wrong* jump. Mitigate with deterministic file
+ordering (prefer the current GOOS/GOARCH via a minimal `//go:build`/name-suffix
+filter); full constraint evaluation is out of scope. cgo and generics parse fine with
+stdlib `go/parser`.
 
 ### 9.6 Capability registration
 
@@ -812,23 +974,25 @@ existing definition/references/rename wiring.
 ### 9.7 Freshness
 
 - The `Implementors`/`Implements` relations rebuild with their package's `Bindings`
-  (same version-keyed cache as Slices 1–2) — sealed completeness is automatic
-  because it is package-local.
+  (same cache as Slices 1–2). **Enum** implementation is complete per-package; the
+  **sealed/regular-interface** relations are per-package fragments unioned across the
+  module only in Slice 3, so Slice 4 must present them as best-effort.
 - The Go-jump parses the target Go package lazily and caches it by directory; GOROOT
   / cache contents are effectively immutable during a session, so no invalidation is
   needed beyond process lifetime.
 
 ### 9.8 Slice 4 scope boundary (explicit)
 
-**In:** go-to-implementation for sealed interfaces (precise, local) and enums;
-struct→interface inverse; regular-interface implementors best-effort from loaded
-packages; the Go jump into stdlib/third-party/external-generated Go via
-`go/parser`+positions; optional `typeDefinition`.
+**In:** go-to-implementation for **enums** (precise, local); struct→interface
+inverse; **sealed/regular-interface** implementors **best-effort** from loaded
+packages (module completeness deferred to Slice 3, §9.3); the Go jump into
+stdlib/third-party/external-generated Go via `go/parser`+positions (with
+current-platform file filtering); optional `typeDefinition`.
 
-**Out:** full-workspace completeness for regular-interface implementation (Slice 3
-reverse graph); method-set-through-embedding resolution into Go (the `go/types`
-refinement); jumping into a target whose Go source is not on disk (degrades to no
-result). None produces a wrong jump.
+**Out:** module-complete sealed/regular-interface implementation (Slice 3 reverse
+graph); method-set-through-embedding into Go (the `go/types` refinement); jumping into
+a target whose Go source is not on disk (degrades to no result). Nothing produces a
+wrong jump; incomplete implementation results must not be presented as exhaustive.
 
 ---
 
@@ -839,7 +1003,7 @@ file's imports. References and rename need the opposite direction — *who refer
 this symbol* — which requires knowing every **importer** of the declaring package.
 That is the reverse import graph, and it is the whole of Slice 3.
 
-### 11.1 The reverse import graph
+### 10.1 The reverse import graph
 
 A module-scoped graph of packages:
 
@@ -860,103 +1024,104 @@ type ImportGraph struct {
   Import-spec extraction over a whole module is inexpensive; full `Bindings` are
   still built lazily per §8.2.
 - **Scope:** one module (the `go.mod` from §8.1). Multi-module / `go.work`
-  workspaces are out (§11.8).
+  workspaces are out (§10.8). `replace` directives are honored only via the `go list`
+  fallback in `Module.DirFor` (§8.1).
 
-### 11.2 Cross-package references
+### 10.2 Cross-package references
 
-To list all references to an exported symbol `S` declared in package `P`:
+To list all references to an exported symbol `S` declared in package `P` (with stable
+identity `S.ID`, §7.2):
 
-1. **Local:** `P`'s own `Bindings.Occurrences[S]` (Slice 1).
-2. **Importers:** for each `Q` in `graph.Reverse[P]`, build `Q`'s `Bindings` (Slice
-   2 resolution makes `Q`'s `alias.S` selectors resolve to the *same* `Object` `S`),
-   and collect the occurrences whose resolved `Object == S`.
-3. Union → `[]Location`.
+1. **Local:** `P`'s own `Bindings.Occurrences[S.ID]` (Slice 1).
+2. **Importers:** for each `Q` in `graph.Reverse[P]`, build `Q`'s `Bindings` (Slice 2
+   resolution makes `Q`'s `alias.S` selectors resolve to an Object with **the same
+   `ID`** as `S`), and collect occurrences whose resolved `Object.ID == S.ID`.
+3. Union → `[]Location` (each `Occurrence` carries its file, §7.4).
 
-The load-bearing correctness property: matches are by **resolved identity**, not by
-name. An `alias.S` in `Q` that resolves elsewhere, or a local `S` in `Q` that shadows
-nothing of `P`'s, is never included. This is exactly what the name-matching prototype
-(`references.goal`) cannot guarantee and why references were single-file until now.
+The load-bearing correctness property: matches are by **stable resolved identity**
+(`ObjID`), not by pointer and not by name (B2). An `alias.S` in `Q` that resolves
+elsewhere, or a local `S` in `Q`, is never included. Pin one snapshot of `P` and each
+scanned `Q` for the whole query (§8.8) so identity can't split mid-scan.
 
-Cost is bounded by `|Reverse[P]|` (typically a handful of packages), not the module
-size — the graph is what keeps this from being a whole-workspace scan.
+Cost is bounded by `|Reverse[P]|` (typically a handful of packages), not module size.
 
-### 11.3 Cross-package rename
+### 10.3 Cross-package rename
 
-Same occurrence set as §11.2 → one `WorkspaceEdit` grouping per-file
-`TextDocumentEdit`s across `P` and its importers. Three correctness rules specific to
-cross-package rename:
+Same occurrence set as §10.2 → one `WorkspaceEdit` of per-file `TextDocumentEdit`s
+across `P` and its importers, using `OptionalVersionedTextDocumentIdentifier` for
+files that aren't open (§7.5/B9). Correctness rules:
 
-- **Alias-aware edits.** In an importer, the reference is `alias.S`; rename replaces
-  **only the `Sel`** (`S`→`NewName`), never the alias, and each importing file may
-  use a different alias — the edit is computed from each occurrence's own `Sel`
-  ident range, so this is automatic (we edit identifier ranges, not text patterns).
-- **Resolution-scoped.** Only idents whose resolved `Object == S` are edited; a
-  same-named symbol in another package is untouched. (Same property as §11.2.)
-- **Visibility guard.** If the rename changes the exported/unexported status (case of
-  the first rune), it changes cross-package visibility — refuse with a clear message,
-  or require explicit confirmation, rather than silently break importers. Also reject
-  a `NewName` that would collide in `P`'s package scope.
+- **Gate first (B1).** The §7.5 rename gate applies module-wide: `Field`/`Method`/
+  `Variant` rename stays refused until resolution is provably total. A cross-package
+  field rename with a best-effort `typeOf` would silently miss uses in importers — the
+  worst version of the B1 hole — so it must be refused, not attempted.
+- **Alias-aware edits.** In an importer the reference is `alias.S`; rename replaces
+  **only the `Sel`** (`S`→`NewName`), never the alias, and each importing file may use
+  a different alias — computed from each occurrence's own `Sel` ident range.
+- **Identity-scoped.** Only idents whose resolved `Object.ID == S.ID` are edited.
+- **Visibility guard.** If the rename flips exported/unexported (first-rune case), it
+  changes cross-package visibility — refuse or require confirmation. Reject a
+  `NewName` that collides in `P`'s package scope.
 
-Atomicity: `WorkspaceEdit` is applied by the client as a unit; validate the full set
-(all files parse, `NewName` is a legal ident via `isIdent`, no collision) **before**
-returning it, so a rename is all-or-nothing.
+Atomicity: validate the full set (all files parse, `NewName` legal via `isIdent`, no
+collision) **before** returning, so a rename is all-or-nothing.
 
-### 11.4 Incremental invalidation
+### 10.4 Incremental invalidation
 
-The graph and the per-package `Bindings` cache must stay fresh without rebuilding the
-world per keystroke:
+Keep the graph and the per-package `Bindings` cache fresh without rebuilding the world:
 
-- **On `didChange`/`didSave` to a file in package `P`:** rebuild `P`'s `Bindings`
-  (version-keyed, Slices 1–2). Re-extract the file's import specs; **if the import
-  set changed**, update `graph.Forward[P]` and the affected `Reverse` edges.
-  Importers of `P` need no rebuild until queried — their cached `Bindings` are
-  structurally unchanged; only their *resolution* of `alias.S` may differ, and that
-  is recomputed on the next reference/rename query against the freshly rebuilt `P`
-  (Slice 2 deliberately does not cache resolved cross-package `Object`s, §8.8).
-- **The graph is the invalidation index:** because references/rename pull from
-  `Reverse[P]` at query time, there is no eager importer invalidation to get wrong —
-  freshness is a property of querying through the graph, not of push-invalidation.
+- **On `didChange`/`didSave` to a file in package `P`:** rebuild `P`'s `Bindings`.
+  Re-extract the file's import specs; **if the import set changed**, patch
+  `graph.Forward[P]` and the affected `Reverse` edges. Importers need no rebuild:
+  reference/rename pull from `Reverse[P]` at query time and re-match by `ObjID` against
+  the freshly rebuilt `P` (§8.8) — freshness is a property of querying through the
+  graph, not of push-invalidation.
 
-### 11.5 File creation / deletion and watched files
+### 10.5 File creation / deletion and watched files
 
 Add/remove of a `.goal` file, or a change to its `package`/`import` clauses, changes
 the graph. Register `workspace/didChangeWatchedFiles` (a new client capability) to
 receive create/delete/rename events and patch `Forward`/`Reverse`/`DirOf`
 incrementally; on `didOpen` of a not-yet-known file, lazily fold it in. A full graph
-rebuild is the fallback if events are missed (cheap: import-spec parse only).
+rebuild is the fallback if events are missed (cheap: import-spec parse only). This is
+also the correct trigger for invalidating on-disk imported packages (§8.8), which fire
+no `didSave`.
 
-### 11.6 What Slice 3 completes elsewhere
+### 10.6 What Slice 3 completes elsewhere
 
-- **Regular-interface go-to-implementation (§9.3).** With the graph, "implementors
-  anywhere in the module" becomes answerable: scan candidate packages for
-  `implements ThatInterface`. Slice 4's sealed/enum answers were already precise;
-  this closes the regular-interface gap to full-module completeness.
+- **Sealed and regular-interface go-to-implementation (§9.3).** With the graph,
+  "implementors anywhere in the module" is answerable: scan the module for
+  `implements ThatInterface` (for a sealed interface, this is where its
+  spec-mandated *module-wide* implementor set is finally complete). Slice 4's enum
+  implementation was already precise; this closes both interface cases to module
+  completeness.
 - **`workspace/symbol` (bonus).** The graph's `DirOf` plus each package's
-  `Bindings.Decls` is a ready-made workspace symbol table — a near-free add if
-  wanted.
+  `Bindings.Decls` is a ready-made workspace symbol table — a near-free add.
 
-### 11.7 Scale & performance
+### 10.7 Scale, performance & cancellation
 
-- References/rename: O(importers of `P`), not O(module). The common case (a symbol
-  used by two or three packages) touches two or three packages.
-- Graph build: one import-spec parse per file at startup; maintained by deltas
-  thereafter. No full bind of the module is ever required.
-- Large monorepo caveat: if a very widely-imported package (e.g. a base util) is
-  renamed, the importer set is genuinely large; surface progress via the LSP
-  progress API and `log()` the count rather than appearing to hang.
+- References/rename: O(importers of `P`), not O(module).
+- Graph build: one import-spec parse per file at startup; maintained by deltas. No
+  full bind of the module is ever required.
+- **Cancellation (from the audit).** The request loop is single-threaded
+  (`server.goal:104`); a module-wide rename over a widely-imported base package blocks
+  `didChange` and every other request, and there is no `$/cancelRequest` handling
+  today. Slice 3 should add request cancellation (and surface progress via the LSP
+  progress API, `log()`-ing the importer count) so a large operation neither hangs the
+  loop nor appears frozen. State the threading model explicitly when building this.
 
-### 11.8 Slice 3 scope boundary (explicit)
+### 10.8 Slice 3 scope boundary (explicit)
 
-**In:** module-wide references and rename by resolved identity; alias-aware,
-visibility-guarded, atomic `WorkspaceEdit`; the reverse import graph and its
-incremental maintenance; watched-file handling; completion of regular-interface
-implementation; optional `workspace/symbol`.
+**In:** module-wide references and (gated) rename by stable `ObjID`; alias-aware,
+visibility-guarded, atomic `WorkspaceEdit` with optional-version edits; the reverse
+import graph and its incremental + watched-file maintenance; module-complete
+sealed/regular-interface implementation; request cancellation; optional
+`workspace/symbol`.
 
-**Out:** multi-module / `go.work` workspaces (single `go.mod` only); references into
-**Go/stdlib** symbols (their sources are read-only externals — the Go jump answers
-definition, not "who references `fmt.Println` in my code," which the graph *does*
-answer for the goal side); renaming across a module boundary into third-party code
-(never — external code is not ours to edit).
+**Out:** multi-module / `go.work` (single `go.mod` only); references into **Go/stdlib**
+symbols (read-only externals — the Go jump answers *their* definition, while the graph
+answers "who references them on the goal side"); renaming into third-party code
+(never).
 
 ---
 
@@ -964,11 +1129,40 @@ answer for the goal side); renaming across a module boundary into third-party co
 
 - §1–3: problem, decision (native binder, not `go/types`), and target architecture — **settled**.
 - §4: all four slices at plan level — **settled**.
-- §7, §8, §9, §11: **sign-off-grade** detail for Slices 1, 2, 4, and 3 respectively.
-  (Section order is narrative — Slices 1→2→4 came first, Slice 3 last — not build
-  order; build order is §10 below.)
-- Sequencing recommendation: build **Slice 1 first** (foundation), then Slice 2
-  (headline cross-package go-to-def). Slices 3 and 4 follow in either order — Slice
-  4's sealed/enum implementation and the Go jump are independent of Slice 3's graph,
-  and Slice 3 completes cross-package references/rename plus regular-interface
-  implementation completeness.
+- §7 (Slice 1), §8 (Slice 2), §9 (Slice 4), §10 (Slice 3): **sign-off-grade** detail.
+  Section order is narrative (1→2→4→3), not build order (below).
+
+**Audited (Fable-5) and revised.** An adversarial audit verified the doc's
+`file:line` claims against the code and the language spec. Corrections folded in:
+
+- **Object identity is a stable `ObjID`, not a pointer** (§7.2) — closes the
+  §8.8/§10.2 contradiction; required for cross-package references/rename across
+  rebuilds, so it is in the Slice 1 model.
+- **Methods/variants hang off their owner via `Parent`, not package scope** (§7.2,
+  §7.4) — a bare local can no longer falsely resolve to a variant, and method names
+  no longer collide.
+- **Rename is gated by resolution completeness** (§7.5, §10.3) — `Field`/`Method`/
+  `Variant` rename is refused, not silently partial (a partial rename corrupts code;
+  the "never wrong, only absent" invariant holds for reads, not for rename).
+- **Scope-table gaps filled** (§7.3): type params, receiver type params, a separate
+  label namespace, `x := x` RHS-before-LHS ordering; bare match patterns scoped to
+  Slice 2 (§7.4).
+- **UTF-16 positions are a Slice 1 work item** (§7.1), not a free reuse — the nav
+  helpers are byte/rune-based; only diagnostics is UTF-16-correct.
+- **`sealed` is module-wide** (§9.3), matching the spec — so sealed
+  go-to-implementation is best-effort in Slice 4 and complete only in Slice 3 (§10.6);
+  only **enum** implementation is precise-local.
+- Plus: disk-change invalidation (§7.6), multi-file `WorkspaceEdit` optional-version
+  (§7.5), Go-jump build-tag filtering (§9.5), `typeOf` case list (§8.5), request
+  cancellation (§10.7), and corrected citations (§2 blocker scoping;
+  `docs/archive/REWRITE-ARCHITECTURE.md`; "no third-party analysis deps" not
+  "zero-dependency").
+
+**Audit verdict:** build with these changes — do not start Slice 1 against the
+pre-revision §7. The architecture (native binder, shared package, order 1→2 then
+3/4) was affirmed as correct.
+
+- Sequencing: build **Slice 1 first** (foundation), then Slice 2 (headline
+  cross-package go-to-def). Slices 3 and 4 follow in either order — Slice 4's **enum**
+  implementation and the Go jump are independent of Slice 3's graph; Slice 3 completes
+  cross-package references/rename and module-complete interface implementation.
