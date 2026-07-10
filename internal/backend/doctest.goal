@@ -31,7 +31,7 @@ import (
 // reports usedOption (a goalSome call in a doctest body) so the package driver
 // folds it into the single shared Option-helper decision.
 func emitDoctests(f *ast.File, info *sema.Info, suppressPrelude bool, goalFile string) (src string, usedOption bool, err error) {
-	goalTest := renderDoctests(f, goalFile)
+	goalTest, optionCompared := renderDoctests(f, goalFile)
 	if goalTest == "" {
 		return "", false, nil
 	}
@@ -45,8 +45,11 @@ func emitDoctests(f *ast.File, info *sema.Info, suppressPrelude bool, goalFile s
 	// positions is US-014's concern.
 	// Doctest sidecars do not surface `?` arity warnings (they re-parse rendered goal
 	// text with synthetic positions); drop the warns return.
-	src, usedOption, _, err = emitFileWith(testFile, info, suppressPrelude, "")
-	return src, usedOption, err
+	src, someBoxed, _, err := emitFileWith(testFile, info, suppressPrelude, "")
+	// An Option doctest compares via goalOptionEq (optionPrelude) even when no
+	// goalSome call was boxed — a `None`-only sidecar sets someBoxed=false but still
+	// needs the shared prelude — so fold optionCompared into the usedOption signal.
+	return src, someBoxed || optionCompared, err
 }
 
 // renderDoctests builds a goal-shaped `_test.go` source from the structured
@@ -57,7 +60,7 @@ func emitDoctests(f *ast.File, info *sema.Info, suppressPrelude bool, goalFile s
 // rendered source is parsed and emitted. The output is GOAL: it is not gofmt-able
 // until emitDoctests lowers it. Shape mirrors internal/pass.RenderDoctests so the
 // AST and splice engines produce the same sidecar.
-func renderDoctests(f *ast.File, goalFile string) string {
+func renderDoctests(f *ast.File, goalFile string) (src string, optionCompared bool) {
 	pkg := "main"
 	if f != nil && f.Name != nil {
 		pkg = f.Name.Name
@@ -86,20 +89,49 @@ func renderDoctests(f *ast.File, goalFile string) string {
 			if goalFile != "" && dt.Line > 0 {
 				prefix = fmt.Sprintf("%s:%d: ", goalFile, dt.Line)
 			}
-			fmt.Fprintf(&body, "\nfunc TestDoctest_%s_%d(t *testing.T) {\n", fn, counts[fn])
-			fmt.Fprintf(&body, "\tgot := %s\n", expr)
-			fmt.Fprintf(&body, "\twant := %s\n", want)
-			fmt.Fprintf(&body, "\tif got != want {\n")
-			fmt.Fprintf(&body, "\t\tt.Errorf(\"%sdoctest %s: got %%v, want %%v\", got, want)\n", prefix, fn)
-			fmt.Fprintf(&body, "\t}\n}\n")
+			if writeDoctest(&body, fn, counts[fn], expr, want, prefix) {
+				optionCompared = true
+			}
 		}
 	}
 	if body.Len() == 0 {
-		return ""
+		return "", false
 	}
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "package %s\n\nimport \"testing\"\n", pkg)
 	b.WriteString(body.String())
-	return b.String()
+	return b.String(), optionCompared
+}
+
+// writeDoctest renders one `TestDoctest_<fn>_<n>` test into body and reports
+// whether the expected value is an Option construction. An Option result is the
+// `*T` pointer encoding (§8.4), whose value must be compared through goalOptionEq
+// (optionPrelude): a bare `got != want` would compare pointer identity, so two
+// equal Some payloads at different addresses would spuriously differ, and an
+// untyped `want := Option.None` (bare `nil`) would not even compile. Passing the
+// expected value straight into goalOptionEq lets Go infer the type parameter from
+// got, so `Option.None` lowers to a correctly-typed nil argument. Every other
+// expected value is a comparable Go value (int, string, enum struct) and keeps the
+// direct `got != want`.
+func writeDoctest(body *strings.Builder, fn string, n int, expr, want, prefix string) (optionCompared bool) {
+	fmt.Fprintf(body, "\nfunc TestDoctest_%s_%d(t *testing.T) {\n", fn, n)
+	fmt.Fprintf(body, "\tgot := %s\n", expr)
+	if isOptionExpected(want) {
+		fmt.Fprintf(body, "\tif !goalOptionEq(got, %s) {\n", want)
+		fmt.Fprintf(body, "\t\tt.Errorf(\"%sdoctest %s: got %%v, want %%v\", got, %s)\n", prefix, fn, want)
+		fmt.Fprintf(body, "\t}\n}\n")
+		return true
+	}
+	fmt.Fprintf(body, "\twant := %s\n", want)
+	fmt.Fprintf(body, "\tif got != want {\n")
+	fmt.Fprintf(body, "\t\tt.Errorf(\"%sdoctest %s: got %%v, want %%v\", got, want)\n", prefix, fn)
+	fmt.Fprintf(body, "\t}\n}\n")
+	return false
+}
+
+// isOptionExpected reports whether a doctest's expected value is an Option
+// construction (`Option.None` or `Option.Some(...)`).
+func isOptionExpected(want string) bool {
+	return want == "Option.None" || strings.HasPrefix(want, "Option.Some")
 }

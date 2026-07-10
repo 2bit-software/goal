@@ -1,0 +1,18 @@
+package optfind
+
+// firstPositive returns the first positive element of xs, or Option.None when xs
+// has none. The doctest proves an absent result's `Option.None` lowers to a
+// value-comparable typed None (not an uncompilable untyped nil), and a present
+// result's Some is compared by payload, not pointer identity.
+/// >>> firstPositive([]int64{3, -1})
+/// Option.Some(int64(3))
+/// >>> firstPositive([]int64{-1, -2})
+/// Option.None
+func firstPositive(xs []int64) Option[int64] {
+	for i := range xs {
+		if xs[i] > 0 {
+			return Option.Some(xs[i])
+		}
+	}
+	return Option.None
+}

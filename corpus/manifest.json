@@ -425,6 +425,22 @@
       "normalize": "gofmt"
     },
     {
+      "id": "features-11-doctests-examples-option",
+      "kind": "transpile",
+      "input": "features/11-doctests/examples/option.goal",
+      "expected": "features/11-doctests/examples/option.go.expected",
+      "mode": "file",
+      "normalize": "gofmt"
+    },
+    {
+      "id": "features-11-doctests-examples-option-doctest",
+      "kind": "doctest",
+      "input": "features/11-doctests/examples/option.goal",
+      "expected": "features/11-doctests/examples/option.go.expected",
+      "mode": "file",
+      "normalize": "gofmt"
+    },
+    {
       "id": "features-12-derive-convert-examples-from_storage",
       "kind": "transpile",
       "input": "features/12-derive-convert/examples/from_storage.goal",
@@ -1057,16 +1073,16 @@
       "normalize": "none"
     },
     {
-      "id": "testdata-closure_result",
-      "kind": "transpile",
+      "id": "testdata-closure_result-doctest",
+      "kind": "doctest",
       "input": "testdata/closure_result.goal",
       "expected": "testdata/closure_result.go.expected",
       "mode": "file",
       "normalize": "gofmt"
     },
     {
-      "id": "testdata-closure_result-doctest",
-      "kind": "doctest",
+      "id": "testdata-closure_result",
+      "kind": "transpile",
       "input": "testdata/closure_result.goal",
       "expected": "testdata/closure_result.go.expected",
       "mode": "file",
@@ -1089,16 +1105,16 @@
       "normalize": "gofmt"
     },
     {
-      "id": "testdata-derive_exact_case",
-      "kind": "transpile",
+      "id": "testdata-derive_exact_case-doctest",
+      "kind": "doctest",
       "input": "testdata/derive_exact_case.goal",
       "expected": "testdata/derive_exact_case.go.expected",
       "mode": "file",
       "normalize": "gofmt"
     },
     {
-      "id": "testdata-derive_exact_case-doctest",
-      "kind": "doctest",
+      "id": "testdata-derive_exact_case",
+      "kind": "transpile",
       "input": "testdata/derive_exact_case.goal",
       "expected": "testdata/derive_exact_case.go.expected",
       "mode": "file",

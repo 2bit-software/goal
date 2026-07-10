@@ -55,15 +55,23 @@ type goBackend struct{}
 // Emit renders file to Go source, lowering goal-specific constructs through the
 // resolved semantic facts in info (enums, sealed interfaces, methods).
 func (goBackend) Emit(file *ast.File, info *sema.Info) (pipeline.Output, error) {
-	src, _, warns, err := emitFileMaybeProbe(file, info)
+	src, mainUsedOption, warns, err := emitFileMaybeProbe(file, info)
 	if err != nil {
 		return pipeline.Output{}, err
 	}
 	// Single-file emit: the prelude lives inline in src (suppressPrelude=false),
 	// so the sidecar must omit its own copy to avoid redeclaration in the package.
-	test, _, err := emitDoctests(file, info, true, "")
+	test, testUsedOption, err := emitDoctests(file, info, true, "")
 	if err != nil {
 		return pipeline.Output{}, fmt.Errorf("doctests: %w", err)
+	}
+	// A doctest can need the Option prelude (goalSome / goalOptionEq) even when the
+	// function bodies never did — e.g. a function that returns `Option.None`/a
+	// hoisted `&tmp` Some, whose `None`/`Some(x)` doctest lowers to a goalOptionEq
+	// call. The sidecar suppresses its own prelude to avoid redeclaring the package's
+	// copy, so append the one shared definition to src when the bodies left it out.
+	if testUsedOption && !mainUsedOption {
+		src += "\n\n" + optionPrelude + "\n"
 	}
 	return pipeline.Output{Go: src, Test: test, Warnings: warns}, nil
 }
