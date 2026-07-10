@@ -33,8 +33,8 @@ func TestGenerateCounts(t *testing.T) {
 		}
 	}
 
-	if transpile != 80 {
-		t.Errorf("file-mode transpile pairs = %d, want 80", transpile)
+	if transpile != 81 {
+		t.Errorf("file-mode transpile pairs = %d, want 81", transpile)
 	}
 	// Package-mode cases reify the formerly-inline cross-file and foreign-derive
 	// package tests as on-disk fixtures.
@@ -45,11 +45,11 @@ func TestGenerateCounts(t *testing.T) {
 		t.Errorf("check cases = %d, want 71", check)
 	}
 	// Doctest cases are additive: each transpile pair whose golden is an emitted
-	// _test.go sidecar (the four feature-11 examples, the testdata qprop_assign_eq
+	// _test.go sidecar (the five feature-11 examples, the testdata qprop_assign_eq
 	// `?`-assignment case, and the testdata option_some_copy value-capture case)
 	// also yields a doctest case.
-	if doctest != 8 {
-		t.Errorf("doctest cases = %d, want 8", doctest)
+	if doctest != 9 {
+		t.Errorf("doctest cases = %d, want 9", doctest)
 	}
 	if other != 0 {
 		t.Errorf("unexpected non-transpile/non-check/non-doctest cases = %d, want 0", other)

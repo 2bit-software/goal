@@ -30,6 +30,15 @@ var interpGateSkips = map[string]string{
 	// closure evaluation to the interpreter is deferred, recorded here rather
 	// than silently dropped.
 	"testdata-closure_result-doctest": "interpreter does not yet evaluate func literals (*ast.FuncLit); backend doctest sidecar oracle covers this case",
+	// An Option-valued doctest's expected text is goal constructor source
+	// (`Option.Some(int64(3))`) so the backend sidecar can lower it to a typed
+	// `goalSome(int64(3))` and value-compare it. The interpreter renders a runtime
+	// Option value through Value.String as `Option.Some(value: 3)` — a field-labeled
+	// form with no static type — so the two spellings cannot match a single expected
+	// string. The compiled doctest sidecar oracle (TestDoctestExecRunner) covers this
+	// case behaviorally; aligning the interpreter's variant rendering with goal
+	// constructor syntax is deferred, recorded here rather than silently dropped.
+	"features-11-doctests-examples-option-doctest": "interpreter renders Option values as `Option.Some(value: N)`, not the goal-constructor `Option.Some(T(N))` the sidecar expects; backend doctest sidecar oracle covers this case",
 }
 
 // TestInterpWholeCorpusBehavioralGate is US-027: the whole-corpus behavioral

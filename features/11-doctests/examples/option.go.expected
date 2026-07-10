@@ -1,0 +1,17 @@
+package optfind
+
+import "testing"
+
+func TestDoctest_firstPositive_1(t *testing.T) {
+	got := firstPositive([]int64{3, -1})
+	if !goalOptionEq(got, goalSome(int64(3))) {
+		t.Errorf("doctest firstPositive: got %v, want %v", got, goalSome(int64(3)))
+	}
+}
+
+func TestDoctest_firstPositive_2(t *testing.T) {
+	got := firstPositive([]int64{-1, -2})
+	if !goalOptionEq(got, nil) {
+		t.Errorf("doctest firstPositive: got %v, want %v", got, nil)
+	}
+}

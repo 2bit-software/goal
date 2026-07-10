@@ -55,14 +55,23 @@ func optionConstruction(x ast.Expr) (kind string, arg ast.Expr, ok bool) {
 	/*line lower.goal:77*/ return "some-box", call.Args[0], true
 }
 
-//line lower.goal:88
-const optionPrelude = `// goalSome boxes v into the pointer (*T) encoding of an Option Some value.
-func goalSome[T any](v T) *T { return &v }`
-
 //line lower.goal:92
+const optionPrelude = `// goalSome boxes v into the pointer (*T) encoding of an Option Some value.
+func goalSome[T any](v T) *T { return &v }
+
+// goalOptionEq reports whether two *T Option encodings hold the same value: both
+// None (nil), or both Some with equal payloads.
+func goalOptionEq[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}`
+
+//line lower.goal:105
 type roKind int
 
-//line lower.go:63
+//line lower.go:72
 const (
 	roNone roKind = iota
 	roResultOpen
@@ -70,7 +79,7 @@ const (
 	roResultClosed
 )
 
-//line lower.goal:106
+//line lower.goal:119
 const resultPrelude = `type Result[T, E any] interface{ isResult() }
 type Ok[T, E any] struct{ Value T }
 type Err[T, E any] struct{ Value E }
@@ -78,13 +87,13 @@ type Err[T, E any] struct{ Value E }
 func (Ok[T, E]) isResult()  {}
 func (Err[T, E]) isResult() {}`
 
-//line lower.goal:116
+//line lower.goal:129
 func needsResultPrelude(info *sema.Info) bool {
-	/*line lower.goal:117*/ if info == nil {
-		/*line lower.goal:118*/ return false
+	/*line lower.goal:130*/ if info == nil {
+		/*line lower.goal:131*/ return false
 	}
-	/*line lower.goal:120*/ for _, sig := range info.FuncSignatures {
-		/*line lower.goal:121*/ var isClosed bool
+	/*line lower.goal:133*/ for _, sig := range info.FuncSignatures {
+		/*line lower.goal:134*/ var isClosed bool
 		switch sig.Mode.(type) {
 		case sema.Mode_ModeResultClosed:
 			isClosed = true
@@ -97,84 +106,84 @@ func needsResultPrelude(info *sema.Info) bool {
 		default:
 			panic("unreachable: non-exhaustive sema.Mode (compiler invariant violated)")
 		}
-		/*line lower.goal:127*/ if isClosed {
-			/*line lower.goal:128*/ return true
+		/*line lower.goal:140*/ if isClosed {
+			/*line lower.goal:141*/ return true
 		}
 	}
-	/*line lower.goal:131*/ return false
+	/*line lower.goal:144*/ return false
 }
 
-//line lower.goal:139
+//line lower.goal:152
 func resultOptionKind(t *ast.FuncType) (roKind, ast.Expr) {
-	/*line lower.goal:140*/ if t == nil || t.Results == nil || len(t.Results.List) != 1 {
-		/*line lower.goal:141*/ return roNone, nil
+	/*line lower.goal:153*/ if t == nil || t.Results == nil || len(t.Results.List) != 1 {
+		/*line lower.goal:154*/ return roNone, nil
 	}
-	/*line lower.goal:143*/ f := t.Results.List[0]
-	/*line lower.goal:144*/ if len(f.Names) != 0 {
-		/*line lower.goal:145*/ return roNone, nil
+	/*line lower.goal:156*/ f := t.Results.List[0]
+	/*line lower.goal:157*/ if len(f.Names) != 0 {
+		/*line lower.goal:158*/ return roNone, nil
 	}
-	/*line lower.goal:147*/ switch v1 := f.Type.(type) {
+	/*line lower.goal:160*/ switch v1 := f.Type.(type) {
 	case *ast.IndexListExpr:
 		{
-			/*line lower.goal:149*/ if id, ok := v1.X.(*ast.Ident); ok && id.Name == "Result" && len(v1.Indices) == 2 && isErrorIdent(v1.Indices[1]) {
-				/*line lower.goal:151*/ return roResultOpen, v1.Indices[0]
+			/*line lower.goal:162*/ if id, ok := v1.X.(*ast.Ident); ok && id.Name == "Result" && len(v1.Indices) == 2 && isErrorIdent(v1.Indices[1]) {
+				/*line lower.goal:164*/ return roResultOpen, v1.Indices[0]
 			}
 		}
 	case *ast.IndexExpr:
 		{
-			/*line lower.goal:155*/ if id, ok := v1.X.(*ast.Ident); ok && id.Name == "Option" {
-				/*line lower.goal:156*/ return roOption, v1.Index
+			/*line lower.goal:168*/ if id, ok := v1.X.(*ast.Ident); ok && id.Name == "Option" {
+				/*line lower.goal:169*/ return roOption, v1.Index
 			}
 		}
 	default:
 		{
 		}
 	}
-	/*line lower.goal:161*/ return roNone, nil
+	/*line lower.goal:174*/ return roNone, nil
 }
 
-//line lower.goal:165
+//line lower.goal:178
 func isErrorIdent(x ast.Expr) bool {
-	/*line lower.goal:166*/ id, ok := x.(*ast.Ident)
-	/*line lower.goal:167*/ return ok && id.Name == "error"
+	/*line lower.goal:179*/ id, ok := x.(*ast.Ident)
+	/*line lower.goal:180*/ return ok && id.Name == "error"
 }
 
-//line lower.goal:174
+//line lower.goal:187
 func closedResultType(t *ast.FuncType) (*ast.IndexListExpr, bool) {
-	/*line lower.goal:175*/ if t == nil || t.Results == nil || len(t.Results.List) != 1 {
-		/*line lower.goal:176*/ return nil, false
+	/*line lower.goal:188*/ if t == nil || t.Results == nil || len(t.Results.List) != 1 {
+		/*line lower.goal:189*/ return nil, false
 	}
-	/*line lower.goal:178*/ f := t.Results.List[0]
-	/*line lower.goal:179*/ if len(f.Names) != 0 {
-		/*line lower.goal:180*/ return nil, false
+	/*line lower.goal:191*/ f := t.Results.List[0]
+	/*line lower.goal:192*/ if len(f.Names) != 0 {
+		/*line lower.goal:193*/ return nil, false
 	}
-	/*line lower.goal:182*/ il, ok := f.Type.(*ast.IndexListExpr)
-	/*line lower.goal:183*/ if !ok {
-		/*line lower.goal:184*/ return nil, false
+	/*line lower.goal:195*/ il, ok := f.Type.(*ast.IndexListExpr)
+	/*line lower.goal:196*/ if !ok {
+		/*line lower.goal:197*/ return nil, false
 	}
-	/*line lower.goal:186*/ id, ok := il.X.(*ast.Ident)
-	/*line lower.goal:187*/ if !ok || id.Name != "Result" || len(il.Indices) != 2 || isErrorIdent(il.Indices[1]) {
-		/*line lower.goal:188*/ return nil, false
+	/*line lower.goal:199*/ id, ok := il.X.(*ast.Ident)
+	/*line lower.goal:200*/ if !ok || id.Name != "Result" || len(il.Indices) != 2 || isErrorIdent(il.Indices[1]) {
+		/*line lower.goal:201*/ return nil, false
 	}
-	/*line lower.goal:190*/ return il, true
+	/*line lower.goal:203*/ return il, true
 }
 
-//line lower.goal:198
+//line lower.goal:211
 func matchQualifier(m *ast.MatchExpr) string {
-	/*line lower.goal:199*/ for _, arm := range m.Arms {
-		/*line lower.goal:200*/ vp, ok := arm.Pattern.(*ast.VariantPattern)
-		/*line lower.goal:201*/ if !ok {
-			/*line lower.goal:202*/ continue
+	/*line lower.goal:212*/ for _, arm := range m.Arms {
+		/*line lower.goal:213*/ vp, ok := arm.Pattern.(*ast.VariantPattern)
+		/*line lower.goal:214*/ if !ok {
+			/*line lower.goal:215*/ continue
 		}
-		/*line lower.goal:204*/ switch v1 := vp.Enum.(type) {
+		/*line lower.goal:217*/ switch v1 := vp.Enum.(type) {
 		case *ast.Ident:
 			{
-				/*line lower.goal:207*/ return v1.Name
+				/*line lower.goal:220*/ return v1.Name
 			}
 		case *ast.SelectorExpr:
 			{
-				/*line lower.goal:215*/ if pkg, ok := v1.X.(*ast.Ident); ok && v1.Sel != nil {
-					/*line lower.goal:216*/ return pkg.Name + "." + v1.Sel.Name
+				/*line lower.goal:228*/ if pkg, ok := v1.X.(*ast.Ident); ok && v1.Sel != nil {
+					/*line lower.goal:229*/ return pkg.Name + "." + v1.Sel.Name
 				}
 			}
 		default:
@@ -182,172 +191,172 @@ func matchQualifier(m *ast.MatchExpr) string {
 			}
 		}
 	}
-	/*line lower.goal:222*/ return ""
-}
-
-//line lower.goal:230
-func isSealedMatch(m *ast.MatchExpr) bool {
-	/*line lower.goal:231*/ for _, arm := range m.Arms {
-		/*line lower.goal:232*/ if _, ok := arm.Pattern.(*ast.TypePattern); ok {
-			/*line lower.goal:233*/ return true
-		}
-	}
-	/*line lower.goal:236*/ return false
+	/*line lower.goal:235*/ return ""
 }
 
 //line lower.goal:243
-func usesIdent(n ast.Node, name string) bool {
-	/*line lower.goal:244*/ found := false
-	/*line lower.goal:245*/ ast.Walk(identFinder(func(node ast.Node) bool {
-		/*line lower.goal:246*/ if id, ok := node.(*ast.Ident); ok && id.Name == name {
-			/*line lower.goal:247*/ found = true
+func isSealedMatch(m *ast.MatchExpr) bool {
+	/*line lower.goal:244*/ for _, arm := range m.Arms {
+		/*line lower.goal:245*/ if _, ok := arm.Pattern.(*ast.TypePattern); ok {
+			/*line lower.goal:246*/ return true
 		}
-		/*line lower.goal:249*/ return !found
-	}), n)
-	/*line lower.goal:251*/ return found
+	}
+	/*line lower.goal:249*/ return false
 }
 
 //line lower.goal:256
-type identFinder func(ast.Node) bool
-
-//line lower.goal:258
-func (f identFinder) Visit(n ast.Node) ast.Visitor {
-	/*line lower.goal:259*/ if n == nil || !f(n) {
-		/*line lower.goal:260*/ return nil
-	}
-	/*line lower.goal:262*/ return f
+func usesIdent(n ast.Node, name string) bool {
+	/*line lower.goal:257*/ found := false
+	/*line lower.goal:258*/ ast.Walk(identFinder(func(node ast.Node) bool {
+		/*line lower.goal:259*/ if id, ok := node.(*ast.Ident); ok && id.Name == name {
+			/*line lower.goal:260*/ found = true
+		}
+		/*line lower.goal:262*/ return !found
+	}), n)
+	/*line lower.goal:264*/ return found
 }
 
+//line lower.goal:269
+type identFinder func(ast.Node) bool
+
 //line lower.goal:271
+func (f identFinder) Visit(n ast.Node) ast.Visitor {
+	/*line lower.goal:272*/ if n == nil || !f(n) {
+		/*line lower.goal:273*/ return nil
+	}
+	/*line lower.goal:275*/ return f
+}
+
+//line lower.goal:284
 func enumRef(x ast.Expr) (string, bool) {
-	/*line lower.goal:272*/ switch v1 := x.(type) {
+	/*line lower.goal:285*/ switch v1 := x.(type) {
 	case *ast.Ident:
 		{
-			/*line lower.goal:274*/ return v1.Name, true
+			/*line lower.goal:287*/ return v1.Name, true
 		}
 	case *ast.SelectorExpr:
 		{
-			/*line lower.goal:277*/ if pkg, ok := v1.X.(*ast.Ident); ok && v1.Sel != nil {
-				/*line lower.goal:278*/ return pkg.Name + "." + v1.Sel.Name, true
+			/*line lower.goal:290*/ if pkg, ok := v1.X.(*ast.Ident); ok && v1.Sel != nil {
+				/*line lower.goal:291*/ return pkg.Name + "." + v1.Sel.Name, true
 			}
 		}
 	default:
 		{
 		}
 	}
-	/*line lower.goal:283*/ return "", false
+	/*line lower.goal:296*/ return "", false
 }
 
-//line lower.goal:288
+//line lower.goal:301
 func enumOf(info *sema.Info, name string) *sema.Enum {
-	/*line lower.goal:289*/ if info == nil || info.Enums == nil {
-		/*line lower.goal:290*/ return nil
+	/*line lower.goal:302*/ if info == nil || info.Enums == nil {
+		/*line lower.goal:303*/ return nil
 	}
-	/*line lower.goal:292*/ return info.Enums[name]
+	/*line lower.goal:305*/ return info.Enums[name]
 }
 
-//line lower.goal:296
+//line lower.goal:309
 func isSealed(info *sema.Info, name string) bool {
-	/*line lower.goal:297*/ return info != nil && info.Sealed != nil && info.Sealed[name]
+	/*line lower.goal:310*/ return info != nil && info.Sealed != nil && info.Sealed[name]
 }
 
-//line lower.goal:307
+//line lower.goal:320
 func sealedEmbeds(info *sema.Info, iface string) []string {
-	/*line lower.goal:308*/ if info == nil {
-		/*line lower.goal:309*/ return nil
+	/*line lower.goal:321*/ if info == nil {
+		/*line lower.goal:322*/ return nil
 	}
-	/*line lower.goal:311*/ return collectSealedEmbeds(info, iface, map[string]bool{}, nil)
+	/*line lower.goal:324*/ return collectSealedEmbeds(info, iface, map[string]bool{}, nil)
 }
 
-//line lower.goal:317
+//line lower.goal:330
 func collectSealedEmbeds(info *sema.Info, name string, seen map[string]bool, out []string) []string {
-	/*line lower.goal:318*/ for _, emb := range info.EmbeddedIfaces[name] {
-		/*line lower.goal:319*/ if seen[emb] {
-			/*line lower.goal:320*/ continue
+	/*line lower.goal:331*/ for _, emb := range info.EmbeddedIfaces[name] {
+		/*line lower.goal:332*/ if seen[emb] {
+			/*line lower.goal:333*/ continue
 		}
-		/*line lower.goal:322*/ seen[emb] = true
-		/*line lower.goal:323*/ if isSealed(info, emb) {
-			/*line lower.goal:324*/ out = append(out, emb)
+		/*line lower.goal:335*/ seen[emb] = true
+		/*line lower.goal:336*/ if isSealed(info, emb) {
+			/*line lower.goal:337*/ out = append(out, emb)
 		}
-		/*line lower.goal:326*/ out = collectSealedEmbeds(info, emb, seen, out)
+		/*line lower.goal:339*/ out = collectSealedEmbeds(info, emb, seen, out)
 	}
-	/*line lower.goal:328*/ return out
+	/*line lower.goal:341*/ return out
 }
 
-//line lower.goal:334
+//line lower.goal:347
 func genEnum(e *sema.Enum) string {
-	/*line lower.goal:335*/ marker := "is" + e.Name
-	/*line lower.goal:336*/ var b strings.Builder
+	/*line lower.goal:348*/ marker := "is" + e.Name
+	/*line lower.goal:349*/ var b strings.Builder
 
-	/*line lower.goal:337*/
+	/*line lower.goal:350*/
 	fmt.Fprintf(&b, "type %s interface{ %s() }\n\n", e.Name, marker)
-	/*line lower.goal:338*/ b.WriteString(genEnumVariants(e))
-	/*line lower.goal:339*/ return b.String()
+	/*line lower.goal:351*/ b.WriteString(genEnumVariants(e))
+	/*line lower.goal:352*/ return b.String()
 }
 
-//line lower.goal:346
+//line lower.goal:359
 func genEnumVariants(e *sema.Enum) string {
-	/*line lower.goal:347*/ marker := "is" + e.Name
-	/*line lower.goal:348*/ var b strings.Builder
+	/*line lower.goal:360*/ marker := "is" + e.Name
+	/*line lower.goal:361*/ var b strings.Builder
 
-	/*line lower.goal:349*/
+	/*line lower.goal:362*/
 	for _, v := range e.Variants {
-		/*line lower.goal:350*/ if len(v.Fields) == 0 {
-			/*line lower.goal:351*/ fmt.Fprintf(&b, "type %s_%s struct{}\n", e.Name, v.Name)
-			/*line lower.goal:352*/ continue
+		/*line lower.goal:363*/ if len(v.Fields) == 0 {
+			/*line lower.goal:364*/ fmt.Fprintf(&b, "type %s_%s struct{}\n", e.Name, v.Name)
+			/*line lower.goal:365*/ continue
 		}
-		/*line lower.goal:354*/ fmt.Fprintf(&b, "type %s_%s struct {\n", e.Name, v.Name)
-		/*line lower.goal:355*/ for _, f := range v.Fields {
-			/*line lower.goal:356*/ fmt.Fprintf(&b, "\t%s %s\n", exported(f.Name), f.Type)
+		/*line lower.goal:367*/ fmt.Fprintf(&b, "type %s_%s struct {\n", e.Name, v.Name)
+		/*line lower.goal:368*/ for _, f := range v.Fields {
+			/*line lower.goal:369*/ fmt.Fprintf(&b, "\t%s %s\n", exported(f.Name), f.Type)
 		}
-		/*line lower.goal:358*/ b.WriteString("}\n")
+		/*line lower.goal:371*/ b.WriteString("}\n")
 	}
-	/*line lower.goal:360*/ b.WriteString("\n")
-	/*line lower.goal:361*/ for _, v := range e.Variants {
-		/*line lower.goal:362*/ fmt.Fprintf(&b, "func (%s_%s) %s() {}\n", e.Name, v.Name, marker)
+	/*line lower.goal:373*/ b.WriteString("\n")
+	/*line lower.goal:374*/ for _, v := range e.Variants {
+		/*line lower.goal:375*/ fmt.Fprintf(&b, "func (%s_%s) %s() {}\n", e.Name, v.Name, marker)
 	}
-	/*line lower.goal:364*/ return b.String()
+	/*line lower.goal:377*/ return b.String()
 }
 
-//line lower.goal:369
+//line lower.goal:382
 func genSealedInterface(name string) string {
-	/*line lower.goal:370*/ return fmt.Sprintf("type %s interface{ is%s() }", name, name)
+	/*line lower.goal:383*/ return fmt.Sprintf("type %s interface{ is%s() }", name, name)
 }
 
-//line lower.goal:375
+//line lower.goal:388
 func genMarkerMethod(typ, iface string) string {
-	/*line lower.goal:376*/ return fmt.Sprintf("func (%s) is%s() {}", typ, iface)
+	/*line lower.goal:389*/ return fmt.Sprintf("func (%s) is%s() {}", typ, iface)
 }
 
-//line lower.goal:381
+//line lower.goal:394
 func exported(name string) string {
-	/*line lower.goal:382*/ if name == "" {
-		/*line lower.goal:383*/ return name
+	/*line lower.goal:395*/ if name == "" {
+		/*line lower.goal:396*/ return name
 	}
-	/*line lower.goal:385*/ r := []rune(name)
-	/*line lower.goal:386*/ r[0] = unicode.ToUpper(r[0])
-	/*line lower.goal:387*/ return string(r)
-}
-
-//line lower.goal:393
-func baseType(t string) string {
-	/*line lower.goal:394*/ t = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(t), "*"))
-	/*line lower.goal:395*/ if i := strings.LastIndexByte(t, '.'); i >= 0 {
-		/*line lower.goal:396*/ t = t[i+1:]
-	}
-	/*line lower.goal:398*/ return t
+	/*line lower.goal:398*/ r := []rune(name)
+	/*line lower.goal:399*/ r[0] = unicode.ToUpper(r[0])
+	/*line lower.goal:400*/ return string(r)
 }
 
 //line lower.goal:406
+func baseType(t string) string {
+	/*line lower.goal:407*/ t = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(t), "*"))
+	/*line lower.goal:408*/ if i := strings.LastIndexByte(t, '.'); i >= 0 {
+		/*line lower.goal:409*/ t = t[i+1:]
+	}
+	/*line lower.goal:411*/ return t
+}
+
+//line lower.goal:419
 func zeroLit(typ string, decls map[string]string, depth int) string {
-	/*line lower.goal:407*/ typ = strings.TrimSpace(typ)
-	/*line lower.goal:408*/ switch sema.TypeShape(typ) {
+	/*line lower.goal:420*/ typ = strings.TrimSpace(typ)
+	/*line lower.goal:421*/ switch sema.TypeShape(typ) {
 	case "pointer", "slice", "map", "chan", "func", "interface":
 		return "nil"
 	case "array":
 		return typ + "{}"
 	}
-	/*line lower.goal:414*/ switch typ {
+	/*line lower.goal:427*/ switch typ {
 	case "any", "error":
 		return "nil"
 	case "string":
@@ -357,9 +366,9 @@ func zeroLit(typ string, decls map[string]string, depth int) string {
 	case "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr", "byte", "rune", "float32", "float64", "complex64", "complex128":
 		return "0"
 	}
-	/*line lower.goal:426*/ if depth < 8 {
-		/*line lower.goal:427*/ if under, ok := decls[baseType(typ)]; ok {
-			/*line lower.goal:428*/ switch under {
+	/*line lower.goal:439*/ if depth < 8 {
+		/*line lower.goal:440*/ if under, ok := decls[baseType(typ)]; ok {
+			/*line lower.goal:441*/ switch under {
 			case "struct":
 				return typ + "{}"
 			case "interface":
@@ -369,262 +378,262 @@ func zeroLit(typ string, decls map[string]string, depth int) string {
 			}
 		}
 	}
-	/*line lower.goal:439*/ return typ + "{}"
-}
-
-//line lower.goal:444
-func needsFmtImport(f *ast.File) bool {
-	/*line lower.goal:445*/ need := false
-	/*line lower.goal:446*/ ast.Walk(identFinder(func(n ast.Node) bool {
-		/*line lower.goal:447*/ if a, ok := n.(*ast.AssertStmt); ok && a.Msg != nil {
-			/*line lower.goal:448*/ need = true
-		}
-		/*line lower.goal:450*/ return !need
-	}), f)
-	/*line lower.goal:452*/ return need
+	/*line lower.goal:452*/ return typ + "{}"
 }
 
 //line lower.goal:457
-func importsPkg(f *ast.File, path string) bool {
-	/*line lower.goal:458*/ if f == nil {
-		/*line lower.goal:459*/ return false
-	}
-	/*line lower.goal:461*/ quoted := strconv.Quote(path)
-	/*line lower.goal:462*/ for _, d := range f.Decls {
-		/*line lower.goal:463*/ gd, ok := d.(*ast.GenDecl)
-		/*line lower.goal:464*/ if !ok || gd.Tok.String() != "import" {
-			/*line lower.goal:465*/ continue
+func needsFmtImport(f *ast.File) bool {
+	/*line lower.goal:458*/ need := false
+	/*line lower.goal:459*/ ast.Walk(identFinder(func(n ast.Node) bool {
+		/*line lower.goal:460*/ if a, ok := n.(*ast.AssertStmt); ok && a.Msg != nil {
+			/*line lower.goal:461*/ need = true
 		}
-		/*line lower.goal:467*/ for _, s := range gd.Specs {
-			/*line lower.goal:468*/ if is, ok := s.(*ast.ImportSpec); ok && is.Path != nil && is.Path.Value == quoted {
-				/*line lower.goal:469*/ return true
+		/*line lower.goal:463*/ return !need
+	}), f)
+	/*line lower.goal:465*/ return need
+}
+
+//line lower.goal:470
+func importsPkg(f *ast.File, path string) bool {
+	/*line lower.goal:471*/ if f == nil {
+		/*line lower.goal:472*/ return false
+	}
+	/*line lower.goal:474*/ quoted := strconv.Quote(path)
+	/*line lower.goal:475*/ for _, d := range f.Decls {
+		/*line lower.goal:476*/ gd, ok := d.(*ast.GenDecl)
+		/*line lower.goal:477*/ if !ok || gd.Tok.String() != "import" {
+			/*line lower.goal:478*/ continue
+		}
+		/*line lower.goal:480*/ for _, s := range gd.Specs {
+			/*line lower.goal:481*/ if is, ok := s.(*ast.ImportSpec); ok && is.Path != nil && is.Path.Value == quoted {
+				/*line lower.goal:482*/ return true
 			}
 		}
 	}
-	/*line lower.goal:473*/ return false
+	/*line lower.goal:486*/ return false
 }
 
-//line lower.goal:479
+//line lower.goal:492
 func presentFieldNames(elts []ast.Expr) map[string]bool {
-	/*line lower.goal:480*/ present := map[string]bool{}
-	/*line lower.goal:481*/ for _, el := range elts {
-		/*line lower.goal:482*/ kv, ok := el.(*ast.KeyValueExpr)
-		/*line lower.goal:483*/ if !ok {
-			/*line lower.goal:484*/ continue
+	/*line lower.goal:493*/ present := map[string]bool{}
+	/*line lower.goal:494*/ for _, el := range elts {
+		/*line lower.goal:495*/ kv, ok := el.(*ast.KeyValueExpr)
+		/*line lower.goal:496*/ if !ok {
+			/*line lower.goal:497*/ continue
 		}
-		/*line lower.goal:486*/ if id, ok := kv.Key.(*ast.Ident); ok {
-			/*line lower.goal:487*/ present[id.Name] = true
+		/*line lower.goal:499*/ if id, ok := kv.Key.(*ast.Ident); ok {
+			/*line lower.goal:500*/ present[id.Name] = true
 		}
 	}
-	/*line lower.goal:490*/ return present
+	/*line lower.goal:503*/ return present
 }
 
-//line lower.goal:494
+//line lower.goal:507
 func structFieldsOf(info *sema.Info, name string) ([]sema.Field, bool) {
-	/*line lower.goal:495*/ if info == nil || info.Structs == nil {
-		/*line lower.goal:496*/ return nil, false
+	/*line lower.goal:508*/ if info == nil || info.Structs == nil {
+		/*line lower.goal:509*/ return nil, false
 	}
-	/*line lower.goal:498*/ fs, ok := info.Structs[name]
-	/*line lower.goal:499*/ return fs, ok
+	/*line lower.goal:511*/ fs, ok := info.Structs[name]
+	/*line lower.goal:512*/ return fs, ok
 }
 
-//line lower.goal:513
+//line lower.goal:526
 func findSemaField(fields []sema.Field, name string) (sema.Field, bool) {
-	/*line lower.goal:514*/ for _, f := range fields {
-		/*line lower.goal:515*/ if f.Name == name {
-			/*line lower.goal:516*/ return f, true
+	/*line lower.goal:527*/ for _, f := range fields {
+		/*line lower.goal:528*/ if f.Name == name {
+			/*line lower.goal:529*/ return f, true
 		}
 	}
-	/*line lower.goal:519*/ return sema.Field{}, false
+	/*line lower.goal:532*/ return sema.Field{}, false
 }
 
-//line lower.goal:525
+//line lower.goal:538
 func derefType(s string) string {
-	/*line lower.goal:526*/ s = strings.TrimSpace(s)
-	/*line lower.goal:527*/ if rest, ok := strings.CutPrefix(s, "*"); ok {
-		/*line lower.goal:528*/ return strings.TrimSpace(rest)
+	/*line lower.goal:539*/ s = strings.TrimSpace(s)
+	/*line lower.goal:540*/ if rest, ok := strings.CutPrefix(s, "*"); ok {
+		/*line lower.goal:541*/ return strings.TrimSpace(rest)
 	}
-	/*line lower.goal:530*/ return s
-}
-
-//line lower.goal:536
-func ptrInner(s string) (string, bool) {
-	/*line lower.goal:537*/ s = strings.TrimSpace(s)
-	/*line lower.goal:538*/ if strings.HasPrefix(s, "*") {
-		/*line lower.goal:539*/ return strings.TrimSpace(s[1:]), true
-	}
-	/*line lower.goal:541*/ if strings.HasPrefix(s, "Option[") && strings.HasSuffix(s, "]") {
-		/*line lower.goal:542*/ return strings.TrimSpace(s[len("Option[") : len(s)-1]), true
-	}
-	/*line lower.goal:544*/ return "", false
+	/*line lower.goal:543*/ return s
 }
 
 //line lower.goal:549
-func arrElem(s string) (n, elem string, ok bool) {
+func ptrInner(s string) (string, bool) {
 	/*line lower.goal:550*/ s = strings.TrimSpace(s)
-	/*line lower.goal:551*/ if !strings.HasPrefix(s, "[") || strings.HasPrefix(s, "[]") {
-		/*line lower.goal:552*/ return "", "", false
+	/*line lower.goal:551*/ if strings.HasPrefix(s, "*") {
+		/*line lower.goal:552*/ return strings.TrimSpace(s[1:]), true
 	}
-	/*line lower.goal:554*/ close := strings.IndexByte(s, ']')
-	/*line lower.goal:555*/ if close < 0 {
-		/*line lower.goal:556*/ return "", "", false
+	/*line lower.goal:554*/ if strings.HasPrefix(s, "Option[") && strings.HasSuffix(s, "]") {
+		/*line lower.goal:555*/ return strings.TrimSpace(s[len("Option[") : len(s)-1]), true
 	}
-	/*line lower.goal:558*/ n = strings.TrimSpace(s[1:close])
-	/*line lower.goal:559*/ if n == "" {
-		/*line lower.goal:560*/ return "", "", false
-	}
-	/*line lower.goal:562*/ return n, strings.TrimSpace(s[close+1:]), true
+	/*line lower.goal:557*/ return "", false
 }
 
-//line lower.goal:567
-func mapKV(s string) (k, v string, ok bool) {
-	/*line lower.goal:568*/ s = strings.TrimSpace(s)
-	/*line lower.goal:569*/ if !strings.HasPrefix(s, "map[") {
-		/*line lower.goal:570*/ return "", "", false
+//line lower.goal:562
+func arrElem(s string) (n, elem string, ok bool) {
+	/*line lower.goal:563*/ s = strings.TrimSpace(s)
+	/*line lower.goal:564*/ if !strings.HasPrefix(s, "[") || strings.HasPrefix(s, "[]") {
+		/*line lower.goal:565*/ return "", "", false
 	}
-	/*line lower.goal:572*/ depth := 0
-	/*line lower.goal:573*/ for i := len("map[") - 1; i < len(s); i++ {
-		/*line lower.goal:574*/ switch s[i] {
+	/*line lower.goal:567*/ close := strings.IndexByte(s, ']')
+	/*line lower.goal:568*/ if close < 0 {
+		/*line lower.goal:569*/ return "", "", false
+	}
+	/*line lower.goal:571*/ n = strings.TrimSpace(s[1:close])
+	/*line lower.goal:572*/ if n == "" {
+		/*line lower.goal:573*/ return "", "", false
+	}
+	/*line lower.goal:575*/ return n, strings.TrimSpace(s[close+1:]), true
+}
+
+//line lower.goal:580
+func mapKV(s string) (k, v string, ok bool) {
+	/*line lower.goal:581*/ s = strings.TrimSpace(s)
+	/*line lower.goal:582*/ if !strings.HasPrefix(s, "map[") {
+		/*line lower.goal:583*/ return "", "", false
+	}
+	/*line lower.goal:585*/ depth := 0
+	/*line lower.goal:586*/ for i := len("map[") - 1; i < len(s); i++ {
+		/*line lower.goal:587*/ switch s[i] {
 		case '[':
 			depth++
 		case ']':
 			depth--
 			if depth == 0 {
-				/*line lower.goal:580*/ return strings.TrimSpace(s[len("map["):i]), strings.TrimSpace(s[i+1:]), true
+				/*line lower.goal:593*/ return strings.TrimSpace(s[len("map["):i]), strings.TrimSpace(s[i+1:]), true
 			}
 		}
 	}
-	/*line lower.goal:584*/ return "", "", false
+	/*line lower.goal:597*/ return "", "", false
 }
 
-//line lower.goal:590
+//line lower.goal:603
 func elemConv(a, b string, reg map[[2]string]sema.ConvEntry) (func(string) string, error) {
-	/*line lower.goal:591*/ a, b = strings.TrimSpace(a), strings.TrimSpace(b)
-	/*line lower.goal:592*/ if a == b {
-		/*line lower.goal:593*/ return func(x string) string {
-			/*line lower.goal:593*/ return x
+	/*line lower.goal:604*/ a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	/*line lower.goal:605*/ if a == b {
+		/*line lower.goal:606*/ return func(x string) string {
+			/*line lower.goal:606*/ return x
 		}, nil
 	}
-	/*line lower.goal:595*/ if e, ok := reg[[2]string{a, b}]; ok && !e.Fallible {
-		/*line lower.goal:596*/ return func(x string) string {
-			/*line lower.goal:596*/ return e.Name + "(" + x + ")"
+	/*line lower.goal:608*/ if e, ok := reg[[2]string{a, b}]; ok && !e.Fallible {
+		/*line lower.goal:609*/ return func(x string) string {
+			/*line lower.goal:609*/ return e.Name + "(" + x + ")"
 		}, nil
 	}
-	/*line lower.goal:598*/ return nil, fmt.Errorf("no total element conversion %s -> %s for container recursion", a, b)
+	/*line lower.goal:611*/ return nil, fmt.Errorf("no total element conversion %s -> %s for container recursion", a, b)
 }
 
-//line lower.goal:604
+//line lower.goal:617
 func deriveTarget(fl *ast.FieldList) (tgt string, fallible bool, ok bool) {
-	/*line lower.goal:605*/ if fl == nil || len(fl.List) == 0 {
-		/*line lower.goal:606*/ return "", false, false
+	/*line lower.goal:618*/ if fl == nil || len(fl.List) == 0 {
+		/*line lower.goal:619*/ return "", false, false
 	}
-	/*line lower.goal:610*/ tgt = typeExprString(fl.List[0].Type)
-	/*line lower.goal:611*/ if tgt == "" {
-		/*line lower.goal:612*/ return "", false, false
+	/*line lower.goal:623*/ tgt = typeExprString(fl.List[0].Type)
+	/*line lower.goal:624*/ if tgt == "" {
+		/*line lower.goal:625*/ return "", false, false
 	}
-	/*line lower.goal:615*/ count := 0
-	/*line lower.goal:616*/ for _, f := range fl.List {
-		/*line lower.goal:617*/ if n := len(f.Names); n > 0 {
-			/*line lower.goal:618*/ count += n
+	/*line lower.goal:628*/ count := 0
+	/*line lower.goal:629*/ for _, f := range fl.List {
+		/*line lower.goal:630*/ if n := len(f.Names); n > 0 {
+			/*line lower.goal:631*/ count += n
 		} else {
-			/*line lower.goal:620*/ count++
+			/*line lower.goal:633*/ count++
 		}
 	}
-	/*line lower.goal:623*/ return tgt, count > 1, true
+	/*line lower.goal:636*/ return tgt, count > 1, true
 }
 
-//line lower.goal:630
+//line lower.goal:643
 func typeExprString(x ast.Expr) string {
-	/*line lower.goal:633*/ if x == nil {
-		/*line lower.goal:634*/ return ""
+	/*line lower.goal:646*/ if x == nil {
+		/*line lower.goal:647*/ return ""
 	}
-	/*line lower.goal:636*/ switch v1 := x.(type) {
+	/*line lower.goal:649*/ switch v1 := x.(type) {
 	case *ast.Ident:
 		{
-			/*line lower.goal:638*/ return v1.Name
+			/*line lower.goal:651*/ return v1.Name
 		}
 	case *ast.StarExpr:
 		{
-			/*line lower.goal:641*/ return "*" + typeExprString(v1.X)
+			/*line lower.goal:654*/ return "*" + typeExprString(v1.X)
 		}
 	case *ast.SelectorExpr:
 		{
-			/*line lower.goal:644*/ base := typeExprString(v1.X)
-			/*line lower.goal:645*/ if base == "" || v1.Sel == nil {
-				/*line lower.goal:646*/ return ""
+			/*line lower.goal:657*/ base := typeExprString(v1.X)
+			/*line lower.goal:658*/ if base == "" || v1.Sel == nil {
+				/*line lower.goal:659*/ return ""
 			}
-			/*line lower.goal:648*/ return base + "." + v1.Sel.Name
+			/*line lower.goal:661*/ return base + "." + v1.Sel.Name
 		}
 	case *ast.ArrayType:
 		{
-			/*line lower.goal:651*/ if v1.Len != nil {
-				/*line lower.goal:652*/ return "[" + typeExprString(v1.Len) + "]" + typeExprString(v1.Elt)
+			/*line lower.goal:664*/ if v1.Len != nil {
+				/*line lower.goal:665*/ return "[" + typeExprString(v1.Len) + "]" + typeExprString(v1.Elt)
 			}
-			/*line lower.goal:654*/ return "[]" + typeExprString(v1.Elt)
+			/*line lower.goal:667*/ return "[]" + typeExprString(v1.Elt)
 		}
 	case *ast.MapType:
 		{
-			/*line lower.goal:657*/ return "map[" + typeExprString(v1.Key) + "]" + typeExprString(v1.Value)
+			/*line lower.goal:670*/ return "map[" + typeExprString(v1.Key) + "]" + typeExprString(v1.Value)
 		}
 	case *ast.IndexExpr:
 		{
-			/*line lower.goal:660*/ return typeExprString(v1.X) + "[" + typeExprString(v1.Index) + "]"
+			/*line lower.goal:673*/ return typeExprString(v1.X) + "[" + typeExprString(v1.Index) + "]"
 		}
 	case *ast.IndexListExpr:
 		{
-			/*line lower.goal:663*/ parts := make([]string, 0, len(v1.Indices))
-			/*line lower.goal:664*/ for _, idx := range v1.Indices {
-				/*line lower.goal:665*/ parts = append(parts, typeExprString(idx))
+			/*line lower.goal:676*/ parts := make([]string, 0, len(v1.Indices))
+			/*line lower.goal:677*/ for _, idx := range v1.Indices {
+				/*line lower.goal:678*/ parts = append(parts, typeExprString(idx))
 			}
-			/*line lower.goal:667*/ return typeExprString(v1.X) + "[" + strings.Join(parts, ", ") + "]"
+			/*line lower.goal:680*/ return typeExprString(v1.X) + "[" + strings.Join(parts, ", ") + "]"
 		}
 	case *ast.BasicLit:
 		{
-			/*line lower.goal:670*/ return v1.Value
+			/*line lower.goal:683*/ return v1.Value
 		}
 	default:
 		{
-			/*line lower.goal:673*/ return ""
+			/*line lower.goal:686*/ return ""
 		}
 	}
 }
 
-//line lower.goal:685
+//line lower.goal:698
 func pointerReceiverSet(f *ast.File) map[string]bool {
-	/*line lower.goal:686*/ set := map[string]bool{}
-	/*line lower.goal:687*/ if f == nil {
-		/*line lower.goal:688*/ return set
+	/*line lower.goal:699*/ set := map[string]bool{}
+	/*line lower.goal:700*/ if f == nil {
+		/*line lower.goal:701*/ return set
 	}
-	/*line lower.goal:690*/ for _, d := range f.Decls {
-		/*line lower.goal:691*/ fd, ok := d.(*ast.FuncDecl)
-		/*line lower.goal:692*/ if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 {
-			/*line lower.goal:693*/ continue
+	/*line lower.goal:703*/ for _, d := range f.Decls {
+		/*line lower.goal:704*/ fd, ok := d.(*ast.FuncDecl)
+		/*line lower.goal:705*/ if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 {
+			/*line lower.goal:706*/ continue
 		}
-		/*line lower.goal:695*/ if star, ok := fd.Recv.List[0].Type.(*ast.StarExpr); ok {
-			/*line lower.goal:696*/ if id, ok := star.X.(*ast.Ident); ok {
-				/*line lower.goal:697*/ set[id.Name] = true
+		/*line lower.goal:708*/ if star, ok := fd.Recv.List[0].Type.(*ast.StarExpr); ok {
+			/*line lower.goal:709*/ if id, ok := star.X.(*ast.Ident); ok {
+				/*line lower.goal:710*/ set[id.Name] = true
 			}
 		}
 	}
-	/*line lower.goal:701*/ return set
+	/*line lower.goal:714*/ return set
 }
 
-//line lower.goal:711
+//line lower.goal:724
 func buildEnumMethods(f *ast.File, info *sema.Info) map[string][]*ast.FuncDecl {
-	/*line lower.goal:712*/ out := map[string][]*ast.FuncDecl{}
-	/*line lower.goal:713*/ if f == nil {
-		/*line lower.goal:714*/ return out
+	/*line lower.goal:725*/ out := map[string][]*ast.FuncDecl{}
+	/*line lower.goal:726*/ if f == nil {
+		/*line lower.goal:727*/ return out
 	}
-	/*line lower.goal:716*/ for _, d := range f.Decls {
-		/*line lower.goal:717*/ fd, ok := d.(*ast.FuncDecl)
-		/*line lower.goal:718*/ if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 {
-			/*line lower.goal:719*/ continue
+	/*line lower.goal:729*/ for _, d := range f.Decls {
+		/*line lower.goal:730*/ fd, ok := d.(*ast.FuncDecl)
+		/*line lower.goal:731*/ if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 {
+			/*line lower.goal:732*/ continue
 		}
-		/*line lower.goal:721*/ base := recvBaseType(fd.Recv.List[0].Type)
-		/*line lower.goal:722*/ if base == "" || enumOf(info, base) == nil {
-			/*line lower.goal:723*/ continue
+		/*line lower.goal:734*/ base := recvBaseType(fd.Recv.List[0].Type)
+		/*line lower.goal:735*/ if base == "" || enumOf(info, base) == nil {
+			/*line lower.goal:736*/ continue
 		}
-		/*line lower.goal:725*/ out[base] = append(out[base], fd)
+		/*line lower.goal:738*/ out[base] = append(out[base], fd)
 	}
-	/*line lower.goal:727*/ return out
+	/*line lower.goal:740*/ return out
 }

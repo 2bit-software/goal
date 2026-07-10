@@ -77,16 +77,29 @@ func optionConstruction(x ast.Expr) (kind string, arg ast.Expr, ok bool) {
 	return "some-box", call.Args[0], true
 }
 
-// optionPrelude is the boxing helper a non-addressable `Option.Some(x)` in a
-// pure-expression value position lowers through: the single-pass emitter cannot
-// hoist a `tmp := x; &tmp` statement there, so it boxes the value into a fresh `*T`
-// via this generic helper instead. Go package-level declarations are
-// order-independent, so the emitter appends it at the END of the file, gated by the
-// runtime usedOptionHelper flag — emitted only when a goalSome call was actually
-// produced, never for return/Result.Ok-position Some (which optionValueExpr lowers
-// via a hoisted temp, not this helper).
+// optionPrelude carries the shared Option `*T` runtime helpers. goalSome is the
+// boxing helper a non-addressable `Option.Some(x)` in a pure-expression value
+// position lowers through: the single-pass emitter cannot hoist a `tmp := x; &tmp`
+// statement there, so it boxes the value into a fresh `*T` via this generic helper
+// instead. goalOptionEq compares two Option encodings by value — both None (nil),
+// or both Some with equal payloads — which doctests need because the bare `*T`
+// encoding would otherwise compare pointer identity, so two equal Some values at
+// different addresses would look unequal. Go package-level declarations are
+// order-independent, so the emitter appends the prelude at the END of the file,
+// gated by the runtime usedOptionHelper flag — emitted only when a goalSome call
+// was actually produced, never for return/Result.Ok-position Some (which
+// optionValueExpr lowers via a hoisted temp, not this helper).
 const optionPrelude = `// goalSome boxes v into the pointer (*T) encoding of an Option Some value.
-func goalSome[T any](v T) *T { return &v }`
+func goalSome[T any](v T) *T { return &v }
+
+// goalOptionEq reports whether two *T Option encodings hold the same value: both
+// None (nil), or both Some with equal payloads.
+func goalOptionEq[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}`
 
 // roKind classifies a function result type as one of goal's lowered core types.
 type roKind int
