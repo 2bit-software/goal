@@ -46,12 +46,13 @@ type emitter struct {
 	// match arm body (e.g. an Ok binding `cfg` -> a gensym `v`). Empty outside a
 	// match arm; consulted by the Ident emission.
 	renames map[string]string
-	// armBinding / armFields scope an enum match arm's payload binding: armBinding
-	// is the source binding name (e.g. `a`) and armFields the variant's field-name
-	// set, so a field access on the binding (`a.since`) exports to the generated Go
-	// field (`<guard>.Since`). Both empty/nil outside an enum match arm.
-	armBinding string
-	armFields  map[string]bool
+	// bindingFields maps each active enum-match payload binding to its variant's
+	// field-name set, so a field access on the binding (`a.since`) exports to the
+	// generated Go field (`<guard>.Since`). It is keyed by source binding name and
+	// scoped per arm like renames — set on entry to emitEnumArm, restored on exit —
+	// so a nested match arm contributes its own binding while an OUTER binding
+	// referenced from within it still resolves. Empty outside an enum match arm.
+	bindingFields map[string]map[string]bool
 	// fileIdents is the set of identifiers used anywhere in the file; it seeds each
 	// function's gensym collision set so a generated name never clashes with source.
 	fileIdents map[string]bool
@@ -200,9 +201,9 @@ func emitFileProbe(f *ast.File, info *sema.Info, suppressPrelude bool, srcFile, 
 		// unsafe nil map (a nil map panics on write). renames/armFields/taken/
 		// recvTypes/curParams start empty and are (re)seeded per funcDecl or per
 		// match arm; typeDecls is overwritten by buildTypeDecls on the next line.
-		renames:   map[string]string{},
-		armFields: map[string]bool{},
-		taken:     map[string]bool{},
+		renames:       map[string]string{},
+		bindingFields: map[string]map[string]bool{},
+		taken:         map[string]bool{},
 		typeDecls: map[string]string{},
 		recvTypes: map[string]string{},
 		curParams: map[string]string{},
@@ -1408,6 +1409,13 @@ func (e *emitter) expr(x ast.Expr) {
 				e.fail("unsupported expression *ast.UnwrapExpr (a `?` in this position is not hoistable)")
 			}
 		}
+		*ast.MatchExpr(x) => {
+			// A hoisted value-position match is substituted by its temp at the top of
+			// expr(); reaching here means it was not hoisted (e.g. on the
+			// short-circuit side of && / ||). Report its source position so the error
+			// anchors to the `match`, not to the backend.
+			e.fail("unsupported expression *ast.MatchExpr at %s (a `match` in this position is not hoistable; bind it to a variable on its own line first)", x.Match)
+		}
 		_ => {
 			e.fail("unsupported expression %T", x)
 		}
@@ -1427,14 +1435,20 @@ func (e *emitter) hoistStmt(s ast.Stmt) {
 	}
 }
 
-// hoistRoots returns the expressions of s that may carry a nested `?`. A statement's
-// own top-level `?` (assignment RHS or a bare expr `?`) is left to the existing
-// handlers by returning its operand rather than the `?` node itself. SPIKE.
+// hoistRoots returns the expressions of s that may carry a nested `?` or a nested
+// value-position `match`. A statement's own top-level `?` or `match` (assignment
+// RHS, a bare expr statement, or the sole return result) is left to the existing
+// dedicated handlers by returning its operand — the `?` operand or the match subject
+// — rather than the `?`/match node itself, so only genuinely nested occurrences are
+// hoisted. SPIKE.
 func hoistRoots(s ast.Stmt) []ast.Expr {
 	match s {
 		*ast.ExprStmt(x) => {
 			if u, ok := x.X.(*ast.UnwrapExpr); ok {
 				return []ast.Expr{u.X}
+			}
+			if m, ok := x.X.(*ast.MatchExpr); ok {
+				return []ast.Expr{m.Subject}
 			}
 			return []ast.Expr{x.X}
 		}
@@ -1443,10 +1457,18 @@ func hoistRoots(s ast.Stmt) []ast.Expr {
 				if u, ok := x.Rhs[0].(*ast.UnwrapExpr); ok {
 					return []ast.Expr{u.X}
 				}
+				if m, ok := x.Rhs[0].(*ast.MatchExpr); ok {
+					return []ast.Expr{m.Subject}
+				}
 			}
 			return x.Rhs
 		}
 		*ast.ReturnStmt(x) => {
+			if len(x.Results) == 1 {
+				if m, ok := x.Results[0].(*ast.MatchExpr); ok {
+					return []ast.Expr{m.Subject}
+				}
+			}
 			return x.Results
 		}
 		*ast.IfStmt(x) => {
@@ -1519,7 +1541,105 @@ func (e *emitter) hoistExpr(x ast.Expr) {
 		*ast.CompositeLit(cl) => {
 			e.hoistArgs(cl.Elts)
 		}
+		*ast.MatchExpr(m) => {
+			// A value-position match reached as a sub-expression lifts to a preceding
+			// `var tmp T` (or probe form) plus its value-position lowering; expr()
+			// then substitutes the temp via e.hoisted. Any nested `?`/match in the
+			// subject is hoisted first so it evaluates ahead of the switch.
+			if _, done := e.hoisted[m]; done {
+				return
+			}
+			if q, isVal := e.valueMatchQualifier(m); isVal {
+				e.hoistExpr(m.Subject)
+				e.hoisted[m] = e.hoistValueMatch(m, q)
+			}
+		}
 		_ => {
+		}
+	}
+}
+
+// hoistValueMatch lifts a value-position match reached as a sub-expression to a
+// preceding `var tmp T` declaration (or the go/types probe form) plus its
+// value-position lowering, and returns the temp name so expr() substitutes it. It
+// mirrors tryAssignMatch's inference / probe / deferral, so a hoisted match resolves
+// its result type exactly as a `name := match` does. SPIKE.
+func (e *emitter) hoistValueMatch(m *ast.MatchExpr, q string) string {
+	name := e.gensym("m")
+	if typ, ok := e.inferMatchType(m); ok {
+		e.p("var " + name + " " + typ + "\n")
+		e.matchValue(m, q, posVar, name)
+	} else if e.probeMode {
+		e.emitProbeMatch(m, q, name)
+	} else {
+		e.fail("value-position `match` used as a sub-expression needs an inferable result type (arms are not all one enum, string, or bool); bind it to `var %s T = match ...` on its own line first", name)
+		return name
+	}
+	e.p("\n")
+	return name
+}
+
+// hoistable reports whether x carries a nested `?` or value-position `match` that
+// hoistExpr would lift out of the enclosing statement. SPIKE.
+func (e *emitter) hoistable(x ast.Expr) bool {
+	return containsUnwrap(x) || e.containsMatch(x)
+}
+
+// containsMatch reports whether x contains a value-position `match` reachable
+// through expr() — not inside a nested match arm body or function literal, which
+// lower in their own scope. It mirrors containsUnwrap: it stops at a match node
+// (returning true) rather than descending into its arms. SPIKE.
+func (e *emitter) containsMatch(x ast.Expr) bool {
+	if x == nil {
+		return false
+	}
+	match x {
+		*ast.MatchExpr(m) => {
+			_, ok := e.valueMatchQualifier(m)
+			return ok
+		}
+		*ast.CallExpr(c) => {
+			if e.containsMatch(c.Fun) {
+				return true
+			}
+			for _, a := range c.Args {
+				if e.containsMatch(a) {
+					return true
+				}
+			}
+			return false
+		}
+		*ast.BinaryExpr(b) => {
+			return e.containsMatch(b.X) || e.containsMatch(b.Y)
+		}
+		*ast.ParenExpr(p) => {
+			return e.containsMatch(p.X)
+		}
+		*ast.UnaryExpr(u) => {
+			return e.containsMatch(u.X)
+		}
+		*ast.StarExpr(s) => {
+			return e.containsMatch(s.X)
+		}
+		*ast.IndexExpr(i) => {
+			return e.containsMatch(i.X) || e.containsMatch(i.Index)
+		}
+		*ast.SelectorExpr(s) => {
+			return e.containsMatch(s.X)
+		}
+		*ast.KeyValueExpr(kv) => {
+			return e.containsMatch(kv.Value)
+		}
+		*ast.CompositeLit(cl) => {
+			for _, el := range cl.Elts {
+				if e.containsMatch(el) {
+					return true
+				}
+			}
+			return false
+		}
+		_ => {
+			return false
 		}
 	}
 }
@@ -1531,12 +1651,12 @@ func (e *emitter) hoistExpr(x ast.Expr) {
 func (e *emitter) hoistArgs(args []ast.Expr) {
 	last := -1
 	for k, a := range args {
-		if containsUnwrap(a) {
+		if e.hoistable(a) {
 			last = k
 		}
 	}
 	for i, a := range args {
-		if containsUnwrap(a) {
+		if e.hoistable(a) {
 			e.hoistExpr(a)
 		} else if i < last && containsCall(a) {
 			e.bindTemp(a)
@@ -1677,12 +1797,15 @@ func (e *emitter) selectorExpr(x *ast.SelectorExpr) {
 	e.expr(x.X)
 	e.p(".")
 	if x.Sel != nil {
-		// A field access on the current enum match arm's payload binding
-		// (`a.since`) addresses the generated, exported struct field
-		// (`<guard>.Since`); the binding ident itself is rewritten by renames.
-		if id, ok := x.X.(*ast.Ident); ok && id.Name == e.armBinding && e.armFields[x.Sel.Name] {
-			e.p(exported(x.Sel.Name))
-			return
+		// A field access on any active enum match arm's payload binding (`a.since`)
+		// — the current arm's or an outer arm's, reachable through a nested match —
+		// addresses the generated, exported struct field (`<guard>.Since`); the
+		// binding ident itself is rewritten by renames.
+		if id, ok := x.X.(*ast.Ident); ok {
+			if fs, ok := e.bindingFields[id.Name]; ok && fs[x.Sel.Name] {
+				e.p(exported(x.Sel.Name))
+				return
+			}
 		}
 		e.p(x.Sel.Name)
 	}
@@ -1729,10 +1852,9 @@ func (e *emitter) exprText(x ast.Expr) string {
 	sub := &emitter{
 		info:        e.info,
 		pointerRecv: e.pointerRecv,
-		renames:     e.renames,
-		armBinding:  e.armBinding,
-		armFields:   e.armFields,
-		fileIdents:  e.fileIdents,
+		renames:       e.renames,
+		bindingFields: e.bindingFields,
+		fileIdents:    e.fileIdents,
 		typeDecls:   e.typeDecls,
 		enumMethods: e.enumMethods,
 		// Share the gensym reservation set by reference so a name minted while
@@ -2375,6 +2497,22 @@ func (e *emitter) tryVarMatch(d ast.Decl) bool {
 	e.p("\n")
 	e.matchValue(m, q, posVar, name)
 	return true
+}
+
+// valueMatchQualifier reports whether m is a value-position match the backend can
+// lower — a sealed-interface, Result, Option, or enum match — and returns the
+// qualifier matchValue dispatches on (unused for a sealed match, which matchValue
+// re-detects). A match over an unresolved scrutinee is not claimed, so it keeps the
+// existing unsupported-expression diagnostic rather than lowering wrongly.
+func (e *emitter) valueMatchQualifier(m *ast.MatchExpr) (string, bool) {
+	if isSealedMatch(m) {
+		return "", true
+	}
+	q := matchQualifier(m)
+	if q == "Result" || q == "Option" || enumOf(e.info, q) != nil {
+		return q, true
+	}
+	return "", false
 }
 
 // matchValue lowers a value-position (return/var) match over a Result, Option, or
@@ -3357,16 +3495,19 @@ func (e *emitter) emitEnumArm(arm *ast.MatchArm, vp *ast.VariantPattern, en *sem
 			e.renames = map[string]string{}
 		}
 		e.renames[binding] = guard
-		prevBinding, prevFields := e.armBinding, e.armFields
-		e.armBinding = binding
+		var fields map[string]bool
 		if en != nil && vp.Variant != nil {
-			e.armFields = en.FieldSet[vp.Variant.Name]
-		} else {
-			e.armFields = nil
+			fields = en.FieldSet[vp.Variant.Name]
 		}
+		prevFields, hadPrev := e.bindingFields[binding]
+		e.bindingFields[binding] = fields
 		defer func() {
 			delete(e.renames, binding)
-			e.armBinding, e.armFields = prevBinding, prevFields
+			if hadPrev {
+				e.bindingFields[binding] = prevFields
+			} else {
+				delete(e.bindingFields, binding)
+			}
 		}()
 	}
 	e.armWrap(arm.Body, pos, name)
@@ -3384,6 +3525,17 @@ func (e *emitter) emitEnumArm(arm *ast.MatchArm, vp *ast.VariantPattern, en *sem
 // lower through armBody's `e.expr` (tryOptionValue), so they fall through to the
 // plain `return <body>` below and keep their existing emit shape.
 func (e *emitter) armWrap(body ast.Node, pos matchPos, name string) {
+	// An arm whose body is itself a value-position `match` lowers in place with this
+	// arm's position and target, so the inner type-switch nests inside this arm's
+	// branch and can reference this arm's payload binding. Hoisting it to a temp (the
+	// sub-expression path) would lift it out of the binding's scope, so a
+	// nested-in-arm match lowers here rather than through hoistExpr.
+	if mx, ok := body.(*ast.MatchExpr); ok {
+		if q, isVal := e.valueMatchQualifier(mx); isVal {
+			e.matchValue(mx, q, pos, name)
+			return
+		}
+	}
 	switch pos {
 	case posReturn:
 		if expr, isExpr := body.(ast.Expr); isExpr {

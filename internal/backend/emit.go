@@ -23,8 +23,7 @@ type emitter struct {
 	enumMethods        map[string][]*ast.FuncDecl
 	fnKind             roKind
 	renames            map[string]string
-	armBinding         string
-	armFields          map[string]bool
+	bindingFields      map[string]map[string]bool
 	fileIdents         map[string]bool
 	taken              map[string]bool
 	okName, errName    string
@@ -47,213 +46,213 @@ type emitter struct {
 	curMatchProbe      matchProbeState
 }
 
-//line emit.goal:154
+//line emit.goal:155
 type matchProbe struct {
 	prefix string
 }
 
-//line emit.goal:162
+//line emit.goal:163
 type matchProbeState struct {
 	active bool
 	prefix string
 	count  int
 }
 
-//line emit.goal:176
+//line emit.goal:177
 func emitFileWith(f *ast.File, info *sema.Info, suppressPrelude bool, srcFile string) (src string, usedOption bool, warns []pipeline.Warning, err error) {
-	/*line emit.goal:177*/ src, usedOption, warns, _, err = emitFileProbe(f, info, suppressPrelude, srcFile, "", false, nil)
-	/*line emit.goal:178*/ return src, usedOption, warns, err
+	/*line emit.goal:178*/ src, usedOption, warns, _, err = emitFileProbe(f, info, suppressPrelude, srcFile, "", false, nil)
+	/*line emit.goal:179*/ return src, usedOption, warns, err
 }
 
-//line emit.goal:188
+//line emit.goal:189
 func emitFileProbe(f *ast.File, info *sema.Info, suppressPrelude bool, srcFile, fileTag string, probeMode bool, resolved map[string]string) (src string, usedOption bool, warns []pipeline.Warning, unresolved []matchProbe, err error) {
-	/*line emit.goal:189*/ e := emitter{info: info, pointerRecv: pointerReceiverSet(f), enumMethods: buildEnumMethods(f, info), fileIdents: fileIdentSet(f), suppressPrelude: suppressPrelude, srcFile: srcFile, fileTag: fileTag, probeMode: probeMode, resolvedMatchTypes: resolved, renames: map[string]string{}, armFields: map[string]bool{}, taken: map[string]bool{}, typeDecls: map[string]string{}, recvTypes: map[string]string{}, curParams: map[string]string{}, arity: newArityResolver(f)}
-	/*line emit.goal:213*/ e.typeDecls = e.buildTypeDecls(f)
-	/*line emit.goal:214*/ e.file(f)
-	/*line emit.goal:215*/ if e.err != nil {
-		/*line emit.goal:216*/ return "", false, nil, nil, e.err
+	/*line emit.goal:190*/ e := emitter{info: info, pointerRecv: pointerReceiverSet(f), enumMethods: buildEnumMethods(f, info), fileIdents: fileIdentSet(f), suppressPrelude: suppressPrelude, srcFile: srcFile, fileTag: fileTag, probeMode: probeMode, resolvedMatchTypes: resolved, renames: map[string]string{}, bindingFields: map[string]map[string]bool{}, taken: map[string]bool{}, typeDecls: map[string]string{}, recvTypes: map[string]string{}, curParams: map[string]string{}, arity: newArityResolver(f)}
+	/*line emit.goal:214*/ e.typeDecls = e.buildTypeDecls(f)
+	/*line emit.goal:215*/ e.file(f)
+	/*line emit.goal:216*/ if e.err != nil {
+		/*line emit.goal:217*/ return "", false, nil, nil, e.err
 	}
-	/*line emit.goal:218*/ return e.b.String(), e.usedOptionHelper, e.warns, e.unresolvedMatches, nil
+	/*line emit.goal:219*/ return e.b.String(), e.usedOptionHelper, e.warns, e.unresolvedMatches, nil
 }
 
-//line emit.goal:226
+//line emit.goal:227
 func (e *emitter) gensym(want string) string {
-	/*line emit.goal:227*/ if e.taken == nil {
-		/*line emit.goal:228*/ e.taken = map[string]bool{}
+	/*line emit.goal:228*/ if e.taken == nil {
+		/*line emit.goal:229*/ e.taken = map[string]bool{}
 	}
-	/*line emit.goal:230*/ name := want
-	/*line emit.goal:231*/ for i := 1; e.taken[name]; i++ {
-		/*line emit.goal:232*/ name = want + strconv.Itoa(i)
+	/*line emit.goal:231*/ name := want
+	/*line emit.goal:232*/ for i := 1; e.taken[name]; i++ {
+		/*line emit.goal:233*/ name = want + strconv.Itoa(i)
 	}
-	/*line emit.goal:234*/ e.taken[name] = true
-	/*line emit.goal:235*/ return name
+	/*line emit.goal:235*/ e.taken[name] = true
+	/*line emit.goal:236*/ return name
 }
 
-//line emit.goal:241
+//line emit.goal:242
 func (e *emitter) newScope() map[string]bool {
-	/*line emit.goal:242*/ s := make(map[string]bool, len(e.fileIdents))
-	/*line emit.goal:243*/ for k := range e.fileIdents {
-		/*line emit.goal:244*/ s[k] = true
+	/*line emit.goal:243*/ s := make(map[string]bool, len(e.fileIdents))
+	/*line emit.goal:244*/ for k := range e.fileIdents {
+		/*line emit.goal:245*/ s[k] = true
 	}
-	/*line emit.goal:246*/ return s
+	/*line emit.goal:247*/ return s
 }
 
-//line emit.goal:250
+//line emit.goal:251
 func (e *emitter) fail(format string, args ...any) {
-	/*line emit.goal:251*/ if e.err == nil {
-		/*line emit.goal:252*/ e.err = fmt.Errorf("backend: "+format, args...)
+	/*line emit.goal:252*/ if e.err == nil {
+		/*line emit.goal:253*/ e.err = fmt.Errorf("backend: "+format, args...)
 	}
 }
 
-//line emit.goal:256
+//line emit.goal:257
 func (e *emitter) p(s string) {
-	/*line emit.goal:257*/ if e.err == nil {
-		/*line emit.goal:258*/ e.b.WriteString(s)
+	/*line emit.goal:258*/ if e.err == nil {
+		/*line emit.goal:259*/ e.b.WriteString(s)
 	}
 }
 
-//line emit.goal:262
+//line emit.goal:263
 func (e *emitter) file(f *ast.File) {
-	/*line emit.goal:263*/ if f == nil || f.Name == nil {
-		/*line emit.goal:264*/ e.fail("file has no package name")
-		/*line emit.goal:265*/ return
+	/*line emit.goal:264*/ if f == nil || f.Name == nil {
+		/*line emit.goal:265*/ e.fail("file has no package name")
+		/*line emit.goal:266*/ return
 	}
-	/*line emit.goal:267*/ e.p("package ")
-	/*line emit.goal:268*/ e.p(f.Name.Name)
-	/*line emit.goal:269*/ e.p("\n\n")
-	/*line emit.goal:273*/ if needsFmtImport(f) && !importsPkg(f, "fmt") {
-		/*line emit.goal:274*/ e.p("import \"fmt\"\n\n")
+	/*line emit.goal:268*/ e.p("package ")
+	/*line emit.goal:269*/ e.p(f.Name.Name)
+	/*line emit.goal:270*/ e.p("\n\n")
+	/*line emit.goal:274*/ if needsFmtImport(f) && !importsPkg(f, "fmt") {
+		/*line emit.goal:275*/ e.p("import \"fmt\"\n\n")
 	}
-	/*line emit.goal:280*/ preludeDone := e.suppressPrelude || !needsResultPrelude(e.info)
-	/*line emit.goal:281*/ for _, d := range f.Decls {
-		/*line emit.goal:282*/ if !preludeDone && !isImportDecl(d) {
-			/*line emit.goal:283*/ e.p(resultPrelude)
-			/*line emit.goal:284*/ e.p("\n\n")
-			/*line emit.goal:285*/ preludeDone = true
+	/*line emit.goal:281*/ preludeDone := e.suppressPrelude || !needsResultPrelude(e.info)
+	/*line emit.goal:282*/ for _, d := range f.Decls {
+		/*line emit.goal:283*/ if !preludeDone && !isImportDecl(d) {
+			/*line emit.goal:284*/ e.p(resultPrelude)
+			/*line emit.goal:285*/ e.p("\n\n")
+			/*line emit.goal:286*/ preludeDone = true
 		}
-		/*line emit.goal:287*/ e.decl(d)
-		/*line emit.goal:288*/ e.p("\n\n")
+		/*line emit.goal:288*/ e.decl(d)
+		/*line emit.goal:289*/ e.p("\n\n")
 	}
-	/*line emit.goal:290*/ if !preludeDone {
-		/*line emit.goal:292*/ e.p(resultPrelude)
-		/*line emit.goal:293*/ e.p("\n\n")
+	/*line emit.goal:291*/ if !preludeDone {
+		/*line emit.goal:293*/ e.p(resultPrelude)
+		/*line emit.goal:294*/ e.p("\n\n")
 	}
-	/*line emit.goal:298*/ if !e.suppressPrelude && e.usedOptionHelper {
-		/*line emit.goal:299*/ e.p(optionPrelude)
-		/*line emit.goal:300*/ e.p("\n\n")
+	/*line emit.goal:299*/ if !e.suppressPrelude && e.usedOptionHelper {
+		/*line emit.goal:300*/ e.p(optionPrelude)
+		/*line emit.goal:301*/ e.p("\n\n")
 	}
 }
 
-//line emit.goal:306
+//line emit.goal:307
 func isImportDecl(d ast.Decl) bool {
-	/*line emit.goal:307*/ gd, ok := d.(*ast.GenDecl)
-	/*line emit.goal:308*/ return ok && gd.Tok.String() == "import"
+	/*line emit.goal:308*/ gd, ok := d.(*ast.GenDecl)
+	/*line emit.goal:309*/ return ok && gd.Tok.String() == "import"
 }
 
-//line emit.goal:311
+//line emit.goal:312
 func (e *emitter) decl(d ast.Decl) {
-	/*line emit.goal:312*/ switch v1 := d.(type) {
+	/*line emit.goal:313*/ switch v1 := d.(type) {
 	case *ast.GenDecl:
 		{
-			/*line emit.goal:314*/ e.genDecl(v1)
-			/*line emit.goal:318*/ e.implementsMarkers(v1)
+			/*line emit.goal:315*/ e.genDecl(v1)
+			/*line emit.goal:319*/ e.implementsMarkers(v1)
 		}
 	case *ast.FuncDecl:
 		{
-			/*line emit.goal:321*/ e.funcDecl(v1)
+			/*line emit.goal:322*/ e.funcDecl(v1)
 		}
 	case *ast.EnumDecl:
 		{
-			/*line emit.goal:324*/ e.enumDecl(v1)
+			/*line emit.goal:325*/ e.enumDecl(v1)
 		}
 	case *ast.SealedInterfaceDecl:
 		{
-			/*line emit.goal:327*/ e.sealedInterfaceDecl(v1)
+			/*line emit.goal:328*/ e.sealedInterfaceDecl(v1)
 		}
 	default:
 		{
-			/*line emit.goal:330*/ e.fail("unsupported declaration %T", d)
+			/*line emit.goal:331*/ e.fail("unsupported declaration %T", d)
 		}
 	}
 }
 
-//line emit.goal:339
+//line emit.goal:340
 func (e *emitter) enumDecl(d *ast.EnumDecl) {
-	/*line emit.goal:340*/ if d.Name == nil {
-		/*line emit.goal:341*/ e.fail("enum declaration has no name")
-		/*line emit.goal:342*/ return
+	/*line emit.goal:341*/ if d.Name == nil {
+		/*line emit.goal:342*/ e.fail("enum declaration has no name")
+		/*line emit.goal:343*/ return
 	}
-	/*line emit.goal:344*/ en := enumOf(e.info, d.Name.Name)
-	/*line emit.goal:345*/ if en == nil {
-		/*line emit.goal:346*/ e.fail("enum %s not resolved", d.Name.Name)
-		/*line emit.goal:347*/ return
+	/*line emit.goal:345*/ en := enumOf(e.info, d.Name.Name)
+	/*line emit.goal:346*/ if en == nil {
+		/*line emit.goal:347*/ e.fail("enum %s not resolved", d.Name.Name)
+		/*line emit.goal:348*/ return
 	}
-	/*line emit.goal:349*/ methods := e.enumMethods[en.Name]
-	/*line emit.goal:350*/ if len(methods) == 0 {
-		/*line emit.goal:353*/ e.p(genEnum(en))
-		/*line emit.goal:354*/ return
+	/*line emit.goal:350*/ methods := e.enumMethods[en.Name]
+	/*line emit.goal:351*/ if len(methods) == 0 {
+		/*line emit.goal:354*/ e.p(genEnum(en))
+		/*line emit.goal:355*/ return
 	}
-	/*line emit.goal:359*/ e.p("type " + en.Name + " interface {\n")
-	/*line emit.goal:360*/ for _, m := range methods {
-		/*line emit.goal:361*/ if m.Name == nil {
-			/*line emit.goal:362*/ e.fail("enum %s has a receiver method with no name", en.Name)
-			/*line emit.goal:363*/ return
+	/*line emit.goal:360*/ e.p("type " + en.Name + " interface {\n")
+	/*line emit.goal:361*/ for _, m := range methods {
+		/*line emit.goal:362*/ if m.Name == nil {
+			/*line emit.goal:363*/ e.fail("enum %s has a receiver method with no name", en.Name)
+			/*line emit.goal:364*/ return
 		}
-		/*line emit.goal:365*/ e.p(m.Name.Name)
-		/*line emit.goal:366*/ e.funcSig(m.Type)
-		/*line emit.goal:367*/ e.p("\n")
+		/*line emit.goal:366*/ e.p(m.Name.Name)
+		/*line emit.goal:367*/ e.funcSig(m.Type)
+		/*line emit.goal:368*/ e.p("\n")
 	}
-	/*line emit.goal:369*/ e.p("is" + en.Name + "()\n}\n\n")
-	/*line emit.goal:370*/ e.p(genEnumVariants(en))
+	/*line emit.goal:370*/ e.p("is" + en.Name + "()\n}\n\n")
+	/*line emit.goal:371*/ e.p(genEnumVariants(en))
 }
 
-//line emit.goal:378
+//line emit.goal:379
 func (e *emitter) sealedInterfaceDecl(d *ast.SealedInterfaceDecl) {
-	/*line emit.goal:379*/ if d.Name == nil {
-		/*line emit.goal:380*/ e.fail("sealed interface declaration has no name")
-		/*line emit.goal:381*/ return
+	/*line emit.goal:380*/ if d.Name == nil {
+		/*line emit.goal:381*/ e.fail("sealed interface declaration has no name")
+		/*line emit.goal:382*/ return
 	}
-	/*line emit.goal:383*/ if d.Methods == nil || len(d.Methods.List) == 0 {
-		/*line emit.goal:384*/ e.p(genSealedInterface(d.Name.Name))
-		/*line emit.goal:385*/ return
+	/*line emit.goal:384*/ if d.Methods == nil || len(d.Methods.List) == 0 {
+		/*line emit.goal:385*/ e.p(genSealedInterface(d.Name.Name))
+		/*line emit.goal:386*/ return
 	}
-	/*line emit.goal:387*/ e.p("type " + d.Name.Name + " interface {\n")
-	/*line emit.goal:388*/ for _, m := range d.Methods.List {
-		/*line emit.goal:389*/ e.interfaceMethod(m)
-		/*line emit.goal:390*/ e.p("\n")
+	/*line emit.goal:388*/ e.p("type " + d.Name.Name + " interface {\n")
+	/*line emit.goal:389*/ for _, m := range d.Methods.List {
+		/*line emit.goal:390*/ e.interfaceMethod(m)
+		/*line emit.goal:391*/ e.p("\n")
 	}
-	/*line emit.goal:392*/ e.p("is" + d.Name.Name + "()\n}")
+	/*line emit.goal:393*/ e.p("is" + d.Name.Name + "()\n}")
 }
 
-//line emit.goal:399
+//line emit.goal:400
 func (e *emitter) implementsMarkers(d *ast.GenDecl) {
-	/*line emit.goal:400*/ for _, s := range d.Specs {
-		/*line emit.goal:401*/ ts, ok := s.(*ast.TypeSpec)
-		/*line emit.goal:402*/ if !ok || ts.Name == nil {
-			/*line emit.goal:403*/ continue
+	/*line emit.goal:401*/ for _, s := range d.Specs {
+		/*line emit.goal:402*/ ts, ok := s.(*ast.TypeSpec)
+		/*line emit.goal:403*/ if !ok || ts.Name == nil {
+			/*line emit.goal:404*/ continue
 		}
-		/*line emit.goal:405*/ st, ok := ts.Type.(*ast.StructType)
-		/*line emit.goal:406*/ if !ok || st.Implements == nil {
-			/*line emit.goal:407*/ continue
+		/*line emit.goal:406*/ st, ok := ts.Type.(*ast.StructType)
+		/*line emit.goal:407*/ if !ok || st.Implements == nil {
+			/*line emit.goal:408*/ continue
 		}
-		/*line emit.goal:409*/ e.p("\n\n")
-		/*line emit.goal:410*/ e.implementsMarker(ts.Name.Name, st.Implements)
+		/*line emit.goal:410*/ e.p("\n\n")
+		/*line emit.goal:411*/ e.implementsMarker(ts.Name.Name, st.Implements)
 	}
 }
 
-//line emit.goal:414
+//line emit.goal:415
 func (e *emitter) implementsMarker(typeName string, clause *ast.ImplementsClause) {
-	/*line emit.goal:415*/ iface := typeExprName(clause.Type)
-	/*line emit.goal:416*/ if iface == "" {
-		/*line emit.goal:417*/ e.fail("implements clause on %s has an unsupported interface type %T", typeName, clause.Type)
-		/*line emit.goal:418*/ return
+	/*line emit.goal:416*/ iface := typeExprName(clause.Type)
+	/*line emit.goal:417*/ if iface == "" {
+		/*line emit.goal:418*/ e.fail("implements clause on %s has an unsupported interface type %T", typeName, clause.Type)
+		/*line emit.goal:419*/ return
 	}
-	/*line emit.goal:420*/ switch {
+	/*line emit.goal:421*/ switch {
 	case isSealed(e.info, iface):
 		e.p(genMarkerMethod(typeName, iface))
 		for _, emb := range sealedEmbeds(e.info, iface) {
-			/*line emit.goal:427*/ e.p("\n\n")
-			/*line emit.goal:428*/ e.p(genMarkerMethod(typeName, emb))
+			/*line emit.goal:428*/ e.p("\n\n")
+			/*line emit.goal:429*/ e.p(genMarkerMethod(typeName, emb))
 		}
 	case e.pointerRecv[typeName]:
 		e.p(fmt.Sprintf("var _ %s = (*%s)(nil)", iface, typeName))
@@ -262,102 +261,102 @@ func (e *emitter) implementsMarker(typeName string, clause *ast.ImplementsClause
 	}
 }
 
-//line emit.goal:440
+//line emit.goal:441
 func typeExprName(x ast.Expr) string {
-	/*line emit.goal:441*/ switch v1 := x.(type) {
+	/*line emit.goal:442*/ switch v1 := x.(type) {
 	case *ast.Ident:
 		{
-			/*line emit.goal:443*/ return v1.Name
+			/*line emit.goal:444*/ return v1.Name
 		}
 	case *ast.SelectorExpr:
 		{
-			/*line emit.goal:446*/ base := typeExprName(v1.X)
-			/*line emit.goal:447*/ if base == "" || v1.Sel == nil {
-				/*line emit.goal:448*/ return ""
+			/*line emit.goal:447*/ base := typeExprName(v1.X)
+			/*line emit.goal:448*/ if base == "" || v1.Sel == nil {
+				/*line emit.goal:449*/ return ""
 			}
-			/*line emit.goal:450*/ return base + "." + v1.Sel.Name
+			/*line emit.goal:451*/ return base + "." + v1.Sel.Name
 		}
 	case *ast.StarExpr:
 		{
-			/*line emit.goal:453*/ inner := typeExprName(v1.X)
-			/*line emit.goal:454*/ if inner == "" {
-				/*line emit.goal:455*/ return ""
+			/*line emit.goal:454*/ inner := typeExprName(v1.X)
+			/*line emit.goal:455*/ if inner == "" {
+				/*line emit.goal:456*/ return ""
 			}
-			/*line emit.goal:457*/ return "*" + inner
+			/*line emit.goal:458*/ return "*" + inner
 		}
 	default:
 		{
-			/*line emit.goal:460*/ return ""
+			/*line emit.goal:461*/ return ""
 		}
 	}
 }
 
-//line emit.goal:465
+//line emit.goal:466
 func (e *emitter) genDecl(d *ast.GenDecl) {
-	/*line emit.goal:466*/ e.p(d.Tok.String())
-	/*line emit.goal:467*/ e.p(" ")
-	/*line emit.goal:468*/ multi := len(d.Specs) > 1
-	/*line emit.goal:469*/ if multi {
-		/*line emit.goal:470*/ e.p("(\n")
+	/*line emit.goal:467*/ e.p(d.Tok.String())
+	/*line emit.goal:468*/ e.p(" ")
+	/*line emit.goal:469*/ multi := len(d.Specs) > 1
+	/*line emit.goal:470*/ if multi {
+		/*line emit.goal:471*/ e.p("(\n")
 	}
-	/*line emit.goal:472*/ for _, s := range d.Specs {
-		/*line emit.goal:473*/ e.spec(s)
-		/*line emit.goal:474*/ e.p("\n")
+	/*line emit.goal:473*/ for _, s := range d.Specs {
+		/*line emit.goal:474*/ e.spec(s)
+		/*line emit.goal:475*/ e.p("\n")
 	}
-	/*line emit.goal:476*/ if multi {
-		/*line emit.goal:477*/ e.p(")")
+	/*line emit.goal:477*/ if multi {
+		/*line emit.goal:478*/ e.p(")")
 	}
 }
 
-//line emit.goal:481
+//line emit.goal:482
 func (e *emitter) spec(s ast.Spec) {
-	/*line emit.goal:482*/ switch v1 := s.(type) {
+	/*line emit.goal:483*/ switch v1 := s.(type) {
 	case *ast.ImportSpec:
 		{
-			/*line emit.goal:484*/ if v1.Name != nil {
-				/*line emit.goal:485*/ e.p(v1.Name.Name)
-				/*line emit.goal:486*/ e.p(" ")
+			/*line emit.goal:485*/ if v1.Name != nil {
+				/*line emit.goal:486*/ e.p(v1.Name.Name)
+				/*line emit.goal:487*/ e.p(" ")
 			}
-			/*line emit.goal:488*/ if v1.Path != nil {
-				/*line emit.goal:489*/ e.p(v1.Path.Value)
+			/*line emit.goal:489*/ if v1.Path != nil {
+				/*line emit.goal:490*/ e.p(v1.Path.Value)
 			}
 		}
 	case *ast.ValueSpec:
 		{
-			/*line emit.goal:493*/ e.identList(v1.Names)
-			/*line emit.goal:494*/ if v1.Type != nil {
-				/*line emit.goal:495*/ e.p(" ")
-				/*line emit.goal:496*/ e.expr(v1.Type)
+			/*line emit.goal:494*/ e.identList(v1.Names)
+			/*line emit.goal:495*/ if v1.Type != nil {
+				/*line emit.goal:496*/ e.p(" ")
+				/*line emit.goal:497*/ e.expr(v1.Type)
 			}
-			/*line emit.goal:498*/ if len(v1.Values) > 0 {
-				/*line emit.goal:499*/ e.p(" = ")
-				/*line emit.goal:500*/ e.exprList(v1.Values)
+			/*line emit.goal:499*/ if len(v1.Values) > 0 {
+				/*line emit.goal:500*/ e.p(" = ")
+				/*line emit.goal:501*/ e.exprList(v1.Values)
 			}
 		}
 	case *ast.TypeSpec:
 		{
-			/*line emit.goal:504*/ if v1.Name != nil {
-				/*line emit.goal:505*/ e.p(v1.Name.Name)
+			/*line emit.goal:505*/ if v1.Name != nil {
+				/*line emit.goal:506*/ e.p(v1.Name.Name)
 			}
-			/*line emit.goal:507*/ if v1.TypeParams != nil {
-				/*line emit.goal:508*/ e.fieldList(v1.TypeParams, "[", "]")
+			/*line emit.goal:508*/ if v1.TypeParams != nil {
+				/*line emit.goal:509*/ e.fieldList(v1.TypeParams, "[", "]")
 			}
-			/*line emit.goal:510*/ e.p(" ")
-			/*line emit.goal:511*/ if v1.Assign != (token.Pos{}) {
-				/*line emit.goal:512*/ e.p("= ")
+			/*line emit.goal:511*/ e.p(" ")
+			/*line emit.goal:512*/ if v1.Assign != (token.Pos{}) {
+				/*line emit.goal:513*/ e.p("= ")
 			}
-			/*line emit.goal:514*/ e.expr(v1.Type)
+			/*line emit.goal:515*/ e.expr(v1.Type)
 		}
 	default:
 		{
-			/*line emit.goal:517*/ e.fail("unsupported spec %T", s)
+			/*line emit.goal:518*/ e.fail("unsupported spec %T", s)
 		}
 	}
 }
 
-//line emit.goal:522
+//line emit.goal:523
 func (e *emitter) funcDecl(d *ast.FuncDecl) {
-	/*line emit.goal:529*/ var isDerive bool
+	/*line emit.goal:530*/ var isDerive bool
 	switch d.Mod.(type) {
 	case ast.FuncMod_FuncPlain:
 		isDerive = false
@@ -368,158 +367,158 @@ func (e *emitter) funcDecl(d *ast.FuncDecl) {
 	default:
 		panic("unreachable: non-exhaustive ast.FuncMod (compiler invariant violated)")
 	}
-	/*line emit.goal:534*/ if isDerive {
-		/*line emit.goal:535*/ e.deriveDecl(d)
-		/*line emit.goal:536*/ return
+	/*line emit.goal:535*/ if isDerive {
+		/*line emit.goal:536*/ e.deriveDecl(d)
+		/*line emit.goal:537*/ return
 	}
-	/*line emit.goal:545*/ kind, _ := resultOptionKind(d.Type)
-	/*line emit.goal:546*/ var closedT, closedE string
+	/*line emit.goal:546*/ kind, _ := resultOptionKind(d.Type)
+	/*line emit.goal:547*/ var closedT, closedE string
 
-	/*line emit.goal:547*/
+	/*line emit.goal:548*/
 	if t, eType, ok := e.closedResultTE(d); ok {
-		/*line emit.goal:548*/ kind, closedT, closedE = roResultClosed, t, eType
+		/*line emit.goal:549*/ kind, closedT, closedE = roResultClosed, t, eType
 	}
-	/*line emit.goal:550*/ prevKind, prevOk, prevErr, prevTaken := e.fnKind, e.okName, e.errName, e.taken
-	/*line emit.goal:551*/ prevClosedT, prevClosedE := e.closedT, e.closedE
-	/*line emit.goal:552*/ prevRecvTypes := e.recvTypes
-	/*line emit.goal:553*/ prevCurParams := e.curParams
-	/*line emit.goal:554*/ prevNativeErr, prevLeadNames := e.nativeErr, e.leadNames
-	/*line emit.goal:555*/ e.fnKind, e.taken, e.okName, e.errName = kind, e.newScope(), "", ""
-	/*line emit.goal:556*/ e.closedT, e.closedE = closedT, closedE
-	/*line emit.goal:557*/ e.recvTypes = e.buildRecvTypes(d)
-	/*line emit.goal:558*/ e.curParams = buildCurParams(d)
-	/*line emit.goal:559*/ e.nativeErr, e.leadNames = false, nil
-	/*line emit.goal:560*/ if kind == roResultOpen {
-		/*line emit.goal:561*/ e.okName = e.gensym("ok")
-		/*line emit.goal:562*/ e.errName = e.gensym("err")
+	/*line emit.goal:551*/ prevKind, prevOk, prevErr, prevTaken := e.fnKind, e.okName, e.errName, e.taken
+	/*line emit.goal:552*/ prevClosedT, prevClosedE := e.closedT, e.closedE
+	/*line emit.goal:553*/ prevRecvTypes := e.recvTypes
+	/*line emit.goal:554*/ prevCurParams := e.curParams
+	/*line emit.goal:555*/ prevNativeErr, prevLeadNames := e.nativeErr, e.leadNames
+	/*line emit.goal:556*/ e.fnKind, e.taken, e.okName, e.errName = kind, e.newScope(), "", ""
+	/*line emit.goal:557*/ e.closedT, e.closedE = closedT, closedE
+	/*line emit.goal:558*/ e.recvTypes = e.buildRecvTypes(d)
+	/*line emit.goal:559*/ e.curParams = buildCurParams(d)
+	/*line emit.goal:560*/ e.nativeErr, e.leadNames = false, nil
+	/*line emit.goal:561*/ if kind == roResultOpen {
+		/*line emit.goal:562*/ e.okName = e.gensym("ok")
+		/*line emit.goal:563*/ e.errName = e.gensym("err")
 	} else if lead, ok := nativeTrailingError(d.Type); ok && bodyHasUnwrap(d.Body) {
-		/*line emit.goal:568*/ e.nativeErr = true
-		/*line emit.goal:569*/ e.leadNames = make([]string, len(lead))
-		/*line emit.goal:570*/ for i := range lead {
-			/*line emit.goal:571*/ e.leadNames[i] = e.gensym("v")
+		/*line emit.goal:569*/ e.nativeErr = true
+		/*line emit.goal:570*/ e.leadNames = make([]string, len(lead))
+		/*line emit.goal:571*/ for i := range lead {
+			/*line emit.goal:572*/ e.leadNames[i] = e.gensym("v")
 		}
-		/*line emit.goal:573*/ e.errName = e.gensym("err")
+		/*line emit.goal:574*/ e.errName = e.gensym("err")
 	} else if names, errn, ok := nativeTrailingErrorNamed(d.Type); ok && bodyHasUnwrap(d.Body) {
-		/*line emit.goal:582*/ e.nativeErr = true
-		/*line emit.goal:583*/ e.leadNames = names
-		/*line emit.goal:584*/ e.errName = errn
-		/*line emit.goal:585*/ for _, nm := range names {
-			/*line emit.goal:586*/ e.taken[nm] = true
+		/*line emit.goal:583*/ e.nativeErr = true
+		/*line emit.goal:584*/ e.leadNames = names
+		/*line emit.goal:585*/ e.errName = errn
+		/*line emit.goal:586*/ for _, nm := range names {
+			/*line emit.goal:587*/ e.taken[nm] = true
 		}
-		/*line emit.goal:588*/ e.taken[errn] = true
+		/*line emit.goal:589*/ e.taken[errn] = true
 	}
-	/*line emit.goal:590*/ defer func() {
-		/*line emit.goal:591*/ e.fnKind, e.okName, e.errName, e.taken = prevKind, prevOk, prevErr, prevTaken
-		/*line emit.goal:592*/ e.closedT, e.closedE = prevClosedT, prevClosedE
-		/*line emit.goal:593*/ e.recvTypes = prevRecvTypes
-		/*line emit.goal:594*/ e.curParams = prevCurParams
-		/*line emit.goal:595*/ e.nativeErr, e.leadNames = prevNativeErr, prevLeadNames
+	/*line emit.goal:591*/ defer func() {
+		/*line emit.goal:592*/ e.fnKind, e.okName, e.errName, e.taken = prevKind, prevOk, prevErr, prevTaken
+		/*line emit.goal:593*/ e.closedT, e.closedE = prevClosedT, prevClosedE
+		/*line emit.goal:594*/ e.recvTypes = prevRecvTypes
+		/*line emit.goal:595*/ e.curParams = prevCurParams
+		/*line emit.goal:596*/ e.nativeErr, e.leadNames = prevNativeErr, prevLeadNames
 	}()
-	/*line emit.goal:603*/ if d.Recv != nil && len(d.Recv.List) > 0 {
-		/*line emit.goal:604*/ recvType := d.Recv.List[0].Type
-		/*line emit.goal:611*/ if _, isPtr := recvType.(*ast.StarExpr); isPtr {
-			/*line emit.goal:612*/ if en := enumOf(e.info, recvBaseType(recvType)); en != nil {
-				/*line emit.goal:613*/ e.fail("method on sum type %s has a pointer receiver, which is not supported: a sum type lowers to a Go interface and cannot carry a pointer receiver; use a value receiver", en.Name)
-				/*line emit.goal:614*/ return
+	/*line emit.goal:604*/ if d.Recv != nil && len(d.Recv.List) > 0 {
+		/*line emit.goal:605*/ recvType := d.Recv.List[0].Type
+		/*line emit.goal:612*/ if _, isPtr := recvType.(*ast.StarExpr); isPtr {
+			/*line emit.goal:613*/ if en := enumOf(e.info, recvBaseType(recvType)); en != nil {
+				/*line emit.goal:614*/ e.fail("method on sum type %s has a pointer receiver, which is not supported: a sum type lowers to a Go interface and cannot carry a pointer receiver; use a value receiver", en.Name)
+				/*line emit.goal:615*/ return
 			}
 		}
-		/*line emit.goal:617*/ if en := enumOf(e.info, recvBaseType(recvType)); en != nil {
-			/*line emit.goal:618*/ e.enumMethodDecl(d, en)
-			/*line emit.goal:619*/ return
+		/*line emit.goal:618*/ if en := enumOf(e.info, recvBaseType(recvType)); en != nil {
+			/*line emit.goal:619*/ e.enumMethodDecl(d, en)
+			/*line emit.goal:620*/ return
 		}
 	}
-	/*line emit.goal:622*/ e.p("func ")
-	/*line emit.goal:623*/ if d.Recv != nil {
-		/*line emit.goal:624*/ e.fieldList(d.Recv, "(", ")")
-		/*line emit.goal:625*/ e.p(" ")
+	/*line emit.goal:623*/ e.p("func ")
+	/*line emit.goal:624*/ if d.Recv != nil {
+		/*line emit.goal:625*/ e.fieldList(d.Recv, "(", ")")
+		/*line emit.goal:626*/ e.p(" ")
 	}
-	/*line emit.goal:627*/ if d.Name != nil {
-		/*line emit.goal:628*/ e.p(d.Name.Name)
+	/*line emit.goal:628*/ if d.Name != nil {
+		/*line emit.goal:629*/ e.p(d.Name.Name)
 	}
-	/*line emit.goal:630*/ e.funcSig(d.Type)
-	/*line emit.goal:631*/ if d.Body != nil {
-		/*line emit.goal:632*/ e.p(" ")
-		/*line emit.goal:633*/ e.block(d.Body)
+	/*line emit.goal:631*/ e.funcSig(d.Type)
+	/*line emit.goal:632*/ if d.Body != nil {
+		/*line emit.goal:633*/ e.p(" ")
+		/*line emit.goal:634*/ e.block(d.Body)
 	}
 }
 
-//line emit.goal:644
+//line emit.goal:645
 func (e *emitter) enumMethodDecl(d *ast.FuncDecl, en *sema.Enum) {
-	/*line emit.goal:645*/ if d.Name == nil {
-		/*line emit.goal:646*/ e.fail("enum %s has a receiver method with no name", en.Name)
-		/*line emit.goal:647*/ return
+	/*line emit.goal:646*/ if d.Name == nil {
+		/*line emit.goal:647*/ e.fail("enum %s has a receiver method with no name", en.Name)
+		/*line emit.goal:648*/ return
 	}
-	/*line emit.goal:649*/ if d.Body == nil {
-		/*line emit.goal:650*/ e.fail("enum method %s.%s has no body", en.Name, d.Name.Name)
-		/*line emit.goal:651*/ return
+	/*line emit.goal:650*/ if d.Body == nil {
+		/*line emit.goal:651*/ e.fail("enum method %s.%s has no body", en.Name, d.Name.Name)
+		/*line emit.goal:652*/ return
 	}
-	/*line emit.goal:653*/ recvField := d.Recv.List[0]
-	/*line emit.goal:657*/ recvName := ""
-	/*line emit.goal:658*/ if len(recvField.Names) > 0 && recvField.Names[0] != nil && recvField.Names[0].Name != "_" {
-		/*line emit.goal:659*/ recvName = recvField.Names[0].Name
+	/*line emit.goal:654*/ recvField := d.Recv.List[0]
+	/*line emit.goal:658*/ recvName := ""
+	/*line emit.goal:659*/ if len(recvField.Names) > 0 && recvField.Names[0] != nil && recvField.Names[0].Name != "_" {
+		/*line emit.goal:660*/ recvName = recvField.Names[0].Name
 	}
-	/*line emit.goal:661*/ if recvName == "" {
-		/*line emit.goal:662*/ recvName = e.gensym("recv")
+	/*line emit.goal:662*/ if recvName == "" {
+		/*line emit.goal:663*/ recvName = e.gensym("recv")
 	}
-	/*line emit.goal:664*/ free := en.Name + "_" + d.Name.Name
-	/*line emit.goal:666*/ e.p("func " + free + "(" + recvName + " ")
-	/*line emit.goal:667*/ e.expr(recvField.Type)
-	/*line emit.goal:668*/ if d.Type != nil && d.Type.Params != nil {
-		/*line emit.goal:669*/ for _, f := range d.Type.Params.List {
-			/*line emit.goal:670*/ e.p(", ")
-			/*line emit.goal:671*/ e.field(f)
+	/*line emit.goal:665*/ free := en.Name + "_" + d.Name.Name
+	/*line emit.goal:667*/ e.p("func " + free + "(" + recvName + " ")
+	/*line emit.goal:668*/ e.expr(recvField.Type)
+	/*line emit.goal:669*/ if d.Type != nil && d.Type.Params != nil {
+		/*line emit.goal:670*/ for _, f := range d.Type.Params.List {
+			/*line emit.goal:671*/ e.p(", ")
+			/*line emit.goal:672*/ e.field(f)
 		}
 	}
-	/*line emit.goal:674*/ e.p(")")
-	/*line emit.goal:675*/ e.funcResults(d.Type)
-	/*line emit.goal:676*/ e.p(" ")
-	/*line emit.goal:677*/ e.block(d.Body)
-	/*line emit.goal:679*/ hasResults := d.Type != nil && d.Type.Results != nil && len(d.Type.Results.List) > 0
-	/*line emit.goal:680*/ args := enumMethodArgNames(d.Type)
-	/*line emit.goal:681*/ for _, v := range en.Variants {
-		/*line emit.goal:682*/ e.p("\n\n")
-		/*line emit.goal:683*/ e.p("func (" + recvName + " " + en.Name + "_" + v.Name + ") " + d.Name.Name)
-		/*line emit.goal:684*/ e.funcSig(d.Type)
-		/*line emit.goal:685*/ e.p(" {\n")
-		/*line emit.goal:686*/ if hasResults {
-			/*line emit.goal:687*/ e.p("return ")
+	/*line emit.goal:675*/ e.p(")")
+	/*line emit.goal:676*/ e.funcResults(d.Type)
+	/*line emit.goal:677*/ e.p(" ")
+	/*line emit.goal:678*/ e.block(d.Body)
+	/*line emit.goal:680*/ hasResults := d.Type != nil && d.Type.Results != nil && len(d.Type.Results.List) > 0
+	/*line emit.goal:681*/ args := enumMethodArgNames(d.Type)
+	/*line emit.goal:682*/ for _, v := range en.Variants {
+		/*line emit.goal:683*/ e.p("\n\n")
+		/*line emit.goal:684*/ e.p("func (" + recvName + " " + en.Name + "_" + v.Name + ") " + d.Name.Name)
+		/*line emit.goal:685*/ e.funcSig(d.Type)
+		/*line emit.goal:686*/ e.p(" {\n")
+		/*line emit.goal:687*/ if hasResults {
+			/*line emit.goal:688*/ e.p("return ")
 		}
-		/*line emit.goal:689*/ e.p(free + "(" + recvName)
-		/*line emit.goal:690*/ for _, a := range args {
-			/*line emit.goal:691*/ e.p(", " + a)
+		/*line emit.goal:690*/ e.p(free + "(" + recvName)
+		/*line emit.goal:691*/ for _, a := range args {
+			/*line emit.goal:692*/ e.p(", " + a)
 		}
-		/*line emit.goal:693*/ e.p(")\n}")
+		/*line emit.goal:694*/ e.p(")\n}")
 	}
 }
 
-//line emit.goal:700
+//line emit.goal:701
 func enumMethodArgNames(t *ast.FuncType) []string {
-	/*line emit.goal:701*/ if t == nil || t.Params == nil {
-		/*line emit.goal:702*/ return nil
+	/*line emit.goal:702*/ if t == nil || t.Params == nil {
+		/*line emit.goal:703*/ return nil
 	}
-	/*line emit.goal:704*/ var out []string
+	/*line emit.goal:705*/ var out []string
 
-	/*line emit.goal:705*/
+	/*line emit.goal:706*/
 	n := len(t.Params.List)
-	/*line emit.goal:706*/ for i, f := range t.Params.List {
-		/*line emit.goal:707*/ spread := ""
-		/*line emit.goal:708*/ if _, isVariadic := f.Type.(*ast.Ellipsis); isVariadic && i == n-1 {
-			/*line emit.goal:709*/ spread = "..."
+	/*line emit.goal:707*/ for i, f := range t.Params.List {
+		/*line emit.goal:708*/ spread := ""
+		/*line emit.goal:709*/ if _, isVariadic := f.Type.(*ast.Ellipsis); isVariadic && i == n-1 {
+			/*line emit.goal:710*/ spread = "..."
 		}
-		/*line emit.goal:711*/ for _, id := range f.Names {
-			/*line emit.goal:712*/ if id != nil && id.Name != "" {
-				/*line emit.goal:713*/ out = append(out, id.Name+spread)
+		/*line emit.goal:712*/ for _, id := range f.Names {
+			/*line emit.goal:713*/ if id != nil && id.Name != "" {
+				/*line emit.goal:714*/ out = append(out, id.Name+spread)
 			}
 		}
 	}
-	/*line emit.goal:717*/ return out
+	/*line emit.goal:718*/ return out
 }
 
-//line emit.goal:725
+//line emit.goal:726
 func (e *emitter) closedResultTE(d *ast.FuncDecl) (t, eType string, ok bool) {
-	/*line emit.goal:726*/ if d.Name != nil && e.info != nil && e.info.FuncSignatures != nil {
-		/*line emit.goal:727*/ if sig, found := e.info.FuncSignatures[d.Name.Name]; found {
-			/*line emit.goal:728*/ var isClosed bool
+	/*line emit.goal:727*/ if d.Name != nil && e.info != nil && e.info.FuncSignatures != nil {
+		/*line emit.goal:728*/ if sig, found := e.info.FuncSignatures[d.Name.Name]; found {
+			/*line emit.goal:729*/ var isClosed bool
 			switch sig.Mode.(type) {
 			case sema.Mode_ModeResultClosed:
 				isClosed = true
@@ -532,756 +531,781 @@ func (e *emitter) closedResultTE(d *ast.FuncDecl) (t, eType string, ok bool) {
 			default:
 				panic("unreachable: non-exhaustive sema.Mode (compiler invariant violated)")
 			}
-			/*line emit.goal:734*/ if isClosed {
-				/*line emit.goal:735*/ return sig.T, sig.E, true
+			/*line emit.goal:735*/ if isClosed {
+				/*line emit.goal:736*/ return sig.T, sig.E, true
 			}
 		}
 	}
-	/*line emit.goal:739*/ il, isList := closedResultType(d.Type)
-	/*line emit.goal:740*/ if !isList {
-		/*line emit.goal:741*/ return "", "", false
+	/*line emit.goal:740*/ il, isList := closedResultType(d.Type)
+	/*line emit.goal:741*/ if !isList {
+		/*line emit.goal:742*/ return "", "", false
 	}
-	/*line emit.goal:743*/ return e.exprText(il.Indices[0]), e.exprText(il.Indices[1]), true
+	/*line emit.goal:744*/ return e.exprText(il.Indices[0]), e.exprText(il.Indices[1]), true
 }
 
-//line emit.goal:747
+//line emit.goal:748
 func (e *emitter) funcSig(t *ast.FuncType) {
-	/*line emit.goal:748*/ if t == nil {
-		/*line emit.goal:749*/ e.fail("function has no signature")
-		/*line emit.goal:750*/ return
+	/*line emit.goal:749*/ if t == nil {
+		/*line emit.goal:750*/ e.fail("function has no signature")
+		/*line emit.goal:751*/ return
 	}
-	/*line emit.goal:755*/ if t.TypeParams != nil {
-		/*line emit.goal:756*/ e.fieldList(t.TypeParams, "[", "]")
+	/*line emit.goal:756*/ if t.TypeParams != nil {
+		/*line emit.goal:757*/ e.fieldList(t.TypeParams, "[", "]")
 	}
-	/*line emit.goal:758*/ e.fieldList(t.Params, "(", ")")
-	/*line emit.goal:759*/ e.funcResults(t)
+	/*line emit.goal:759*/ e.fieldList(t.Params, "(", ")")
+	/*line emit.goal:760*/ e.funcResults(t)
 }
 
-//line emit.goal:766
+//line emit.goal:767
 func (e *emitter) funcResults(t *ast.FuncType) {
-	/*line emit.goal:767*/ if t.Results != nil && len(t.Results.List) > 0 {
-		/*line emit.goal:768*/ e.p(" ")
-		/*line emit.goal:774*/ if kind, success := resultOptionKind(t); kind == roResultOpen {
-			/*line emit.goal:778*/ ok, errn := e.okName, e.errName
-			/*line emit.goal:779*/ if ok == "" {
-				/*line emit.goal:780*/ ok = "ok"
+	/*line emit.goal:768*/ if t.Results != nil && len(t.Results.List) > 0 {
+		/*line emit.goal:769*/ e.p(" ")
+		/*line emit.goal:775*/ if kind, success := resultOptionKind(t); kind == roResultOpen {
+			/*line emit.goal:779*/ ok, errn := e.okName, e.errName
+			/*line emit.goal:780*/ if ok == "" {
+				/*line emit.goal:781*/ ok = "ok"
 			}
-			/*line emit.goal:782*/ if errn == "" {
-				/*line emit.goal:783*/ errn = "err"
+			/*line emit.goal:783*/ if errn == "" {
+				/*line emit.goal:784*/ errn = "err"
 			}
-			/*line emit.goal:785*/ e.p("(" + ok + " ")
-			/*line emit.goal:786*/ e.expr(success)
-			/*line emit.goal:787*/ e.p(", " + errn + " error)")
-			/*line emit.goal:788*/ return
+			/*line emit.goal:786*/ e.p("(" + ok + " ")
+			/*line emit.goal:787*/ e.expr(success)
+			/*line emit.goal:788*/ e.p(", " + errn + " error)")
+			/*line emit.goal:789*/ return
 		}
-		/*line emit.goal:795*/ if lead, ok := nativeTrailingError(t); ok && e.nativeErr {
-			/*line emit.goal:796*/ e.p("(")
-			/*line emit.goal:797*/ for i, typ := range lead {
-				/*line emit.goal:798*/ e.p(e.leadNames[i] + " ")
-				/*line emit.goal:799*/ e.expr(typ)
-				/*line emit.goal:800*/ e.p(", ")
+		/*line emit.goal:796*/ if lead, ok := nativeTrailingError(t); ok && e.nativeErr {
+			/*line emit.goal:797*/ e.p("(")
+			/*line emit.goal:798*/ for i, typ := range lead {
+				/*line emit.goal:799*/ e.p(e.leadNames[i] + " ")
+				/*line emit.goal:800*/ e.expr(typ)
+				/*line emit.goal:801*/ e.p(", ")
 			}
-			/*line emit.goal:802*/ e.p(e.errName + " error)")
-			/*line emit.goal:803*/ return
+			/*line emit.goal:803*/ e.p(e.errName + " error)")
+			/*line emit.goal:804*/ return
 		}
-		/*line emit.goal:808*/ if len(t.Results.List) > 1 || len(t.Results.List[0].Names) > 0 {
-			/*line emit.goal:809*/ e.fieldList(t.Results, "(", ")")
+		/*line emit.goal:809*/ if len(t.Results.List) > 1 || len(t.Results.List[0].Names) > 0 {
+			/*line emit.goal:810*/ e.fieldList(t.Results, "(", ")")
 		} else {
-			/*line emit.goal:811*/ e.expr(t.Results.List[0].Type)
+			/*line emit.goal:812*/ e.expr(t.Results.List[0].Type)
 		}
 	}
 }
 
-//line emit.goal:820
+//line emit.goal:821
 func (e *emitter) fieldList(fl *ast.FieldList, open, close string) {
-	/*line emit.goal:821*/ e.p(open)
-	/*line emit.goal:822*/ if fl != nil {
-		/*line emit.goal:823*/ for i, f := range fl.List {
-			/*line emit.goal:824*/ if i > 0 {
-				/*line emit.goal:825*/ e.p(", ")
+	/*line emit.goal:822*/ e.p(open)
+	/*line emit.goal:823*/ if fl != nil {
+		/*line emit.goal:824*/ for i, f := range fl.List {
+			/*line emit.goal:825*/ if i > 0 {
+				/*line emit.goal:826*/ e.p(", ")
 			}
-			/*line emit.goal:827*/ e.field(f)
+			/*line emit.goal:828*/ e.field(f)
 		}
 	}
-	/*line emit.goal:830*/ e.p(close)
+	/*line emit.goal:831*/ e.p(close)
 }
 
-//line emit.goal:838
+//line emit.goal:839
 func (e *emitter) structType(x *ast.StructType) {
-	/*line emit.goal:839*/ e.p("struct {\n")
-	/*line emit.goal:840*/ if x.Fields != nil {
-		/*line emit.goal:841*/ for _, f := range x.Fields.List {
-			/*line emit.goal:842*/ e.field(f)
-			/*line emit.goal:843*/ e.p("\n")
+	/*line emit.goal:840*/ e.p("struct {\n")
+	/*line emit.goal:841*/ if x.Fields != nil {
+		/*line emit.goal:842*/ for _, f := range x.Fields.List {
+			/*line emit.goal:843*/ e.field(f)
+			/*line emit.goal:844*/ e.p("\n")
 		}
 	}
-	/*line emit.goal:846*/ e.p("}")
+	/*line emit.goal:847*/ e.p("}")
 }
 
-//line emit.goal:852
+//line emit.goal:853
 func (e *emitter) interfaceType(x *ast.InterfaceType) {
-	/*line emit.goal:853*/ e.p("interface {\n")
-	/*line emit.goal:854*/ if x.Methods != nil {
-		/*line emit.goal:855*/ for _, m := range x.Methods.List {
-			/*line emit.goal:856*/ e.interfaceMethod(m)
-			/*line emit.goal:857*/ e.p("\n")
+	/*line emit.goal:854*/ e.p("interface {\n")
+	/*line emit.goal:855*/ if x.Methods != nil {
+		/*line emit.goal:856*/ for _, m := range x.Methods.List {
+			/*line emit.goal:857*/ e.interfaceMethod(m)
+			/*line emit.goal:858*/ e.p("\n")
 		}
 	}
-	/*line emit.goal:860*/ e.p("}")
+	/*line emit.goal:861*/ e.p("}")
 }
 
-//line emit.goal:866
+//line emit.goal:867
 func (e *emitter) interfaceMethod(m *ast.Field) {
-	/*line emit.goal:867*/ if len(m.Names) > 0 {
-		/*line emit.goal:868*/ e.identList(m.Names)
-		/*line emit.goal:869*/ if ft, ok := m.Type.(*ast.FuncType); ok {
-			/*line emit.goal:870*/ e.funcSig(ft)
+	/*line emit.goal:868*/ if len(m.Names) > 0 {
+		/*line emit.goal:869*/ e.identList(m.Names)
+		/*line emit.goal:870*/ if ft, ok := m.Type.(*ast.FuncType); ok {
+			/*line emit.goal:871*/ e.funcSig(ft)
 		} else if m.Type != nil {
-			/*line emit.goal:872*/ e.p(" ")
-			/*line emit.goal:873*/ e.expr(m.Type)
+			/*line emit.goal:873*/ e.p(" ")
+			/*line emit.goal:874*/ e.expr(m.Type)
 		}
 	} else if m.Type != nil {
-		/*line emit.goal:876*/ e.expr(m.Type)
+		/*line emit.goal:877*/ e.expr(m.Type)
 	}
 }
 
-//line emit.goal:880
+//line emit.goal:881
 func (e *emitter) field(f *ast.Field) {
-	/*line emit.goal:881*/ if len(f.Names) > 0 {
-		/*line emit.goal:882*/ e.identList(f.Names)
-		/*line emit.goal:883*/ e.p(" ")
+	/*line emit.goal:882*/ if len(f.Names) > 0 {
+		/*line emit.goal:883*/ e.identList(f.Names)
+		/*line emit.goal:884*/ e.p(" ")
 	}
-	/*line emit.goal:885*/ if f.Type != nil {
-		/*line emit.goal:886*/ e.expr(f.Type)
+	/*line emit.goal:886*/ if f.Type != nil {
+		/*line emit.goal:887*/ e.expr(f.Type)
 	}
-	/*line emit.goal:888*/ if f.Tag != nil {
-		/*line emit.goal:889*/ e.p(" ")
-		/*line emit.goal:890*/ e.p(f.Tag.Value)
+	/*line emit.goal:889*/ if f.Tag != nil {
+		/*line emit.goal:890*/ e.p(" ")
+		/*line emit.goal:891*/ e.p(f.Tag.Value)
 	}
 }
 
-//line emit.goal:894
+//line emit.goal:895
 func (e *emitter) block(b *ast.BlockStmt) {
-	/*line emit.goal:895*/ e.p("{\n")
-	/*line emit.goal:896*/ e.blockInner(b)
-	/*line emit.goal:897*/ e.p("}")
+	/*line emit.goal:896*/ e.p("{\n")
+	/*line emit.goal:897*/ e.blockInner(b)
+	/*line emit.goal:898*/ e.p("}")
 }
 
-//line emit.goal:909
+//line emit.goal:910
 func (e *emitter) blockInner(b *ast.BlockStmt) {
-	/*line emit.goal:910*/ for _, s := range b.List {
-		/*line emit.goal:911*/ if e.srcFile != "" && s.Pos().IsValid() {
-			/*line emit.goal:912*/ e.p(fmt.Sprintf("/*line %s:%d*/", e.srcFile, s.Pos().Line))
+	/*line emit.goal:911*/ for _, s := range b.List {
+		/*line emit.goal:912*/ if e.srcFile != "" && s.Pos().IsValid() {
+			/*line emit.goal:913*/ e.p(fmt.Sprintf("/*line %s:%d*/", e.srcFile, s.Pos().Line))
 		}
-		/*line emit.goal:917*/ e.hoistStmt(s)
-		/*line emit.goal:918*/ e.stmt(s)
-		/*line emit.goal:919*/ e.p("\n")
+		/*line emit.goal:918*/ e.hoistStmt(s)
+		/*line emit.goal:919*/ e.stmt(s)
+		/*line emit.goal:920*/ e.p("\n")
 	}
 }
 
-//line emit.goal:923
+//line emit.goal:924
 func (e *emitter) stmt(s ast.Stmt) {
-	/*line emit.goal:924*/ switch v1 := s.(type) {
+	/*line emit.goal:925*/ switch v1 := s.(type) {
 	case *ast.BlockStmt:
 		{
-			/*line emit.goal:926*/ e.block(v1)
+			/*line emit.goal:927*/ e.block(v1)
 		}
 	case *ast.ExprStmt:
 		{
-			/*line emit.goal:932*/ switch v2 := v1.X.(type) {
+			/*line emit.goal:933*/ switch v2 := v1.X.(type) {
 			case *ast.MatchExpr:
 				{
-					/*line emit.goal:934*/ e.matchStmt(v2)
+					/*line emit.goal:935*/ e.matchStmt(v2)
 				}
 			case *ast.UnwrapExpr:
 				{
-					/*line emit.goal:937*/ e.unwrap("_", v2, true, ":=")
+					/*line emit.goal:938*/ e.unwrap("_", v2, true, ":=")
 				}
 			default:
 				{
-					/*line emit.goal:940*/ e.expr(v1.X)
+					/*line emit.goal:941*/ e.expr(v1.X)
 				}
 			}
 		}
 	case *ast.AssignStmt:
 		{
-			/*line emit.goal:949*/ if e.tryAssignMatch(v1) {
-				/*line emit.goal:950*/ return
+			/*line emit.goal:950*/ if e.tryAssignMatch(v1) {
+				/*line emit.goal:951*/ return
 			}
-			/*line emit.goal:954*/ if len(v1.Rhs) == 1 {
-				/*line emit.goal:955*/ if u, ok := v1.Rhs[0].(*ast.UnwrapExpr); ok {
-					/*line emit.goal:960*/ if e.nativeErr {
-						/*line emit.goal:961*/ e.unwrapNative(v1.Lhs, u, v1.Tok.String())
-						/*line emit.goal:962*/ return
+			/*line emit.goal:955*/ if len(v1.Rhs) == 1 {
+				/*line emit.goal:956*/ if u, ok := v1.Rhs[0].(*ast.UnwrapExpr); ok {
+					/*line emit.goal:961*/ if e.nativeErr {
+						/*line emit.goal:962*/ e.unwrapNative(v1.Lhs, u, v1.Tok.String())
+						/*line emit.goal:963*/ return
 					}
-					/*line emit.goal:970*/ if len(v1.Lhs) != 1 {
-						/*line emit.goal:971*/ e.fail("`?` at assignment position binds a single value; a multi-value left-hand side is not supported — assign to one variable")
-						/*line emit.goal:972*/ return
+					/*line emit.goal:971*/ if len(v1.Lhs) != 1 {
+						/*line emit.goal:972*/ e.fail("`?` at assignment position binds a single value; a multi-value left-hand side is not supported — assign to one variable")
+						/*line emit.goal:973*/ return
 					}
-					/*line emit.goal:974*/ id, ok := v1.Lhs[0].(*ast.Ident)
-					/*line emit.goal:975*/ if !ok {
-						/*line emit.goal:976*/ e.fail("`?` can only assign to a simple variable or `_`; assigning through this left-hand side is not supported")
-						/*line emit.goal:977*/ return
+					/*line emit.goal:975*/ id, ok := v1.Lhs[0].(*ast.Ident)
+					/*line emit.goal:976*/ if !ok {
+						/*line emit.goal:977*/ e.fail("`?` can only assign to a simple variable or `_`; assigning through this left-hand side is not supported")
+						/*line emit.goal:978*/ return
 					}
-					/*line emit.goal:979*/ e.unwrap(id.Name, u, id.Name == "_", v1.Tok.String())
-					/*line emit.goal:980*/ return
+					/*line emit.goal:980*/ e.unwrap(id.Name, u, id.Name == "_", v1.Tok.String())
+					/*line emit.goal:981*/ return
 				}
 			}
-			/*line emit.goal:983*/ e.exprList(v1.Lhs)
-			/*line emit.goal:984*/ e.p(" ")
-			/*line emit.goal:985*/ e.p(v1.Tok.String())
-			/*line emit.goal:986*/ e.p(" ")
-			/*line emit.goal:987*/ e.exprList(v1.Rhs)
+			/*line emit.goal:984*/ e.exprList(v1.Lhs)
+			/*line emit.goal:985*/ e.p(" ")
+			/*line emit.goal:986*/ e.p(v1.Tok.String())
+			/*line emit.goal:987*/ e.p(" ")
+			/*line emit.goal:988*/ e.exprList(v1.Rhs)
 		}
 	case *ast.IncDecStmt:
 		{
-			/*line emit.goal:990*/ e.expr(v1.X)
-			/*line emit.goal:991*/ e.p(v1.Tok.String())
+			/*line emit.goal:991*/ e.expr(v1.X)
+			/*line emit.goal:992*/ e.p(v1.Tok.String())
 		}
 	case *ast.ReturnStmt:
 		{
-			/*line emit.goal:994*/ e.returnStmt(v1)
+			/*line emit.goal:995*/ e.returnStmt(v1)
 		}
 	case *ast.IfStmt:
 		{
-			/*line emit.goal:997*/ e.ifStmt(v1)
+			/*line emit.goal:998*/ e.ifStmt(v1)
 		}
 	case *ast.ForStmt:
 		{
-			/*line emit.goal:1000*/ e.forStmt(v1)
+			/*line emit.goal:1001*/ e.forStmt(v1)
 		}
 	case *ast.RangeStmt:
 		{
-			/*line emit.goal:1003*/ e.rangeStmt(v1)
+			/*line emit.goal:1004*/ e.rangeStmt(v1)
 		}
 	case *ast.SwitchStmt:
 		{
-			/*line emit.goal:1006*/ e.switchStmt(v1)
+			/*line emit.goal:1007*/ e.switchStmt(v1)
 		}
 	case *ast.TypeSwitchStmt:
 		{
-			/*line emit.goal:1009*/ e.typeSwitchStmt(v1)
+			/*line emit.goal:1010*/ e.typeSwitchStmt(v1)
 		}
 	case *ast.SelectStmt:
 		{
-			/*line emit.goal:1012*/ e.selectStmt(v1)
+			/*line emit.goal:1013*/ e.selectStmt(v1)
 		}
 	case *ast.SendStmt:
 		{
-			/*line emit.goal:1015*/ e.expr(v1.Chan)
-			/*line emit.goal:1016*/ e.p(" <- ")
-			/*line emit.goal:1017*/ e.expr(v1.Value)
+			/*line emit.goal:1016*/ e.expr(v1.Chan)
+			/*line emit.goal:1017*/ e.p(" <- ")
+			/*line emit.goal:1018*/ e.expr(v1.Value)
 		}
 	case *ast.LabeledStmt:
 		{
-			/*line emit.goal:1020*/ e.p(v1.Label.Name)
-			/*line emit.goal:1021*/ e.p(":\n")
-			/*line emit.goal:1022*/ e.stmt(v1.Stmt)
+			/*line emit.goal:1021*/ e.p(v1.Label.Name)
+			/*line emit.goal:1022*/ e.p(":\n")
+			/*line emit.goal:1023*/ e.stmt(v1.Stmt)
 		}
 	case *ast.DeclStmt:
 		{
-			/*line emit.goal:1027*/ if e.tryVarMatch(v1.Decl) {
-				/*line emit.goal:1028*/ return
+			/*line emit.goal:1028*/ if e.tryVarMatch(v1.Decl) {
+				/*line emit.goal:1029*/ return
 			}
-			/*line emit.goal:1030*/ e.decl(v1.Decl)
+			/*line emit.goal:1031*/ e.decl(v1.Decl)
 		}
 	case *ast.DeferStmt:
 		{
-			/*line emit.goal:1033*/ e.p("defer ")
-			/*line emit.goal:1034*/ e.expr(v1.Call)
+			/*line emit.goal:1034*/ e.p("defer ")
+			/*line emit.goal:1035*/ e.expr(v1.Call)
 		}
 	case *ast.GoStmt:
 		{
-			/*line emit.goal:1037*/ e.p("go ")
-			/*line emit.goal:1038*/ e.expr(v1.Call)
+			/*line emit.goal:1038*/ e.p("go ")
+			/*line emit.goal:1039*/ e.expr(v1.Call)
 		}
 	case *ast.BranchStmt:
 		{
-			/*line emit.goal:1041*/ e.p(v1.Tok.String())
-			/*line emit.goal:1042*/ if v1.Label != nil {
-				/*line emit.goal:1043*/ e.p(" ")
-				/*line emit.goal:1044*/ e.p(v1.Label.Name)
+			/*line emit.goal:1042*/ e.p(v1.Tok.String())
+			/*line emit.goal:1043*/ if v1.Label != nil {
+				/*line emit.goal:1044*/ e.p(" ")
+				/*line emit.goal:1045*/ e.p(v1.Label.Name)
 			}
 		}
 	case *ast.AssertStmt:
 		{
-			/*line emit.goal:1048*/ e.assertStmt(v1)
+			/*line emit.goal:1049*/ e.assertStmt(v1)
 		}
 	case *ast.EmptyStmt:
 		{
 		}
 	default:
 		{
-			/*line emit.goal:1054*/ e.fail("unsupported statement %T", s)
+			/*line emit.goal:1055*/ e.fail("unsupported statement %T", s)
 		}
 	}
 }
 
-//line emit.goal:1065
+//line emit.goal:1066
 func (e *emitter) assertStmt(s *ast.AssertStmt) {
-	/*line emit.goal:1066*/ if s.Cond == nil {
-		/*line emit.goal:1067*/ e.fail("assert statement has no condition")
-		/*line emit.goal:1068*/ return
+	/*line emit.goal:1067*/ if s.Cond == nil {
+		/*line emit.goal:1068*/ e.fail("assert statement has no condition")
+		/*line emit.goal:1069*/ return
 	}
-	/*line emit.goal:1070*/ condText := e.exprText(s.Cond)
-	/*line emit.goal:1071*/ e.p("if !(")
-	/*line emit.goal:1072*/ e.expr(s.Cond)
-	/*line emit.goal:1073*/ e.p(") { panic(")
-	/*line emit.goal:1074*/ if s.Msg == nil {
-		/*line emit.goal:1075*/ e.p(strconv.Quote("assertion failed: " + condText))
+	/*line emit.goal:1071*/ condText := e.exprText(s.Cond)
+	/*line emit.goal:1072*/ e.p("if !(")
+	/*line emit.goal:1073*/ e.expr(s.Cond)
+	/*line emit.goal:1074*/ e.p(") { panic(")
+	/*line emit.goal:1075*/ if s.Msg == nil {
+		/*line emit.goal:1076*/ e.p(strconv.Quote("assertion failed: " + condText))
 	} else {
-		/*line emit.goal:1077*/ e.p(strconv.Quote("assertion failed: " + condText + ": "))
-		/*line emit.goal:1078*/ e.p(" + fmt.Sprintf(")
-		/*line emit.goal:1079*/ e.expr(s.Msg)
-		/*line emit.goal:1080*/ for _, a := range s.Args {
-			/*line emit.goal:1081*/ e.p(", ")
-			/*line emit.goal:1082*/ e.expr(a)
+		/*line emit.goal:1078*/ e.p(strconv.Quote("assertion failed: " + condText + ": "))
+		/*line emit.goal:1079*/ e.p(" + fmt.Sprintf(")
+		/*line emit.goal:1080*/ e.expr(s.Msg)
+		/*line emit.goal:1081*/ for _, a := range s.Args {
+			/*line emit.goal:1082*/ e.p(", ")
+			/*line emit.goal:1083*/ e.expr(a)
 		}
-		/*line emit.goal:1084*/ e.p(")")
+		/*line emit.goal:1085*/ e.p(")")
 	}
-	/*line emit.goal:1086*/ e.p(") }")
+	/*line emit.goal:1087*/ e.p(") }")
 }
 
-//line emit.goal:1089
+//line emit.goal:1090
 func (e *emitter) ifStmt(s *ast.IfStmt) {
-	/*line emit.goal:1090*/ e.p("if ")
-	/*line emit.goal:1091*/ if s.Init != nil {
-		/*line emit.goal:1092*/ e.stmt(s.Init)
-		/*line emit.goal:1093*/ e.p("; ")
+	/*line emit.goal:1091*/ e.p("if ")
+	/*line emit.goal:1092*/ if s.Init != nil {
+		/*line emit.goal:1093*/ e.stmt(s.Init)
+		/*line emit.goal:1094*/ e.p("; ")
 	}
-	/*line emit.goal:1095*/ e.expr(s.Cond)
-	/*line emit.goal:1096*/ e.p(" ")
-	/*line emit.goal:1097*/ e.block(s.Body)
-	/*line emit.goal:1098*/ if s.Else != nil {
-		/*line emit.goal:1099*/ e.p(" else ")
-		/*line emit.goal:1100*/ e.stmt(s.Else)
+	/*line emit.goal:1096*/ e.expr(s.Cond)
+	/*line emit.goal:1097*/ e.p(" ")
+	/*line emit.goal:1098*/ e.block(s.Body)
+	/*line emit.goal:1099*/ if s.Else != nil {
+		/*line emit.goal:1100*/ e.p(" else ")
+		/*line emit.goal:1101*/ e.stmt(s.Else)
 	}
 }
 
-//line emit.goal:1104
+//line emit.goal:1105
 func (e *emitter) forStmt(s *ast.ForStmt) {
-	/*line emit.goal:1105*/ e.p("for ")
-	/*line emit.goal:1106*/ if s.Init != nil || s.Post != nil {
-		/*line emit.goal:1107*/ if s.Init != nil {
-			/*line emit.goal:1108*/ e.stmt(s.Init)
+	/*line emit.goal:1106*/ e.p("for ")
+	/*line emit.goal:1107*/ if s.Init != nil || s.Post != nil {
+		/*line emit.goal:1108*/ if s.Init != nil {
+			/*line emit.goal:1109*/ e.stmt(s.Init)
 		}
-		/*line emit.goal:1110*/ e.p("; ")
-		/*line emit.goal:1111*/ if s.Cond != nil {
-			/*line emit.goal:1112*/ e.expr(s.Cond)
+		/*line emit.goal:1111*/ e.p("; ")
+		/*line emit.goal:1112*/ if s.Cond != nil {
+			/*line emit.goal:1113*/ e.expr(s.Cond)
 		}
-		/*line emit.goal:1114*/ e.p("; ")
-		/*line emit.goal:1115*/ if s.Post != nil {
-			/*line emit.goal:1116*/ e.stmt(s.Post)
+		/*line emit.goal:1115*/ e.p("; ")
+		/*line emit.goal:1116*/ if s.Post != nil {
+			/*line emit.goal:1117*/ e.stmt(s.Post)
 		}
-		/*line emit.goal:1118*/ e.p(" ")
+		/*line emit.goal:1119*/ e.p(" ")
 	} else if s.Cond != nil {
-		/*line emit.goal:1120*/ e.expr(s.Cond)
-		/*line emit.goal:1121*/ e.p(" ")
+		/*line emit.goal:1121*/ e.expr(s.Cond)
+		/*line emit.goal:1122*/ e.p(" ")
 	}
-	/*line emit.goal:1123*/ e.block(s.Body)
+	/*line emit.goal:1124*/ e.block(s.Body)
 }
 
-//line emit.goal:1130
+//line emit.goal:1131
 func (e *emitter) switchStmt(s *ast.SwitchStmt) {
-	/*line emit.goal:1131*/ e.p("switch ")
-	/*line emit.goal:1132*/ if s.Init != nil {
-		/*line emit.goal:1133*/ e.stmt(s.Init)
-		/*line emit.goal:1134*/ e.p("; ")
+	/*line emit.goal:1132*/ e.p("switch ")
+	/*line emit.goal:1133*/ if s.Init != nil {
+		/*line emit.goal:1134*/ e.stmt(s.Init)
+		/*line emit.goal:1135*/ e.p("; ")
 	}
-	/*line emit.goal:1136*/ if s.Tag != nil {
-		/*line emit.goal:1137*/ e.expr(s.Tag)
-		/*line emit.goal:1138*/ e.p(" ")
+	/*line emit.goal:1137*/ if s.Tag != nil {
+		/*line emit.goal:1138*/ e.expr(s.Tag)
+		/*line emit.goal:1139*/ e.p(" ")
 	}
-	/*line emit.goal:1140*/ e.p("{\n")
-	/*line emit.goal:1141*/ if s.Body != nil {
-		/*line emit.goal:1142*/ for _, c := range s.Body.List {
-			/*line emit.goal:1143*/ cc, ok := c.(*ast.CaseClause)
-			/*line emit.goal:1144*/ if !ok {
-				/*line emit.goal:1145*/ e.fail("unsupported switch body element %T (expected case clause)", c)
-				/*line emit.goal:1146*/ return
+	/*line emit.goal:1141*/ e.p("{\n")
+	/*line emit.goal:1142*/ if s.Body != nil {
+		/*line emit.goal:1143*/ for _, c := range s.Body.List {
+			/*line emit.goal:1144*/ cc, ok := c.(*ast.CaseClause)
+			/*line emit.goal:1145*/ if !ok {
+				/*line emit.goal:1146*/ e.fail("unsupported switch body element %T (expected case clause)", c)
+				/*line emit.goal:1147*/ return
 			}
-			/*line emit.goal:1148*/ e.caseClause(cc)
+			/*line emit.goal:1149*/ e.caseClause(cc)
 		}
 	}
-	/*line emit.goal:1151*/ e.p("}")
+	/*line emit.goal:1152*/ e.p("}")
 }
 
-//line emit.goal:1157
+//line emit.goal:1158
 func (e *emitter) caseClause(c *ast.CaseClause) {
-	/*line emit.goal:1158*/ if len(c.List) > 0 {
-		/*line emit.goal:1159*/ e.p("case ")
-		/*line emit.goal:1160*/ e.exprList(c.List)
-		/*line emit.goal:1161*/ e.p(":\n")
+	/*line emit.goal:1159*/ if len(c.List) > 0 {
+		/*line emit.goal:1160*/ e.p("case ")
+		/*line emit.goal:1161*/ e.exprList(c.List)
+		/*line emit.goal:1162*/ e.p(":\n")
 	} else {
-		/*line emit.goal:1163*/ e.p("default:\n")
+		/*line emit.goal:1164*/ e.p("default:\n")
 	}
-	/*line emit.goal:1165*/ for _, s := range c.Body {
-		/*line emit.goal:1166*/ e.stmt(s)
-		/*line emit.goal:1167*/ e.p("\n")
+	/*line emit.goal:1166*/ for _, s := range c.Body {
+		/*line emit.goal:1167*/ e.stmt(s)
+		/*line emit.goal:1168*/ e.p("\n")
 	}
 }
 
-//line emit.goal:1175
+//line emit.goal:1176
 func (e *emitter) typeSwitchStmt(s *ast.TypeSwitchStmt) {
-	/*line emit.goal:1176*/ e.p("switch ")
-	/*line emit.goal:1177*/ if s.Init != nil {
-		/*line emit.goal:1178*/ e.stmt(s.Init)
-		/*line emit.goal:1179*/ e.p("; ")
+	/*line emit.goal:1177*/ e.p("switch ")
+	/*line emit.goal:1178*/ if s.Init != nil {
+		/*line emit.goal:1179*/ e.stmt(s.Init)
+		/*line emit.goal:1180*/ e.p("; ")
 	}
-	/*line emit.goal:1181*/ e.stmt(s.Assign)
-	/*line emit.goal:1182*/ e.p(" {\n")
-	/*line emit.goal:1183*/ if s.Body != nil {
-		/*line emit.goal:1184*/ for _, c := range s.Body.List {
-			/*line emit.goal:1185*/ cc, ok := c.(*ast.CaseClause)
-			/*line emit.goal:1186*/ if !ok {
-				/*line emit.goal:1187*/ e.fail("unsupported type-switch body element %T (expected case clause)", c)
-				/*line emit.goal:1188*/ return
+	/*line emit.goal:1182*/ e.stmt(s.Assign)
+	/*line emit.goal:1183*/ e.p(" {\n")
+	/*line emit.goal:1184*/ if s.Body != nil {
+		/*line emit.goal:1185*/ for _, c := range s.Body.List {
+			/*line emit.goal:1186*/ cc, ok := c.(*ast.CaseClause)
+			/*line emit.goal:1187*/ if !ok {
+				/*line emit.goal:1188*/ e.fail("unsupported type-switch body element %T (expected case clause)", c)
+				/*line emit.goal:1189*/ return
 			}
-			/*line emit.goal:1190*/ e.caseClause(cc)
+			/*line emit.goal:1191*/ e.caseClause(cc)
 		}
 	}
-	/*line emit.goal:1193*/ e.p("}")
+	/*line emit.goal:1194*/ e.p("}")
 }
 
-//line emit.goal:1197
+//line emit.goal:1198
 func (e *emitter) selectStmt(s *ast.SelectStmt) {
-	/*line emit.goal:1198*/ e.p("select {\n")
-	/*line emit.goal:1199*/ if s.Body != nil {
-		/*line emit.goal:1200*/ for _, c := range s.Body.List {
-			/*line emit.goal:1201*/ cc, ok := c.(*ast.CommClause)
-			/*line emit.goal:1202*/ if !ok {
-				/*line emit.goal:1203*/ e.fail("unsupported select body element %T (expected comm clause)", c)
-				/*line emit.goal:1204*/ return
+	/*line emit.goal:1199*/ e.p("select {\n")
+	/*line emit.goal:1200*/ if s.Body != nil {
+		/*line emit.goal:1201*/ for _, c := range s.Body.List {
+			/*line emit.goal:1202*/ cc, ok := c.(*ast.CommClause)
+			/*line emit.goal:1203*/ if !ok {
+				/*line emit.goal:1204*/ e.fail("unsupported select body element %T (expected comm clause)", c)
+				/*line emit.goal:1205*/ return
 			}
-			/*line emit.goal:1206*/ e.commClause(cc)
+			/*line emit.goal:1207*/ e.commClause(cc)
 		}
 	}
-	/*line emit.goal:1209*/ e.p("}")
+	/*line emit.goal:1210*/ e.p("}")
 }
 
-//line emit.goal:1214
+//line emit.goal:1215
 func (e *emitter) commClause(c *ast.CommClause) {
-	/*line emit.goal:1215*/ if c.Comm != nil {
-		/*line emit.goal:1216*/ e.p("case ")
-		/*line emit.goal:1217*/ e.stmt(c.Comm)
-		/*line emit.goal:1218*/ e.p(":\n")
+	/*line emit.goal:1216*/ if c.Comm != nil {
+		/*line emit.goal:1217*/ e.p("case ")
+		/*line emit.goal:1218*/ e.stmt(c.Comm)
+		/*line emit.goal:1219*/ e.p(":\n")
 	} else {
-		/*line emit.goal:1220*/ e.p("default:\n")
+		/*line emit.goal:1221*/ e.p("default:\n")
 	}
-	/*line emit.goal:1222*/ for _, s := range c.Body {
-		/*line emit.goal:1223*/ e.stmt(s)
-		/*line emit.goal:1224*/ e.p("\n")
+	/*line emit.goal:1223*/ for _, s := range c.Body {
+		/*line emit.goal:1224*/ e.stmt(s)
+		/*line emit.goal:1225*/ e.p("\n")
 	}
 }
 
-//line emit.goal:1228
+//line emit.goal:1229
 func (e *emitter) rangeStmt(s *ast.RangeStmt) {
-	/*line emit.goal:1229*/ e.p("for ")
-	/*line emit.goal:1230*/ if s.Key != nil {
-		/*line emit.goal:1231*/ e.expr(s.Key)
-		/*line emit.goal:1232*/ if s.Value != nil {
-			/*line emit.goal:1233*/ e.p(", ")
-			/*line emit.goal:1234*/ e.expr(s.Value)
+	/*line emit.goal:1230*/ e.p("for ")
+	/*line emit.goal:1231*/ if s.Key != nil {
+		/*line emit.goal:1232*/ e.expr(s.Key)
+		/*line emit.goal:1233*/ if s.Value != nil {
+			/*line emit.goal:1234*/ e.p(", ")
+			/*line emit.goal:1235*/ e.expr(s.Value)
 		}
-		/*line emit.goal:1236*/ e.p(" ")
-		/*line emit.goal:1237*/ e.p(s.Tok.String())
-		/*line emit.goal:1238*/ e.p(" ")
+		/*line emit.goal:1237*/ e.p(" ")
+		/*line emit.goal:1238*/ e.p(s.Tok.String())
+		/*line emit.goal:1239*/ e.p(" ")
 	}
-	/*line emit.goal:1240*/ e.p("range ")
-	/*line emit.goal:1241*/ e.expr(s.X)
-	/*line emit.goal:1242*/ e.p(" ")
-	/*line emit.goal:1243*/ e.block(s.Body)
+	/*line emit.goal:1241*/ e.p("range ")
+	/*line emit.goal:1242*/ e.expr(s.X)
+	/*line emit.goal:1243*/ e.p(" ")
+	/*line emit.goal:1244*/ e.block(s.Body)
 }
 
-//line emit.goal:1246
+//line emit.goal:1247
 func (e *emitter) expr(x ast.Expr) {
-	/*line emit.goal:1249*/ if name, ok := e.hoisted[x]; ok {
-		/*line emit.goal:1250*/ e.p(name)
-		/*line emit.goal:1251*/ return
+	/*line emit.goal:1250*/ if name, ok := e.hoisted[x]; ok {
+		/*line emit.goal:1251*/ e.p(name)
+		/*line emit.goal:1252*/ return
 	}
-	/*line emit.goal:1257*/ if e.tryOptionValue(x) {
-		/*line emit.goal:1258*/ return
+	/*line emit.goal:1258*/ if e.tryOptionValue(x) {
+		/*line emit.goal:1259*/ return
 	}
-	/*line emit.goal:1260*/ switch v1 := x.(type) {
+	/*line emit.goal:1261*/ switch v1 := x.(type) {
 	case *ast.Ident:
 		{
-			/*line emit.goal:1264*/ if r, ok := e.renames[v1.Name]; ok {
-				/*line emit.goal:1265*/ e.p(r)
+			/*line emit.goal:1265*/ if r, ok := e.renames[v1.Name]; ok {
+				/*line emit.goal:1266*/ e.p(r)
 			} else {
-				/*line emit.goal:1267*/ e.p(v1.Name)
+				/*line emit.goal:1268*/ e.p(v1.Name)
 			}
 		}
 	case *ast.BasicLit:
 		{
-			/*line emit.goal:1271*/ e.p(v1.Value)
+			/*line emit.goal:1272*/ e.p(v1.Value)
 		}
 	case *ast.ParenExpr:
 		{
-			/*line emit.goal:1274*/ e.p("(")
-			/*line emit.goal:1275*/ e.expr(v1.X)
-			/*line emit.goal:1276*/ e.p(")")
+			/*line emit.goal:1275*/ e.p("(")
+			/*line emit.goal:1276*/ e.expr(v1.X)
+			/*line emit.goal:1277*/ e.p(")")
 		}
 	case *ast.UnaryExpr:
 		{
-			/*line emit.goal:1279*/ e.p(v1.Op.String())
-			/*line emit.goal:1280*/ e.expr(v1.X)
+			/*line emit.goal:1280*/ e.p(v1.Op.String())
+			/*line emit.goal:1281*/ e.expr(v1.X)
 		}
 	case *ast.BinaryExpr:
 		{
-			/*line emit.goal:1283*/ e.expr(v1.X)
-			/*line emit.goal:1284*/ e.p(" ")
-			/*line emit.goal:1285*/ e.p(v1.Op.String())
-			/*line emit.goal:1286*/ e.p(" ")
-			/*line emit.goal:1287*/ e.expr(v1.Y)
+			/*line emit.goal:1284*/ e.expr(v1.X)
+			/*line emit.goal:1285*/ e.p(" ")
+			/*line emit.goal:1286*/ e.p(v1.Op.String())
+			/*line emit.goal:1287*/ e.p(" ")
+			/*line emit.goal:1288*/ e.expr(v1.Y)
 		}
 	case *ast.SelectorExpr:
 		{
-			/*line emit.goal:1290*/ e.selectorExpr(v1)
+			/*line emit.goal:1291*/ e.selectorExpr(v1)
 		}
 	case *ast.VariantLit:
 		{
-			/*line emit.goal:1293*/ e.variantLit(v1)
+			/*line emit.goal:1294*/ e.variantLit(v1)
 		}
 	case *ast.StarExpr:
 		{
-			/*line emit.goal:1296*/ e.p("*")
-			/*line emit.goal:1297*/ e.expr(v1.X)
+			/*line emit.goal:1297*/ e.p("*")
+			/*line emit.goal:1298*/ e.expr(v1.X)
 		}
 	case *ast.IndexExpr:
 		{
-			/*line emit.goal:1300*/ e.indexExpr(v1)
+			/*line emit.goal:1301*/ e.indexExpr(v1)
 		}
 	case *ast.IndexListExpr:
 		{
-			/*line emit.goal:1303*/ e.expr(v1.X)
-			/*line emit.goal:1304*/ e.p("[")
-			/*line emit.goal:1305*/ e.exprList(v1.Indices)
-			/*line emit.goal:1306*/ e.p("]")
+			/*line emit.goal:1304*/ e.expr(v1.X)
+			/*line emit.goal:1305*/ e.p("[")
+			/*line emit.goal:1306*/ e.exprList(v1.Indices)
+			/*line emit.goal:1307*/ e.p("]")
 		}
 	case *ast.SliceExpr:
 		{
-			/*line emit.goal:1309*/ e.sliceExpr(v1)
+			/*line emit.goal:1310*/ e.sliceExpr(v1)
 		}
 	case *ast.CallExpr:
 		{
-			/*line emit.goal:1312*/ e.expr(v1.Fun)
-			/*line emit.goal:1313*/ e.p("(")
-			/*line emit.goal:1314*/ e.exprList(v1.Args)
-			/*line emit.goal:1315*/ if v1.Ellipsis.IsValid() {
-				/*line emit.goal:1316*/ e.p("...")
+			/*line emit.goal:1313*/ e.expr(v1.Fun)
+			/*line emit.goal:1314*/ e.p("(")
+			/*line emit.goal:1315*/ e.exprList(v1.Args)
+			/*line emit.goal:1316*/ if v1.Ellipsis.IsValid() {
+				/*line emit.goal:1317*/ e.p("...")
 			}
-			/*line emit.goal:1318*/ e.p(")")
+			/*line emit.goal:1319*/ e.p(")")
 		}
 	case *ast.TypeAssertExpr:
 		{
-			/*line emit.goal:1321*/ e.expr(v1.X)
-			/*line emit.goal:1322*/ e.p(".(")
-			/*line emit.goal:1323*/ if v1.Type == nil {
-				/*line emit.goal:1324*/ e.p("type")
+			/*line emit.goal:1322*/ e.expr(v1.X)
+			/*line emit.goal:1323*/ e.p(".(")
+			/*line emit.goal:1324*/ if v1.Type == nil {
+				/*line emit.goal:1325*/ e.p("type")
 			} else {
-				/*line emit.goal:1326*/ e.expr(v1.Type)
+				/*line emit.goal:1327*/ e.expr(v1.Type)
 			}
-			/*line emit.goal:1328*/ e.p(")")
+			/*line emit.goal:1329*/ e.p(")")
 		}
 	case *ast.KeyValueExpr:
 		{
-			/*line emit.goal:1331*/ e.expr(v1.Key)
-			/*line emit.goal:1332*/ e.p(": ")
-			/*line emit.goal:1333*/ e.expr(v1.Value)
+			/*line emit.goal:1332*/ e.expr(v1.Key)
+			/*line emit.goal:1333*/ e.p(": ")
+			/*line emit.goal:1334*/ e.expr(v1.Value)
 		}
 	case *ast.CompositeLit:
 		{
-			/*line emit.goal:1336*/ e.compositeLit(v1)
+			/*line emit.goal:1337*/ e.compositeLit(v1)
 		}
 	case *ast.FuncLit:
 		{
-			/*line emit.goal:1347*/ litKind, _ := resultOptionKind(v1.Type)
-			/*line emit.goal:1348*/ var litClosedT, litClosedE string
+			/*line emit.goal:1348*/ litKind, _ := resultOptionKind(v1.Type)
+			/*line emit.goal:1349*/ var litClosedT, litClosedE string
 
-			/*line emit.goal:1349*/
+			/*line emit.goal:1350*/
 			if il, isList := closedResultType(v1.Type); isList {
-				/*line emit.goal:1350*/ litKind, litClosedT, litClosedE = roResultClosed, e.exprText(il.Indices[0]), e.exprText(il.Indices[1])
+				/*line emit.goal:1351*/ litKind, litClosedT, litClosedE = roResultClosed, e.exprText(il.Indices[0]), e.exprText(il.Indices[1])
 			}
-			/*line emit.goal:1352*/ prevKind, prevOk, prevErr, prevTaken := e.fnKind, e.okName, e.errName, e.taken
-			/*line emit.goal:1353*/ prevClosedT, prevClosedE := e.closedT, e.closedE
-			/*line emit.goal:1354*/ e.fnKind, e.taken, e.okName, e.errName = litKind, e.newScope(), "", ""
-			/*line emit.goal:1355*/ e.closedT, e.closedE = litClosedT, litClosedE
-			/*line emit.goal:1356*/ if litKind == roResultOpen {
-				/*line emit.goal:1357*/ e.okName = e.gensym("ok")
-				/*line emit.goal:1358*/ e.errName = e.gensym("err")
+			/*line emit.goal:1353*/ prevKind, prevOk, prevErr, prevTaken := e.fnKind, e.okName, e.errName, e.taken
+			/*line emit.goal:1354*/ prevClosedT, prevClosedE := e.closedT, e.closedE
+			/*line emit.goal:1355*/ e.fnKind, e.taken, e.okName, e.errName = litKind, e.newScope(), "", ""
+			/*line emit.goal:1356*/ e.closedT, e.closedE = litClosedT, litClosedE
+			/*line emit.goal:1357*/ if litKind == roResultOpen {
+				/*line emit.goal:1358*/ e.okName = e.gensym("ok")
+				/*line emit.goal:1359*/ e.errName = e.gensym("err")
 			}
-			/*line emit.goal:1360*/ e.p("func")
-			/*line emit.goal:1361*/ e.funcSig(v1.Type)
-			/*line emit.goal:1362*/ e.p(" ")
-			/*line emit.goal:1363*/ e.block(v1.Body)
-			/*line emit.goal:1364*/ e.fnKind, e.okName, e.errName, e.taken = prevKind, prevOk, prevErr, prevTaken
-			/*line emit.goal:1365*/ e.closedT, e.closedE = prevClosedT, prevClosedE
+			/*line emit.goal:1361*/ e.p("func")
+			/*line emit.goal:1362*/ e.funcSig(v1.Type)
+			/*line emit.goal:1363*/ e.p(" ")
+			/*line emit.goal:1364*/ e.block(v1.Body)
+			/*line emit.goal:1365*/ e.fnKind, e.okName, e.errName, e.taken = prevKind, prevOk, prevErr, prevTaken
+			/*line emit.goal:1366*/ e.closedT, e.closedE = prevClosedT, prevClosedE
 		}
 	case *ast.ArrayType:
 		{
-			/*line emit.goal:1369*/ e.p("[")
-			/*line emit.goal:1370*/ if v1.Len != nil {
-				/*line emit.goal:1371*/ e.expr(v1.Len)
+			/*line emit.goal:1370*/ e.p("[")
+			/*line emit.goal:1371*/ if v1.Len != nil {
+				/*line emit.goal:1372*/ e.expr(v1.Len)
 			}
-			/*line emit.goal:1373*/ e.p("]")
-			/*line emit.goal:1374*/ e.expr(v1.Elt)
+			/*line emit.goal:1374*/ e.p("]")
+			/*line emit.goal:1375*/ e.expr(v1.Elt)
 		}
 	case *ast.MapType:
 		{
-			/*line emit.goal:1377*/ e.p("map[")
-			/*line emit.goal:1378*/ e.expr(v1.Key)
-			/*line emit.goal:1379*/ e.p("]")
-			/*line emit.goal:1380*/ e.expr(v1.Value)
+			/*line emit.goal:1378*/ e.p("map[")
+			/*line emit.goal:1379*/ e.expr(v1.Key)
+			/*line emit.goal:1380*/ e.p("]")
+			/*line emit.goal:1381*/ e.expr(v1.Value)
 		}
 	case *ast.StructType:
 		{
-			/*line emit.goal:1383*/ e.structType(v1)
+			/*line emit.goal:1384*/ e.structType(v1)
 		}
 	case *ast.InterfaceType:
 		{
-			/*line emit.goal:1386*/ e.interfaceType(v1)
+			/*line emit.goal:1387*/ e.interfaceType(v1)
 		}
 	case *ast.FuncType:
 		{
-			/*line emit.goal:1389*/ e.p("func")
-			/*line emit.goal:1390*/ e.funcSig(v1)
+			/*line emit.goal:1390*/ e.p("func")
+			/*line emit.goal:1391*/ e.funcSig(v1)
 		}
 	case *ast.ChanType:
 		{
-			/*line emit.goal:1393*/ e.chanType(v1)
+			/*line emit.goal:1394*/ e.chanType(v1)
 		}
 	case *ast.Ellipsis:
 		{
-			/*line emit.goal:1396*/ e.p("...")
-			/*line emit.goal:1397*/ if v1.Elt != nil {
-				/*line emit.goal:1398*/ e.expr(v1.Elt)
+			/*line emit.goal:1397*/ e.p("...")
+			/*line emit.goal:1398*/ if v1.Elt != nil {
+				/*line emit.goal:1399*/ e.expr(v1.Elt)
 			}
 		}
 	case *ast.UnwrapExpr:
 		{
-			/*line emit.goal:1405*/ if name, ok := e.hoisted[v1]; ok {
-				/*line emit.goal:1406*/ e.p(name)
+			/*line emit.goal:1406*/ if name, ok := e.hoisted[v1]; ok {
+				/*line emit.goal:1407*/ e.p(name)
 			} else {
-				/*line emit.goal:1408*/ e.fail("unsupported expression *ast.UnwrapExpr (a `?` in this position is not hoistable)")
+				/*line emit.goal:1409*/ e.fail("unsupported expression *ast.UnwrapExpr (a `?` in this position is not hoistable)")
 			}
+		}
+	case *ast.MatchExpr:
+		{
+			/*line emit.goal:1417*/ e.fail("unsupported expression *ast.MatchExpr at %s (a `match` in this position is not hoistable; bind it to a variable on its own line first)", v1.Match)
 		}
 	default:
 		{
-			/*line emit.goal:1412*/ e.fail("unsupported expression %T", x)
+			/*line emit.goal:1420*/ e.fail("unsupported expression %T", x)
 		}
 	}
 }
 
-//line emit.goal:1421
+//line emit.goal:1429
 func (e *emitter) hoistStmt(s ast.Stmt) {
-	/*line emit.goal:1422*/ if e.hoisted == nil {
-		/*line emit.goal:1423*/ e.hoisted = map[ast.Expr]string{}
+	/*line emit.goal:1430*/ if e.hoisted == nil {
+		/*line emit.goal:1431*/ e.hoisted = map[ast.Expr]string{}
 	}
-	/*line emit.goal:1425*/ for _, r := range hoistRoots(s) {
-		/*line emit.goal:1426*/ e.hoistExpr(r)
+	/*line emit.goal:1433*/ for _, r := range hoistRoots(s) {
+		/*line emit.goal:1434*/ e.hoistExpr(r)
 	}
 }
 
-//line emit.goal:1433
+//line emit.goal:1444
 func hoistRoots(s ast.Stmt) []ast.Expr {
-	/*line emit.goal:1434*/ switch v1 := s.(type) {
+	/*line emit.goal:1445*/ switch v1 := s.(type) {
 	case *ast.ExprStmt:
 		{
-			/*line emit.goal:1436*/ if u, ok := v1.X.(*ast.UnwrapExpr); ok {
-				/*line emit.goal:1437*/ return []ast.Expr{u.X}
+			/*line emit.goal:1447*/ if u, ok := v1.X.(*ast.UnwrapExpr); ok {
+				/*line emit.goal:1448*/ return []ast.Expr{u.X}
 			}
-			/*line emit.goal:1439*/ return []ast.Expr{v1.X}
+			/*line emit.goal:1450*/ if m, ok := v1.X.(*ast.MatchExpr); ok {
+				/*line emit.goal:1451*/ return []ast.Expr{m.Subject}
+			}
+			/*line emit.goal:1453*/ return []ast.Expr{v1.X}
 		}
 	case *ast.AssignStmt:
 		{
-			/*line emit.goal:1442*/ if len(v1.Rhs) == 1 {
-				/*line emit.goal:1443*/ if u, ok := v1.Rhs[0].(*ast.UnwrapExpr); ok {
-					/*line emit.goal:1444*/ return []ast.Expr{u.X}
+			/*line emit.goal:1456*/ if len(v1.Rhs) == 1 {
+				/*line emit.goal:1457*/ if u, ok := v1.Rhs[0].(*ast.UnwrapExpr); ok {
+					/*line emit.goal:1458*/ return []ast.Expr{u.X}
+				}
+				/*line emit.goal:1460*/ if m, ok := v1.Rhs[0].(*ast.MatchExpr); ok {
+					/*line emit.goal:1461*/ return []ast.Expr{m.Subject}
 				}
 			}
-			/*line emit.goal:1447*/ return v1.Rhs
+			/*line emit.goal:1464*/ return v1.Rhs
 		}
 	case *ast.ReturnStmt:
 		{
-			/*line emit.goal:1450*/ return v1.Results
+			/*line emit.goal:1467*/ if len(v1.Results) == 1 {
+				/*line emit.goal:1468*/ if m, ok := v1.Results[0].(*ast.MatchExpr); ok {
+					/*line emit.goal:1469*/ return []ast.Expr{m.Subject}
+				}
+			}
+			/*line emit.goal:1472*/ return v1.Results
 		}
 	case *ast.IfStmt:
 		{
-			/*line emit.goal:1453*/ return []ast.Expr{v1.Cond}
+			/*line emit.goal:1475*/ return []ast.Expr{v1.Cond}
 		}
 	default:
 		{
-			/*line emit.goal:1456*/ return nil
+			/*line emit.goal:1478*/ return nil
 		}
 	}
 }
 
-//line emit.goal:1466
+//line emit.goal:1488
 func (e *emitter) hoistExpr(x ast.Expr) {
-	/*line emit.goal:1467*/ if x == nil || e.err != nil {
-		/*line emit.goal:1468*/ return
+	/*line emit.goal:1489*/ if x == nil || e.err != nil {
+		/*line emit.goal:1490*/ return
 	}
-	/*line emit.goal:1470*/ switch v1 := x.(type) {
+	/*line emit.goal:1492*/ switch v1 := x.(type) {
 	case *ast.UnwrapExpr:
 		{
-			/*line emit.goal:1472*/ e.hoistExpr(v1.X)
-			/*line emit.goal:1473*/ t := e.gensym("q")
-			/*line emit.goal:1474*/ e.unwrap(t, v1, false, ":=")
-			/*line emit.goal:1475*/ e.p("\n")
-			/*line emit.goal:1476*/ e.hoisted[v1] = t
+			/*line emit.goal:1494*/ e.hoistExpr(v1.X)
+			/*line emit.goal:1495*/ t := e.gensym("q")
+			/*line emit.goal:1496*/ e.unwrap(t, v1, false, ":=")
+			/*line emit.goal:1497*/ e.p("\n")
+			/*line emit.goal:1498*/ e.hoisted[v1] = t
 		}
 	case *ast.CallExpr:
 		{
-			/*line emit.goal:1479*/ e.hoistExpr(v1.Fun)
-			/*line emit.goal:1480*/ e.hoistArgs(v1.Args)
+			/*line emit.goal:1501*/ e.hoistExpr(v1.Fun)
+			/*line emit.goal:1502*/ e.hoistArgs(v1.Args)
 		}
 	case *ast.BinaryExpr:
 		{
-			/*line emit.goal:1483*/ if v1.Op == token.LAND || v1.Op == token.LOR {
-				/*line emit.goal:1484*/ e.hoistExpr(v1.X)
-				/*line emit.goal:1485*/ if containsUnwrap(v1.Y) {
-					/*line emit.goal:1486*/ e.fail("a `?` on the short-circuit side of && / || is not supported; bind it to a variable on its own line first")
+			/*line emit.goal:1505*/ if v1.Op == token.LAND || v1.Op == token.LOR {
+				/*line emit.goal:1506*/ e.hoistExpr(v1.X)
+				/*line emit.goal:1507*/ if containsUnwrap(v1.Y) {
+					/*line emit.goal:1508*/ e.fail("a `?` on the short-circuit side of && / || is not supported; bind it to a variable on its own line first")
 				}
 			} else if containsUnwrap(v1.Y) && !containsUnwrap(v1.X) && containsCall(v1.X) {
-				/*line emit.goal:1489*/ e.bindTemp(v1.X)
-				/*line emit.goal:1490*/ e.hoistExpr(v1.Y)
+				/*line emit.goal:1511*/ e.bindTemp(v1.X)
+				/*line emit.goal:1512*/ e.hoistExpr(v1.Y)
 			} else {
-				/*line emit.goal:1492*/ e.hoistExpr(v1.X)
-				/*line emit.goal:1493*/ e.hoistExpr(v1.Y)
+				/*line emit.goal:1514*/ e.hoistExpr(v1.X)
+				/*line emit.goal:1515*/ e.hoistExpr(v1.Y)
 			}
 		}
 	case *ast.ParenExpr:
 		{
-			/*line emit.goal:1497*/ e.hoistExpr(v1.X)
+			/*line emit.goal:1519*/ e.hoistExpr(v1.X)
 		}
 	case *ast.UnaryExpr:
 		{
-			/*line emit.goal:1500*/ e.hoistExpr(v1.X)
+			/*line emit.goal:1522*/ e.hoistExpr(v1.X)
 		}
 	case *ast.StarExpr:
 		{
-			/*line emit.goal:1503*/ e.hoistExpr(v1.X)
+			/*line emit.goal:1525*/ e.hoistExpr(v1.X)
 		}
 	case *ast.IndexExpr:
 		{
-			/*line emit.goal:1506*/ if containsUnwrap(v1.Index) && !containsUnwrap(v1.X) && containsCall(v1.X) {
-				/*line emit.goal:1507*/ e.bindTemp(v1.X)
+			/*line emit.goal:1528*/ if containsUnwrap(v1.Index) && !containsUnwrap(v1.X) && containsCall(v1.X) {
+				/*line emit.goal:1529*/ e.bindTemp(v1.X)
 			} else {
-				/*line emit.goal:1509*/ e.hoistExpr(v1.X)
+				/*line emit.goal:1531*/ e.hoistExpr(v1.X)
 			}
-			/*line emit.goal:1511*/ e.hoistExpr(v1.Index)
+			/*line emit.goal:1533*/ e.hoistExpr(v1.Index)
 		}
 	case *ast.SelectorExpr:
 		{
-			/*line emit.goal:1514*/ e.hoistExpr(v1.X)
+			/*line emit.goal:1536*/ e.hoistExpr(v1.X)
 		}
 	case *ast.KeyValueExpr:
 		{
-			/*line emit.goal:1517*/ e.hoistExpr(v1.Value)
+			/*line emit.goal:1539*/ e.hoistExpr(v1.Value)
 		}
 	case *ast.CompositeLit:
 		{
-			/*line emit.goal:1520*/ e.hoistArgs(v1.Elts)
+			/*line emit.goal:1542*/ e.hoistArgs(v1.Elts)
+		}
+	case *ast.MatchExpr:
+		{
+			/*line emit.goal:1549*/ if _, done := e.hoisted[v1]; done {
+				/*line emit.goal:1550*/ return
+			}
+			/*line emit.goal:1552*/ if q, isVal := e.valueMatchQualifier(v1); isVal {
+				/*line emit.goal:1553*/ e.hoistExpr(v1.Subject)
+				/*line emit.goal:1554*/ e.hoisted[v1] = e.hoistValueMatch(v1, q)
+			}
 		}
 	default:
 		{
@@ -1289,606 +1313,696 @@ func (e *emitter) hoistExpr(x ast.Expr) {
 	}
 }
 
-//line emit.goal:1531
+//line emit.goal:1567
+func (e *emitter) hoistValueMatch(m *ast.MatchExpr, q string) string {
+	/*line emit.goal:1568*/ name := e.gensym("m")
+	/*line emit.goal:1569*/ if typ, ok := e.inferMatchType(m); ok {
+		/*line emit.goal:1570*/ e.p("var " + name + " " + typ + "\n")
+		/*line emit.goal:1571*/ e.matchValue(m, q, posVar, name)
+	} else if e.probeMode {
+		/*line emit.goal:1573*/ e.emitProbeMatch(m, q, name)
+	} else {
+		/*line emit.goal:1575*/ e.fail("value-position `match` used as a sub-expression needs an inferable result type (arms are not all one enum, string, or bool); bind it to `var %s T = match ...` on its own line first", name)
+		/*line emit.goal:1576*/ return name
+	}
+	/*line emit.goal:1578*/ e.p("\n")
+	/*line emit.goal:1579*/ return name
+}
+
+//line emit.goal:1584
+func (e *emitter) hoistable(x ast.Expr) bool {
+	/*line emit.goal:1585*/ return containsUnwrap(x) || e.containsMatch(x)
+}
+
+//line emit.goal:1592
+func (e *emitter) containsMatch(x ast.Expr) bool {
+	/*line emit.goal:1593*/ if x == nil {
+		/*line emit.goal:1594*/ return false
+	}
+	/*line emit.goal:1596*/ switch v1 := x.(type) {
+	case *ast.MatchExpr:
+		{
+			/*line emit.goal:1598*/ _, ok := e.valueMatchQualifier(v1)
+			/*line emit.goal:1599*/ return ok
+		}
+	case *ast.CallExpr:
+		{
+			/*line emit.goal:1602*/ if e.containsMatch(v1.Fun) {
+				/*line emit.goal:1603*/ return true
+			}
+			/*line emit.goal:1605*/ for _, a := range v1.Args {
+				/*line emit.goal:1606*/ if e.containsMatch(a) {
+					/*line emit.goal:1607*/ return true
+				}
+			}
+			/*line emit.goal:1610*/ return false
+		}
+	case *ast.BinaryExpr:
+		{
+			/*line emit.goal:1613*/ return e.containsMatch(v1.X) || e.containsMatch(v1.Y)
+		}
+	case *ast.ParenExpr:
+		{
+			/*line emit.goal:1616*/ return e.containsMatch(v1.X)
+		}
+	case *ast.UnaryExpr:
+		{
+			/*line emit.goal:1619*/ return e.containsMatch(v1.X)
+		}
+	case *ast.StarExpr:
+		{
+			/*line emit.goal:1622*/ return e.containsMatch(v1.X)
+		}
+	case *ast.IndexExpr:
+		{
+			/*line emit.goal:1625*/ return e.containsMatch(v1.X) || e.containsMatch(v1.Index)
+		}
+	case *ast.SelectorExpr:
+		{
+			/*line emit.goal:1628*/ return e.containsMatch(v1.X)
+		}
+	case *ast.KeyValueExpr:
+		{
+			/*line emit.goal:1631*/ return e.containsMatch(v1.Value)
+		}
+	case *ast.CompositeLit:
+		{
+			/*line emit.goal:1634*/ for _, el := range v1.Elts {
+				/*line emit.goal:1635*/ if e.containsMatch(el) {
+					/*line emit.goal:1636*/ return true
+				}
+			}
+			/*line emit.goal:1639*/ return false
+		}
+	default:
+		{
+			/*line emit.goal:1642*/ return false
+		}
+	}
+}
+
+//line emit.goal:1651
 func (e *emitter) hoistArgs(args []ast.Expr) {
-	/*line emit.goal:1532*/ last := -1
-	/*line emit.goal:1533*/ for k, a := range args {
-		/*line emit.goal:1534*/ if containsUnwrap(a) {
-			/*line emit.goal:1535*/ last = k
+	/*line emit.goal:1652*/ last := -1
+	/*line emit.goal:1653*/ for k, a := range args {
+		/*line emit.goal:1654*/ if e.hoistable(a) {
+			/*line emit.goal:1655*/ last = k
 		}
 	}
-	/*line emit.goal:1538*/ for i, a := range args {
-		/*line emit.goal:1539*/ if containsUnwrap(a) {
-			/*line emit.goal:1540*/ e.hoistExpr(a)
+	/*line emit.goal:1658*/ for i, a := range args {
+		/*line emit.goal:1659*/ if e.hoistable(a) {
+			/*line emit.goal:1660*/ e.hoistExpr(a)
 		} else if i < last && containsCall(a) {
-			/*line emit.goal:1542*/ e.bindTemp(a)
+			/*line emit.goal:1662*/ e.bindTemp(a)
 		}
 	}
 }
 
-//line emit.goal:1550
+//line emit.goal:1670
 func (e *emitter) bindTemp(x ast.Expr) {
-	/*line emit.goal:1551*/ t := e.gensym("q")
-	/*line emit.goal:1552*/ e.p(t + " := ")
-	/*line emit.goal:1553*/ e.expr(x)
-	/*line emit.goal:1554*/ e.p("\n")
-	/*line emit.goal:1555*/ e.hoisted[x] = t
+	/*line emit.goal:1671*/ t := e.gensym("q")
+	/*line emit.goal:1672*/ e.p(t + " := ")
+	/*line emit.goal:1673*/ e.expr(x)
+	/*line emit.goal:1674*/ e.p("\n")
+	/*line emit.goal:1675*/ e.hoisted[x] = t
 }
 
-//line emit.goal:1560
+//line emit.goal:1680
 func containsUnwrap(x ast.Expr) bool {
-	/*line emit.goal:1561*/ if x == nil {
-		/*line emit.goal:1562*/ return false
+	/*line emit.goal:1681*/ if x == nil {
+		/*line emit.goal:1682*/ return false
 	}
-	/*line emit.goal:1564*/ switch v1 := x.(type) {
+	/*line emit.goal:1684*/ switch v1 := x.(type) {
 	case *ast.UnwrapExpr:
 		{
-			/*line emit.goal:1566*/ return true
+			/*line emit.goal:1686*/ return true
 		}
 	case *ast.CallExpr:
 		{
-			/*line emit.goal:1569*/ if containsUnwrap(v1.Fun) {
-				/*line emit.goal:1570*/ return true
+			/*line emit.goal:1689*/ if containsUnwrap(v1.Fun) {
+				/*line emit.goal:1690*/ return true
 			}
-			/*line emit.goal:1572*/ for _, a := range v1.Args {
-				/*line emit.goal:1573*/ if containsUnwrap(a) {
-					/*line emit.goal:1574*/ return true
+			/*line emit.goal:1692*/ for _, a := range v1.Args {
+				/*line emit.goal:1693*/ if containsUnwrap(a) {
+					/*line emit.goal:1694*/ return true
 				}
 			}
-			/*line emit.goal:1577*/ return false
+			/*line emit.goal:1697*/ return false
 		}
 	case *ast.BinaryExpr:
 		{
-			/*line emit.goal:1580*/ return containsUnwrap(v1.X) || containsUnwrap(v1.Y)
+			/*line emit.goal:1700*/ return containsUnwrap(v1.X) || containsUnwrap(v1.Y)
 		}
 	case *ast.ParenExpr:
 		{
-			/*line emit.goal:1583*/ return containsUnwrap(v1.X)
+			/*line emit.goal:1703*/ return containsUnwrap(v1.X)
 		}
 	case *ast.UnaryExpr:
 		{
-			/*line emit.goal:1586*/ return containsUnwrap(v1.X)
+			/*line emit.goal:1706*/ return containsUnwrap(v1.X)
 		}
 	case *ast.StarExpr:
 		{
-			/*line emit.goal:1589*/ return containsUnwrap(v1.X)
+			/*line emit.goal:1709*/ return containsUnwrap(v1.X)
 		}
 	case *ast.IndexExpr:
 		{
-			/*line emit.goal:1592*/ return containsUnwrap(v1.X) || containsUnwrap(v1.Index)
+			/*line emit.goal:1712*/ return containsUnwrap(v1.X) || containsUnwrap(v1.Index)
 		}
 	case *ast.SelectorExpr:
 		{
-			/*line emit.goal:1595*/ return containsUnwrap(v1.X)
+			/*line emit.goal:1715*/ return containsUnwrap(v1.X)
 		}
 	case *ast.KeyValueExpr:
 		{
-			/*line emit.goal:1598*/ return containsUnwrap(v1.Value)
+			/*line emit.goal:1718*/ return containsUnwrap(v1.Value)
 		}
 	case *ast.CompositeLit:
 		{
-			/*line emit.goal:1601*/ for _, el := range v1.Elts {
-				/*line emit.goal:1602*/ if containsUnwrap(el) {
-					/*line emit.goal:1603*/ return true
+			/*line emit.goal:1721*/ for _, el := range v1.Elts {
+				/*line emit.goal:1722*/ if containsUnwrap(el) {
+					/*line emit.goal:1723*/ return true
 				}
 			}
-			/*line emit.goal:1606*/ return false
+			/*line emit.goal:1726*/ return false
 		}
 	default:
 		{
-			/*line emit.goal:1609*/ return false
+			/*line emit.goal:1729*/ return false
 		}
 	}
 }
 
-//line emit.goal:1617
+//line emit.goal:1737
 func containsCall(x ast.Expr) bool {
-	/*line emit.goal:1618*/ if x == nil {
-		/*line emit.goal:1619*/ return false
+	/*line emit.goal:1738*/ if x == nil {
+		/*line emit.goal:1739*/ return false
 	}
-	/*line emit.goal:1621*/ switch v1 := x.(type) {
+	/*line emit.goal:1741*/ switch v1 := x.(type) {
 	case *ast.CallExpr:
 		{
-			/*line emit.goal:1623*/ return true
+			/*line emit.goal:1743*/ return true
 		}
 	case *ast.UnwrapExpr:
 		{
-			/*line emit.goal:1626*/ return containsCall(v1.X)
+			/*line emit.goal:1746*/ return containsCall(v1.X)
 		}
 	case *ast.BinaryExpr:
 		{
-			/*line emit.goal:1629*/ return containsCall(v1.X) || containsCall(v1.Y)
+			/*line emit.goal:1749*/ return containsCall(v1.X) || containsCall(v1.Y)
 		}
 	case *ast.ParenExpr:
 		{
-			/*line emit.goal:1632*/ return containsCall(v1.X)
+			/*line emit.goal:1752*/ return containsCall(v1.X)
 		}
 	case *ast.UnaryExpr:
 		{
-			/*line emit.goal:1635*/ return containsCall(v1.X)
+			/*line emit.goal:1755*/ return containsCall(v1.X)
 		}
 	case *ast.StarExpr:
 		{
-			/*line emit.goal:1638*/ return containsCall(v1.X)
+			/*line emit.goal:1758*/ return containsCall(v1.X)
 		}
 	case *ast.IndexExpr:
 		{
-			/*line emit.goal:1641*/ return containsCall(v1.X) || containsCall(v1.Index)
+			/*line emit.goal:1761*/ return containsCall(v1.X) || containsCall(v1.Index)
 		}
 	case *ast.SelectorExpr:
 		{
-			/*line emit.goal:1644*/ return containsCall(v1.X)
+			/*line emit.goal:1764*/ return containsCall(v1.X)
 		}
 	case *ast.KeyValueExpr:
 		{
-			/*line emit.goal:1647*/ return containsCall(v1.Value)
+			/*line emit.goal:1767*/ return containsCall(v1.Value)
 		}
 	case *ast.CompositeLit:
 		{
-			/*line emit.goal:1650*/ for _, el := range v1.Elts {
-				/*line emit.goal:1651*/ if containsCall(el) {
-					/*line emit.goal:1652*/ return true
+			/*line emit.goal:1770*/ for _, el := range v1.Elts {
+				/*line emit.goal:1771*/ if containsCall(el) {
+					/*line emit.goal:1772*/ return true
 				}
 			}
-			/*line emit.goal:1655*/ return false
+			/*line emit.goal:1775*/ return false
 		}
 	default:
 		{
-			/*line emit.goal:1658*/ return false
+			/*line emit.goal:1778*/ return false
 		}
 	}
 }
 
-//line emit.goal:1668
+//line emit.goal:1788
 func (e *emitter) selectorExpr(x *ast.SelectorExpr) {
-	/*line emit.goal:1669*/ if key, ok := enumRef(x.X); ok && x.Sel != nil {
-		/*line emit.goal:1672*/ if en := enumOf(e.info, key); en != nil && en.VSet[x.Sel.Name] {
-			/*line emit.goal:1673*/ e.p(fmt.Sprintf("%s(%s_%s{})", key, key, x.Sel.Name))
-			/*line emit.goal:1674*/ return
+	/*line emit.goal:1789*/ if key, ok := enumRef(x.X); ok && x.Sel != nil {
+		/*line emit.goal:1792*/ if en := enumOf(e.info, key); en != nil && en.VSet[x.Sel.Name] {
+			/*line emit.goal:1793*/ e.p(fmt.Sprintf("%s(%s_%s{})", key, key, x.Sel.Name))
+			/*line emit.goal:1794*/ return
 		}
 	}
-	/*line emit.goal:1677*/ e.expr(x.X)
-	/*line emit.goal:1678*/ e.p(".")
-	/*line emit.goal:1679*/ if x.Sel != nil {
-		/*line emit.goal:1683*/ if id, ok := x.X.(*ast.Ident); ok && id.Name == e.armBinding && e.armFields[x.Sel.Name] {
-			/*line emit.goal:1684*/ e.p(exported(x.Sel.Name))
-			/*line emit.goal:1685*/ return
-		}
-		/*line emit.goal:1687*/ e.p(x.Sel.Name)
-	}
-}
-
-//line emit.goal:1694
-func (e *emitter) variantLit(x *ast.VariantLit) {
-	/*line emit.goal:1695*/ key, ok := enumRef(x.Enum)
-	/*line emit.goal:1696*/ if !ok || enumOf(e.info, key) == nil {
-		/*line emit.goal:1697*/ e.fail("unsupported variant construction (enum not resolved): %T", x.Enum)
-		/*line emit.goal:1698*/ return
-	}
-	/*line emit.goal:1700*/ if x.Variant == nil {
-		/*line emit.goal:1701*/ e.fail("variant construction has no variant tag")
-		/*line emit.goal:1702*/ return
-	}
-	/*line emit.goal:1704*/ e.p(fmt.Sprintf("%s(%s_%s{", key, key, x.Variant.Name))
-	/*line emit.goal:1705*/ for i, a := range x.Args {
-		/*line emit.goal:1706*/ if i > 0 {
-			/*line emit.goal:1707*/ e.p(", ")
-		}
-		/*line emit.goal:1709*/ la, ok := a.(*ast.LabeledArg)
-		/*line emit.goal:1710*/ if !ok {
-			/*line emit.goal:1711*/ e.fail("unsupported non-labeled variant argument %T", a)
-			/*line emit.goal:1712*/ return
-		}
-		/*line emit.goal:1714*/ if la.Label != nil {
-			/*line emit.goal:1715*/ e.p(exported(la.Label.Name))
-			/*line emit.goal:1716*/ e.p(": ")
-		}
-		/*line emit.goal:1718*/ e.expr(la.Value)
-	}
-	/*line emit.goal:1720*/ e.p("})")
-}
-
-//line emit.goal:1728
-func (e *emitter) exprText(x ast.Expr) string {
-	/*line emit.goal:1729*/ sub := &emitter{info: e.info, pointerRecv: e.pointerRecv, renames: e.renames, armBinding: e.armBinding, armFields: e.armFields, fileIdents: e.fileIdents, typeDecls: e.typeDecls, enumMethods: e.enumMethods, taken: e.taken, arity: e.arity, recvTypes: map[string]string{}, curParams: map[string]string{}}
-	/*line emit.goal:1753*/ sub.expr(x)
-	/*line emit.goal:1758*/ e.usedOptionHelper = e.usedOptionHelper || sub.usedOptionHelper
-	/*line emit.goal:1759*/ if e.err == nil {
-		/*line emit.goal:1760*/ e.err = sub.err
-	}
-	/*line emit.goal:1762*/ return sub.b.String()
-}
-
-//line emit.goal:1769
-func (e *emitter) buildTypeDecls(f *ast.File) map[string]string {
-	/*line emit.goal:1770*/ m := map[string]string{}
-	/*line emit.goal:1771*/ if f == nil {
-		/*line emit.goal:1772*/ return m
-	}
-	/*line emit.goal:1774*/ for _, d := range f.Decls {
-		/*line emit.goal:1775*/ gd, ok := d.(*ast.GenDecl)
-		/*line emit.goal:1776*/ if !ok || gd.Tok.String() != "type" {
-			/*line emit.goal:1777*/ continue
-		}
-		/*line emit.goal:1779*/ for _, s := range gd.Specs {
-			/*line emit.goal:1780*/ ts, ok := s.(*ast.TypeSpec)
-			/*line emit.goal:1781*/ if !ok || ts.Name == nil {
-				/*line emit.goal:1782*/ continue
+	/*line emit.goal:1797*/ e.expr(x.X)
+	/*line emit.goal:1798*/ e.p(".")
+	/*line emit.goal:1799*/ if x.Sel != nil {
+		/*line emit.goal:1804*/ if id, ok := x.X.(*ast.Ident); ok {
+			/*line emit.goal:1805*/ if fs, ok := e.bindingFields[id.Name]; ok && fs[x.Sel.Name] {
+				/*line emit.goal:1806*/ e.p(exported(x.Sel.Name))
+				/*line emit.goal:1807*/ return
 			}
-			/*line emit.goal:1784*/ switch ts.Type.(type) {
+		}
+		/*line emit.goal:1810*/ e.p(x.Sel.Name)
+	}
+}
+
+//line emit.goal:1817
+func (e *emitter) variantLit(x *ast.VariantLit) {
+	/*line emit.goal:1818*/ key, ok := enumRef(x.Enum)
+	/*line emit.goal:1819*/ if !ok || enumOf(e.info, key) == nil {
+		/*line emit.goal:1820*/ e.fail("unsupported variant construction (enum not resolved): %T", x.Enum)
+		/*line emit.goal:1821*/ return
+	}
+	/*line emit.goal:1823*/ if x.Variant == nil {
+		/*line emit.goal:1824*/ e.fail("variant construction has no variant tag")
+		/*line emit.goal:1825*/ return
+	}
+	/*line emit.goal:1827*/ e.p(fmt.Sprintf("%s(%s_%s{", key, key, x.Variant.Name))
+	/*line emit.goal:1828*/ for i, a := range x.Args {
+		/*line emit.goal:1829*/ if i > 0 {
+			/*line emit.goal:1830*/ e.p(", ")
+		}
+		/*line emit.goal:1832*/ la, ok := a.(*ast.LabeledArg)
+		/*line emit.goal:1833*/ if !ok {
+			/*line emit.goal:1834*/ e.fail("unsupported non-labeled variant argument %T", a)
+			/*line emit.goal:1835*/ return
+		}
+		/*line emit.goal:1837*/ if la.Label != nil {
+			/*line emit.goal:1838*/ e.p(exported(la.Label.Name))
+			/*line emit.goal:1839*/ e.p(": ")
+		}
+		/*line emit.goal:1841*/ e.expr(la.Value)
+	}
+	/*line emit.goal:1843*/ e.p("})")
+}
+
+//line emit.goal:1851
+func (e *emitter) exprText(x ast.Expr) string {
+	/*line emit.goal:1852*/ sub := &emitter{info: e.info, pointerRecv: e.pointerRecv, renames: e.renames, bindingFields: e.bindingFields, fileIdents: e.fileIdents, typeDecls: e.typeDecls, enumMethods: e.enumMethods, taken: e.taken, arity: e.arity, recvTypes: map[string]string{}, curParams: map[string]string{}}
+	/*line emit.goal:1875*/ sub.expr(x)
+	/*line emit.goal:1880*/ e.usedOptionHelper = e.usedOptionHelper || sub.usedOptionHelper
+	/*line emit.goal:1881*/ if e.err == nil {
+		/*line emit.goal:1882*/ e.err = sub.err
+	}
+	/*line emit.goal:1884*/ return sub.b.String()
+}
+
+//line emit.goal:1891
+func (e *emitter) buildTypeDecls(f *ast.File) map[string]string {
+	/*line emit.goal:1892*/ m := map[string]string{}
+	/*line emit.goal:1893*/ if f == nil {
+		/*line emit.goal:1894*/ return m
+	}
+	/*line emit.goal:1896*/ for _, d := range f.Decls {
+		/*line emit.goal:1897*/ gd, ok := d.(*ast.GenDecl)
+		/*line emit.goal:1898*/ if !ok || gd.Tok.String() != "type" {
+			/*line emit.goal:1899*/ continue
+		}
+		/*line emit.goal:1901*/ for _, s := range gd.Specs {
+			/*line emit.goal:1902*/ ts, ok := s.(*ast.TypeSpec)
+			/*line emit.goal:1903*/ if !ok || ts.Name == nil {
+				/*line emit.goal:1904*/ continue
+			}
+			/*line emit.goal:1906*/ switch ts.Type.(type) {
 			case *ast.StructType:
 				{
-					/*line emit.goal:1786*/ m[ts.Name.Name] = "struct"
+					/*line emit.goal:1908*/ m[ts.Name.Name] = "struct"
 				}
 			case *ast.InterfaceType:
 				{
-					/*line emit.goal:1789*/ m[ts.Name.Name] = "interface"
+					/*line emit.goal:1911*/ m[ts.Name.Name] = "interface"
 				}
 			default:
 				{
-					/*line emit.goal:1792*/ m[ts.Name.Name] = e.exprText(ts.Type)
+					/*line emit.goal:1914*/ m[ts.Name.Name] = e.exprText(ts.Type)
 				}
 			}
 		}
 	}
-	/*line emit.goal:1797*/ return m
+	/*line emit.goal:1919*/ return m
 }
 
-//line emit.goal:1805
+//line emit.goal:1927
 func (e *emitter) compositeLit(x *ast.CompositeLit) {
-	/*line emit.goal:1806*/ if x.Type != nil {
-		/*line emit.goal:1807*/ e.expr(x.Type)
+	/*line emit.goal:1928*/ if x.Type != nil {
+		/*line emit.goal:1929*/ e.expr(x.Type)
 	}
-	/*line emit.goal:1809*/ e.p("{")
-	/*line emit.goal:1810*/ first := true
-	/*line emit.goal:1811*/ sep := func() {
-		/*line emit.goal:1812*/ if !first {
-			/*line emit.goal:1813*/ e.p(", ")
+	/*line emit.goal:1931*/ e.p("{")
+	/*line emit.goal:1932*/ first := true
+	/*line emit.goal:1933*/ sep := func() {
+		/*line emit.goal:1934*/ if !first {
+			/*line emit.goal:1935*/ e.p(", ")
 		}
-		/*line emit.goal:1815*/ first = false
+		/*line emit.goal:1937*/ first = false
 	}
-	/*line emit.goal:1817*/ for _, el := range x.Elts {
-		/*line emit.goal:1818*/ if sp, ok := el.(*ast.SpreadElement); ok {
-			/*line emit.goal:1819*/ id, ok := sp.X.(*ast.Ident)
-			/*line emit.goal:1820*/ if !ok || id.Name != "defaults" {
-				/*line emit.goal:1821*/ if isDeriveSpread(sp) {
-					/*line emit.goal:1822*/ e.fail("`...derive` at %s is only supported in a return; use a `derive func`", sp.Pos())
+	/*line emit.goal:1939*/ for _, el := range x.Elts {
+		/*line emit.goal:1940*/ if sp, ok := el.(*ast.SpreadElement); ok {
+			/*line emit.goal:1941*/ id, ok := sp.X.(*ast.Ident)
+			/*line emit.goal:1942*/ if !ok || id.Name != "defaults" {
+				/*line emit.goal:1943*/ if isDeriveSpread(sp) {
+					/*line emit.goal:1944*/ e.fail("`...derive` at %s is only supported in a return; use a `derive func`", sp.Pos())
 				} else {
-					/*line emit.goal:1824*/ e.fail("`...defaults` at %s: unsupported spread element (only `...defaults` and a return-position `...derive(src)` are lowered)", sp.Pos())
+					/*line emit.goal:1946*/ e.fail("`...defaults` at %s: unsupported spread element (only `...defaults` and a return-position `...derive(src)` are lowered)", sp.Pos())
 				}
-				/*line emit.goal:1826*/ return
+				/*line emit.goal:1948*/ return
 			}
-			/*line emit.goal:1828*/ for _, entry := range e.defaultEntries(x, sp.Pos()) {
-				/*line emit.goal:1829*/ sep()
-				/*line emit.goal:1830*/ e.p(entry)
+			/*line emit.goal:1950*/ for _, entry := range e.defaultEntries(x, sp.Pos()) {
+				/*line emit.goal:1951*/ sep()
+				/*line emit.goal:1952*/ e.p(entry)
 			}
-			/*line emit.goal:1832*/ continue
+			/*line emit.goal:1954*/ continue
 		}
-		/*line emit.goal:1834*/ sep()
-		/*line emit.goal:1835*/ e.expr(el)
+		/*line emit.goal:1956*/ sep()
+		/*line emit.goal:1957*/ e.expr(el)
 	}
-	/*line emit.goal:1837*/ e.p("}")
+	/*line emit.goal:1959*/ e.p("}")
 }
 
-//line emit.goal:1845
+//line emit.goal:1967
 func (e *emitter) defaultEntries(x *ast.CompositeLit, pos token.Pos) []string {
-	/*line emit.goal:1846*/ id, ok := x.Type.(*ast.Ident)
-	/*line emit.goal:1847*/ if !ok {
-		/*line emit.goal:1848*/ e.fail("`...defaults` is not inside a named struct literal")
-		/*line emit.goal:1849*/ return nil
+	/*line emit.goal:1968*/ id, ok := x.Type.(*ast.Ident)
+	/*line emit.goal:1969*/ if !ok {
+		/*line emit.goal:1970*/ e.fail("`...defaults` is not inside a named struct literal")
+		/*line emit.goal:1971*/ return nil
 	}
-	/*line emit.goal:1851*/ fields, ok := structFieldsOf(e.info, id.Name)
-	/*line emit.goal:1852*/ if !ok {
-		/*line emit.goal:1853*/ e.fail("`...defaults` for unknown struct type %q (no `type %s struct{…}` in this file)", id.Name, id.Name)
-		/*line emit.goal:1854*/ return nil
+	/*line emit.goal:1973*/ fields, ok := structFieldsOf(e.info, id.Name)
+	/*line emit.goal:1974*/ if !ok {
+		/*line emit.goal:1975*/ e.fail("`...defaults` for unknown struct type %q (no `type %s struct{…}` in this file)", id.Name, id.Name)
+		/*line emit.goal:1976*/ return nil
 	}
-	/*line emit.goal:1856*/ present := presentFieldNames(x.Elts)
-	/*line emit.goal:1857*/ var entries []string
+	/*line emit.goal:1978*/ present := presentFieldNames(x.Elts)
+	/*line emit.goal:1979*/ var entries []string
 
-	/*line emit.goal:1858*/
+	/*line emit.goal:1980*/
 	for _, f := range fields {
-		/*line emit.goal:1859*/ if present[f.Name] {
-			/*line emit.goal:1860*/ continue
+		/*line emit.goal:1981*/ if present[f.Name] {
+			/*line emit.goal:1982*/ continue
 		}
-		/*line emit.goal:1862*/ if reason := sema.ZeroSafety(f.Type, e.typeDecls, e.info, 0); reason != "" {
-			/*line emit.goal:1863*/ e.fail("`...defaults` at %s cannot default field `%s` of type `%s`: %s", pos, f.Name, f.Type, reason)
-			/*line emit.goal:1864*/ return nil
+		/*line emit.goal:1984*/ if reason := sema.ZeroSafety(f.Type, e.typeDecls, e.info, 0); reason != "" {
+			/*line emit.goal:1985*/ e.fail("`...defaults` at %s cannot default field `%s` of type `%s`: %s", pos, f.Name, f.Type, reason)
+			/*line emit.goal:1986*/ return nil
 		}
-		/*line emit.goal:1866*/ entries = append(entries, fmt.Sprintf("%s: %s", f.Name, zeroLit(f.Type, e.typeDecls, 0)))
+		/*line emit.goal:1988*/ entries = append(entries, fmt.Sprintf("%s: %s", f.Name, zeroLit(f.Type, e.typeDecls, 0)))
 	}
-	/*line emit.goal:1868*/ return entries
+	/*line emit.goal:1990*/ return entries
 }
 
-//line emit.goal:1874
+//line emit.goal:1996
 type deriveOverride struct {
 	Name  string
 	Skip  bool
 	Value ast.Expr
 }
 
-//line emit.goal:1887
+//line emit.goal:2009
 func (e *emitter) deriveDecl(d *ast.FuncDecl) {
-	/*line emit.goal:1888*/ if d.Name == nil || d.Type == nil {
-		/*line emit.goal:1889*/ e.fail("derive func has no name or signature")
-		/*line emit.goal:1890*/ return
+	/*line emit.goal:2010*/ if d.Name == nil || d.Type == nil {
+		/*line emit.goal:2011*/ e.fail("derive func has no name or signature")
+		/*line emit.goal:2012*/ return
 	}
-	/*line emit.goal:1892*/ if d.Type.Params == nil || len(d.Type.Params.List) == 0 || len(d.Type.Params.List[0].Names) == 0 {
-		/*line emit.goal:1894*/ e.fail("derive %s: needs a single named source parameter", d.Name.Name)
-		/*line emit.goal:1895*/ return
+	/*line emit.goal:2014*/ if d.Type.Params == nil || len(d.Type.Params.List) == 0 || len(d.Type.Params.List[0].Names) == 0 {
+		/*line emit.goal:2016*/ e.fail("derive %s: needs a single named source parameter", d.Name.Name)
+		/*line emit.goal:2017*/ return
 	}
-	/*line emit.goal:1897*/ srcName := d.Type.Params.List[0].Names[0].Name
-	/*line emit.goal:1898*/ srcType := typeExprString(d.Type.Params.List[0].Type)
-	/*line emit.goal:1899*/ tgtType, fallible, ok := deriveTarget(d.Type.Results)
-	/*line emit.goal:1900*/ if !ok {
-		/*line emit.goal:1901*/ e.fail("derive %s: cannot determine target type from result list", d.Name.Name)
-		/*line emit.goal:1902*/ return
+	/*line emit.goal:2019*/ srcName := d.Type.Params.List[0].Names[0].Name
+	/*line emit.goal:2020*/ srcType := typeExprString(d.Type.Params.List[0].Type)
+	/*line emit.goal:2021*/ tgtType, fallible, ok := deriveTarget(d.Type.Results)
+	/*line emit.goal:2022*/ if !ok {
+		/*line emit.goal:2023*/ e.fail("derive %s: cannot determine target type from result list", d.Name.Name)
+		/*line emit.goal:2024*/ return
 	}
-	/*line emit.goal:1904*/ overrides := e.deriveOverrides(d.Body)
-	/*line emit.goal:1910*/ prevTaken := e.taken
-	/*line emit.goal:1911*/ e.taken = e.newScope()
-	/*line emit.goal:1912*/ defer func() {
-		/*line emit.goal:1912*/ e.taken = prevTaken
+	/*line emit.goal:2026*/ overrides := e.deriveOverrides(d.Body)
+	/*line emit.goal:2032*/ prevTaken := e.taken
+	/*line emit.goal:2033*/ e.taken = e.newScope()
+	/*line emit.goal:2034*/ defer func() {
+		/*line emit.goal:2034*/ e.taken = prevTaken
 	}()
-	/*line emit.goal:1913*/ e.genConversion(d.Name.Name, srcName, srcType, tgtType, fallible, overrides)
+	/*line emit.goal:2035*/ e.genConversion(d.Name.Name, srcName, srcType, tgtType, fallible, overrides)
 }
 
-//line emit.goal:1919
+//line emit.goal:2041
 func (e *emitter) deriveOverrides(body *ast.BlockStmt) []deriveOverride {
-	/*line emit.goal:1920*/ if body == nil {
-		/*line emit.goal:1921*/ return nil
+	/*line emit.goal:2042*/ if body == nil {
+		/*line emit.goal:2043*/ return nil
 	}
-	/*line emit.goal:1923*/ for _, s := range body.List {
-		/*line emit.goal:1924*/ ret, ok := s.(*ast.ReturnStmt)
-		/*line emit.goal:1925*/ if !ok || len(ret.Results) != 1 {
-			/*line emit.goal:1926*/ continue
+	/*line emit.goal:2045*/ for _, s := range body.List {
+		/*line emit.goal:2046*/ ret, ok := s.(*ast.ReturnStmt)
+		/*line emit.goal:2047*/ if !ok || len(ret.Results) != 1 {
+			/*line emit.goal:2048*/ continue
 		}
-		/*line emit.goal:1928*/ cl, ok := ret.Results[0].(*ast.CompositeLit)
-		/*line emit.goal:1929*/ if !ok {
-			/*line emit.goal:1930*/ continue
+		/*line emit.goal:2050*/ cl, ok := ret.Results[0].(*ast.CompositeLit)
+		/*line emit.goal:2051*/ if !ok {
+			/*line emit.goal:2052*/ continue
 		}
-		/*line emit.goal:1932*/ return overridesFromLit(cl)
+		/*line emit.goal:2054*/ return overridesFromLit(cl)
 	}
-	/*line emit.goal:1934*/ return nil
+	/*line emit.goal:2056*/ return nil
 }
 
-//line emit.goal:1941
+//line emit.goal:2063
 func overridesFromLit(cl *ast.CompositeLit) []deriveOverride {
-	/*line emit.goal:1942*/ var out []deriveOverride
+	/*line emit.goal:2064*/ var out []deriveOverride
 
-	/*line emit.goal:1943*/
+	/*line emit.goal:2065*/
 	for _, el := range cl.Elts {
-		/*line emit.goal:1944*/ kv, ok := el.(*ast.KeyValueExpr)
-		/*line emit.goal:1945*/ if !ok {
-			/*line emit.goal:1946*/ continue
+		/*line emit.goal:2066*/ kv, ok := el.(*ast.KeyValueExpr)
+		/*line emit.goal:2067*/ if !ok {
+			/*line emit.goal:2068*/ continue
 		}
-		/*line emit.goal:1948*/ key, ok := kv.Key.(*ast.Ident)
-		/*line emit.goal:1949*/ if !ok {
-			/*line emit.goal:1950*/ continue
+		/*line emit.goal:2070*/ key, ok := kv.Key.(*ast.Ident)
+		/*line emit.goal:2071*/ if !ok {
+			/*line emit.goal:2072*/ continue
 		}
-		/*line emit.goal:1952*/ if id, ok := kv.Value.(*ast.Ident); ok && id.Name == "_" {
-			/*line emit.goal:1953*/ out = append(out, deriveOverride{Name: key.Name, Skip: true})
-			/*line emit.goal:1954*/ continue
+		/*line emit.goal:2074*/ if id, ok := kv.Value.(*ast.Ident); ok && id.Name == "_" {
+			/*line emit.goal:2075*/ out = append(out, deriveOverride{Name: key.Name, Skip: true})
+			/*line emit.goal:2076*/ continue
 		}
-		/*line emit.goal:1956*/ out = append(out, deriveOverride{Name: key.Name, Value: kv.Value})
+		/*line emit.goal:2078*/ out = append(out, deriveOverride{Name: key.Name, Value: kv.Value})
 	}
-	/*line emit.goal:1958*/ return out
+	/*line emit.goal:2080*/ return out
 }
 
-//line emit.goal:1968
+//line emit.goal:2090
 func (e *emitter) genConversion(name, srcName, srcType, tgtType string, fallible bool, overrides []deriveOverride) {
-	/*line emit.goal:1969*/ tgtVal := derefType(tgtType)
-	/*line emit.goal:1970*/ if _, ok := structFieldsOf(e.info, tgtVal); !ok {
-		/*line emit.goal:1971*/ e.fail("derive %s: unknown target struct %q (no `type %s struct{…}` in this file)", name, tgtType, tgtVal)
-		/*line emit.goal:1972*/ return
+	/*line emit.goal:2091*/ tgtVal := derefType(tgtType)
+	/*line emit.goal:2092*/ if _, ok := structFieldsOf(e.info, tgtVal); !ok {
+		/*line emit.goal:2093*/ e.fail("derive %s: unknown target struct %q (no `type %s struct{…}` in this file)", name, tgtType, tgtVal)
+		/*line emit.goal:2094*/ return
 	}
-	/*line emit.goal:1976*/ e.p("func " + name + "(" + srcName + " " + srcType + ") ")
-	/*line emit.goal:1977*/ if fallible {
-		/*line emit.goal:1978*/ e.p("(" + tgtType + ", error)")
+	/*line emit.goal:2098*/ e.p("func " + name + "(" + srcName + " " + srcType + ") ")
+	/*line emit.goal:2099*/ if fallible {
+		/*line emit.goal:2100*/ e.p("(" + tgtType + ", error)")
 	} else {
-		/*line emit.goal:1980*/ e.p(tgtType)
+		/*line emit.goal:2102*/ e.p(tgtType)
 	}
-	/*line emit.goal:1982*/ e.p(" {\n")
-	/*line emit.goal:1983*/ e.emitConversionBody(name, srcName, srcType, tgtType, fallible, overrides, token.Pos{})
-	/*line emit.goal:1984*/ e.p("}")
+	/*line emit.goal:2104*/ e.p(" {\n")
+	/*line emit.goal:2105*/ e.emitConversionBody(name, srcName, srcType, tgtType, fallible, overrides, token.Pos{})
+	/*line emit.goal:2106*/ e.p("}")
 }
 
-//line emit.goal:1994
+//line emit.goal:2116
 func (e *emitter) emitConversionBody(name, srcName, srcType, tgtType string, fallible bool, overrides []deriveOverride, pos token.Pos) {
-	/*line emit.goal:1995*/ tgtVal := derefType(tgtType)
-	/*line emit.goal:1996*/ tgtFields, _ := structFieldsOf(e.info, tgtVal)
-	/*line emit.goal:1997*/ srcFields, _ := structFieldsOf(e.info, derefType(srcType))
-	/*line emit.goal:1999*/ overridden := map[string]bool{}
-	/*line emit.goal:2000*/ for _, o := range overrides {
-		/*line emit.goal:2001*/ overridden[o.Name] = true
+	/*line emit.goal:2117*/ tgtVal := derefType(tgtType)
+	/*line emit.goal:2118*/ tgtFields, _ := structFieldsOf(e.info, tgtVal)
+	/*line emit.goal:2119*/ srcFields, _ := structFieldsOf(e.info, derefType(srcType))
+	/*line emit.goal:2121*/ overridden := map[string]bool{}
+	/*line emit.goal:2122*/ for _, o := range overrides {
+		/*line emit.goal:2123*/ overridden[o.Name] = true
 	}
-	/*line emit.goal:2009*/ outVar := e.gensym("out")
-	/*line emit.goal:2010*/ retVar := outVar
-	/*line emit.goal:2011*/ if strings.HasPrefix(strings.TrimSpace(tgtType), "*") {
-		/*line emit.goal:2012*/ retVar = "&" + outVar
+	/*line emit.goal:2131*/ outVar := e.gensym("out")
+	/*line emit.goal:2132*/ retVar := outVar
+	/*line emit.goal:2133*/ if strings.HasPrefix(strings.TrimSpace(tgtType), "*") {
+		/*line emit.goal:2134*/ retVar = "&" + outVar
 	}
-	/*line emit.goal:2014*/ returnStmt := "return " + retVar
-	/*line emit.goal:2015*/ if fallible {
-		/*line emit.goal:2016*/ returnStmt = "return " + retVar + ", nil"
+	/*line emit.goal:2136*/ returnStmt := "return " + retVar
+	/*line emit.goal:2137*/ if fallible {
+		/*line emit.goal:2138*/ returnStmt = "return " + retVar + ", nil"
 	}
-	/*line emit.goal:2019*/ e.p("var " + outVar + " " + tgtVal + "\n")
-	/*line emit.goal:2023*/ if strings.HasPrefix(strings.TrimSpace(srcType), "*") {
-		/*line emit.goal:2024*/ e.p("if " + srcName + " == nil {\n" + returnStmt + "\n}\n")
+	/*line emit.goal:2141*/ e.p("var " + outVar + " " + tgtVal + "\n")
+	/*line emit.goal:2145*/ if strings.HasPrefix(strings.TrimSpace(srcType), "*") {
+		/*line emit.goal:2146*/ e.p("if " + srcName + " == nil {\n" + returnStmt + "\n}\n")
 	}
-	/*line emit.goal:2030*/ errName := ""
-	/*line emit.goal:2031*/ if fallible {
-		/*line emit.goal:2032*/ errName = e.gensym("err")
+	/*line emit.goal:2152*/ errName := ""
+	/*line emit.goal:2153*/ if fallible {
+		/*line emit.goal:2154*/ errName = e.gensym("err")
 	}
-	/*line emit.goal:2036*/ for _, o := range overrides {
-		/*line emit.goal:2037*/ if o.Skip {
-			/*line emit.goal:2038*/ continue
+	/*line emit.goal:2158*/ for _, o := range overrides {
+		/*line emit.goal:2159*/ if o.Skip {
+			/*line emit.goal:2160*/ continue
 		}
-		/*line emit.goal:2040*/ e.p(outVar + "." + o.Name + " = " + e.exprText(o.Value) + "\n")
+		/*line emit.goal:2162*/ e.p(outVar + "." + o.Name + " = " + e.exprText(o.Value) + "\n")
 	}
-	/*line emit.goal:2044*/ for _, f := range tgtFields {
-		/*line emit.goal:2045*/ if overridden[f.Name] {
-			/*line emit.goal:2046*/ continue
+	/*line emit.goal:2166*/ for _, f := range tgtFields {
+		/*line emit.goal:2167*/ if overridden[f.Name] {
+			/*line emit.goal:2168*/ continue
 		}
-		/*line emit.goal:2048*/ sf, found := findSemaField(srcFields, f.Name)
-		/*line emit.goal:2049*/ if !found {
-			/*line emit.goal:2050*/ if pos.IsValid() {
-				/*line emit.goal:2051*/ e.fail("`...derive` at %s cannot fill field `%s` of `%s`: no same-named field on `%s` — add an explicit `%s: …`", pos, f.Name, tgtType, srcType, f.Name)
+		/*line emit.goal:2170*/ sf, found := findSemaField(srcFields, f.Name)
+		/*line emit.goal:2171*/ if !found {
+			/*line emit.goal:2172*/ if pos.IsValid() {
+				/*line emit.goal:2173*/ e.fail("`...derive` at %s cannot fill field `%s` of `%s`: no same-named field on `%s` — add an explicit `%s: …`", pos, f.Name, tgtType, srcType, f.Name)
 			} else {
-				/*line emit.goal:2053*/ e.fail("derive %s: target field %q of %s is not sourced from %s (add an explicit `%s: …` or a `from func`)", name, f.Name, tgtType, srcType, f.Name)
+				/*line emit.goal:2175*/ e.fail("derive %s: target field %q of %s is not sourced from %s (add an explicit `%s: …` or a `from func`)", name, f.Name, tgtType, srcType, f.Name)
 			}
-			/*line emit.goal:2055*/ return
+			/*line emit.goal:2177*/ return
 		}
-		/*line emit.goal:2059*/ v1, err1 := e.resolveField(outVar+"."+f.Name, srcName+"."+sf.Name, sf.Type, f.Type, fallible, errName, outVar)
+		/*line emit.goal:2181*/ v1, err1 := e.resolveField(outVar+"."+f.Name, srcName+"."+sf.Name, sf.Type, f.Type, fallible, errName, outVar)
 		if err1 != nil {
 			{
-				/*line emit.goal:2066*/ if pos.IsValid() {
-					/*line emit.goal:2067*/ e.fail("`...derive` at %s cannot fill field `%s`: %v", pos, f.Name, err1)
+				/*line emit.goal:2188*/ if pos.IsValid() {
+					/*line emit.goal:2189*/ e.fail("`...derive` at %s cannot fill field `%s`: %v", pos, f.Name, err1)
 				} else {
-					/*line emit.goal:2069*/ e.fail("derive %s, field %q: %v", name, f.Name, err1)
+					/*line emit.goal:2191*/ e.fail("derive %s, field %q: %v", name, f.Name, err1)
 				}
-				/*line emit.goal:2071*/ return
+				/*line emit.goal:2193*/ return
 			}
 		} else {
 			{
-				/*line emit.goal:2061*/ for _, s := range v1 {
-					/*line emit.goal:2062*/ e.p(s + "\n")
+				/*line emit.goal:2183*/ for _, s := range v1 {
+					/*line emit.goal:2184*/ e.p(s + "\n")
 				}
 			}
 		}
 	}
-	/*line emit.goal:2076*/ e.p(returnStmt + "\n")
+	/*line emit.goal:2198*/ e.p(returnStmt + "\n")
 }
 
-//line emit.goal:2086
+//line emit.goal:2208
 func (e *emitter) resolveField(dst, srcExpr, sf, tf string, fallibleOK bool, errName, outVar string) (ok1 []string, err1 error) {
-	/*line emit.goal:2087*/ reg := e.info.FromRegistry
-	/*line emit.goal:2088*/ sf, tf = strings.TrimSpace(sf), strings.TrimSpace(tf)
-	/*line emit.goal:2089*/ if sf == tf {
-		/*line emit.goal:2090*/ return []string{fmt.Sprintf("%s = %s", dst, srcExpr)}, nil
+	/*line emit.goal:2209*/ reg := e.info.FromRegistry
+	/*line emit.goal:2210*/ sf, tf = strings.TrimSpace(sf), strings.TrimSpace(tf)
+	/*line emit.goal:2211*/ if sf == tf {
+		/*line emit.goal:2212*/ return []string{fmt.Sprintf("%s = %s", dst, srcExpr)}, nil
 	}
-	/*line emit.goal:2092*/ if entry, ok := reg[[2]string{sf, tf}]; ok {
-		/*line emit.goal:2093*/ if !entry.Fallible {
-			/*line emit.goal:2094*/ return []string{fmt.Sprintf("%s = %s(%s)", dst, entry.Name, srcExpr)}, nil
+	/*line emit.goal:2214*/ if entry, ok := reg[[2]string{sf, tf}]; ok {
+		/*line emit.goal:2215*/ if !entry.Fallible {
+			/*line emit.goal:2216*/ return []string{fmt.Sprintf("%s = %s(%s)", dst, entry.Name, srcExpr)}, nil
 		}
-		/*line emit.goal:2096*/ if !fallibleOK {
-			/*line emit.goal:2097*/ return ok1, fmt.Errorf("conversion %s->%s is fallible; declare the derive func returning (T, error)", sf, tf)
+		/*line emit.goal:2218*/ if !fallibleOK {
+			/*line emit.goal:2219*/ return ok1, fmt.Errorf("conversion %s->%s is fallible; declare the derive func returning (T, error)", sf, tf)
 		}
-		/*line emit.goal:2099*/ v := e.gensym("v")
-		/*line emit.goal:2100*/ return []string{fmt.Sprintf("%s, %s := %s(%s)", v, errName, entry.Name, srcExpr), fmt.Sprintf("if %s != nil {\nreturn %s, %s\n}", errName, outVar, errName), fmt.Sprintf("%s = %s", dst, v)}, nil
+		/*line emit.goal:2221*/ v := e.gensym("v")
+		/*line emit.goal:2222*/ return []string{fmt.Sprintf("%s, %s := %s(%s)", v, errName, entry.Name, srcExpr), fmt.Sprintf("if %s != nil {\nreturn %s, %s\n}", errName, outVar, errName), fmt.Sprintf("%s = %s", dst, v)}, nil
 	}
-	/*line emit.goal:2109*/ if si, ok := ptrInner(sf); ok {
-		/*line emit.goal:2110*/ ti, ok := ptrInner(tf)
-		/*line emit.goal:2111*/ if !ok {
-			/*line emit.goal:2112*/ return ok1, fmt.Errorf("no conversion %s -> %s in scope", sf, tf)
+	/*line emit.goal:2231*/ if si, ok := ptrInner(sf); ok {
+		/*line emit.goal:2232*/ ti, ok := ptrInner(tf)
+		/*line emit.goal:2233*/ if !ok {
+			/*line emit.goal:2234*/ return ok1, fmt.Errorf("no conversion %s -> %s in scope", sf, tf)
 		}
-		/*line emit.goal:2114*/ elem, err1 := elemConv(si, ti, reg)
+		/*line emit.goal:2236*/ elem, err1 := elemConv(si, ti, reg)
 		if err1 != nil {
 			return ok1, err1
 		}
-		/*line emit.goal:2115*/ v := e.gensym("p")
-		/*line emit.goal:2116*/ return []string{fmt.Sprintf("if %s != nil {\n%s := %s\n%s = &%s\n}", srcExpr, v, elem("*"+srcExpr), dst, v)}, nil
+		/*line emit.goal:2237*/ v := e.gensym("p")
+		/*line emit.goal:2238*/ return []string{fmt.Sprintf("if %s != nil {\n%s := %s\n%s = &%s\n}", srcExpr, v, elem("*"+srcExpr), dst, v)}, nil
 	}
-	/*line emit.goal:2121*/ if strings.HasPrefix(sf, "[]") && strings.HasPrefix(tf, "[]") {
-		/*line emit.goal:2122*/ elem, err1 := elemConv(sf[2:], tf[2:], reg)
+	/*line emit.goal:2243*/ if strings.HasPrefix(sf, "[]") && strings.HasPrefix(tf, "[]") {
+		/*line emit.goal:2244*/ elem, err1 := elemConv(sf[2:], tf[2:], reg)
 		if err1 != nil {
 			return ok1, err1
 		}
-		/*line emit.goal:2123*/ i := e.gensym("i")
-		/*line emit.goal:2124*/ return []string{fmt.Sprintf("%s = make(%s, len(%s))", dst, tf, srcExpr), fmt.Sprintf("for %s := range %s {\n%s = %s\n}", i, srcExpr, dst+"["+i+"]", elem(srcExpr+"["+i+"]"))}, nil
+		/*line emit.goal:2245*/ i := e.gensym("i")
+		/*line emit.goal:2246*/ return []string{fmt.Sprintf("%s = make(%s, len(%s))", dst, tf, srcExpr), fmt.Sprintf("for %s := range %s {\n%s = %s\n}", i, srcExpr, dst+"["+i+"]", elem(srcExpr+"["+i+"]"))}, nil
 	}
-	/*line emit.goal:2130*/ if sn, se, ok := arrElem(sf); ok {
-		/*line emit.goal:2131*/ tn, te, ok := arrElem(tf)
-		/*line emit.goal:2132*/ if !ok || sn != tn {
-			/*line emit.goal:2133*/ return ok1, fmt.Errorf("no conversion %s -> %s in scope", sf, tf)
+	/*line emit.goal:2252*/ if sn, se, ok := arrElem(sf); ok {
+		/*line emit.goal:2253*/ tn, te, ok := arrElem(tf)
+		/*line emit.goal:2254*/ if !ok || sn != tn {
+			/*line emit.goal:2255*/ return ok1, fmt.Errorf("no conversion %s -> %s in scope", sf, tf)
 		}
-		/*line emit.goal:2135*/ elem, err1 := elemConv(se, te, reg)
+		/*line emit.goal:2257*/ elem, err1 := elemConv(se, te, reg)
 		if err1 != nil {
 			return ok1, err1
 		}
-		/*line emit.goal:2136*/ i := e.gensym("i")
-		/*line emit.goal:2137*/ return []string{fmt.Sprintf("for %s := range %s {\n%s = %s\n}", i, srcExpr, dst+"["+i+"]", elem(srcExpr+"["+i+"]"))}, nil
+		/*line emit.goal:2258*/ i := e.gensym("i")
+		/*line emit.goal:2259*/ return []string{fmt.Sprintf("for %s := range %s {\n%s = %s\n}", i, srcExpr, dst+"["+i+"]", elem(srcExpr+"["+i+"]"))}, nil
 	}
-	/*line emit.goal:2142*/ if sk, sv, ok := mapKV(sf); ok {
-		/*line emit.goal:2143*/ tk, tv, ok := mapKV(tf)
-		/*line emit.goal:2144*/ if !ok || sk != tk {
-			/*line emit.goal:2145*/ return ok1, fmt.Errorf("no conversion %s -> %s in scope", sf, tf)
+	/*line emit.goal:2264*/ if sk, sv, ok := mapKV(sf); ok {
+		/*line emit.goal:2265*/ tk, tv, ok := mapKV(tf)
+		/*line emit.goal:2266*/ if !ok || sk != tk {
+			/*line emit.goal:2267*/ return ok1, fmt.Errorf("no conversion %s -> %s in scope", sf, tf)
 		}
-		/*line emit.goal:2147*/ elem, err1 := elemConv(sv, tv, reg)
+		/*line emit.goal:2269*/ elem, err1 := elemConv(sv, tv, reg)
 		if err1 != nil {
 			return ok1, err1
 		}
-		/*line emit.goal:2148*/ k, v := e.gensym("k"), e.gensym("v")
-		/*line emit.goal:2149*/ return []string{fmt.Sprintf("%s = make(%s, len(%s))", dst, tf, srcExpr), fmt.Sprintf("for %s, %s := range %s {\n%s[%s] = %s\n}", k, v, srcExpr, dst, k, elem(v))}, nil
+		/*line emit.goal:2270*/ k, v := e.gensym("k"), e.gensym("v")
+		/*line emit.goal:2271*/ return []string{fmt.Sprintf("%s = make(%s, len(%s))", dst, tf, srcExpr), fmt.Sprintf("for %s, %s := range %s {\n%s[%s] = %s\n}", k, v, srcExpr, dst, k, elem(v))}, nil
 	}
-	/*line emit.goal:2156*/ if _, srcStruct := structFieldsOf(e.info, sf); srcStruct {
-		/*line emit.goal:2157*/ if _, tgtStruct := structFieldsOf(e.info, tf); tgtStruct {
-			/*line emit.goal:2158*/ v := e.gensym("s")
-			/*line emit.goal:2159*/ stmts := []string{fmt.Sprintf("var %s %s", v, tf)}
-			/*line emit.goal:2160*/ body, err1 := e.deriveBody(v, srcExpr, sf, tf, fallibleOK, errName, outVar)
+	/*line emit.goal:2278*/ if _, srcStruct := structFieldsOf(e.info, sf); srcStruct {
+		/*line emit.goal:2279*/ if _, tgtStruct := structFieldsOf(e.info, tf); tgtStruct {
+			/*line emit.goal:2280*/ v := e.gensym("s")
+			/*line emit.goal:2281*/ stmts := []string{fmt.Sprintf("var %s %s", v, tf)}
+			/*line emit.goal:2282*/ body, err1 := e.deriveBody(v, srcExpr, sf, tf, fallibleOK, errName, outVar)
 			if err1 != nil {
 				return ok1, err1
 			}
-			/*line emit.goal:2161*/ stmts = append(stmts, body...)
-			/*line emit.goal:2162*/ return append(stmts, fmt.Sprintf("%s = %s", dst, v)), nil
+			/*line emit.goal:2283*/ stmts = append(stmts, body...)
+			/*line emit.goal:2284*/ return append(stmts, fmt.Sprintf("%s = %s", dst, v)), nil
 		}
 	}
-	/*line emit.goal:2165*/ return ok1, fmt.Errorf("no conversion %s -> %s in scope", sf, tf)
+	/*line emit.goal:2287*/ return ok1, fmt.Errorf("no conversion %s -> %s in scope", sf, tf)
 }
 
-//line emit.goal:2172
+//line emit.goal:2294
 func (e *emitter) deriveBody(dstVar, srcExpr, srcType, tgtType string, fallible bool, errName, outVar string) (ok1 []string, err1 error) {
-	/*line emit.goal:2173*/ tgtFields, ok := structFieldsOf(e.info, tgtType)
-	/*line emit.goal:2174*/ if !ok {
-		/*line emit.goal:2175*/ return ok1, fmt.Errorf("unknown target struct %q", tgtType)
+	/*line emit.goal:2295*/ tgtFields, ok := structFieldsOf(e.info, tgtType)
+	/*line emit.goal:2296*/ if !ok {
+		/*line emit.goal:2297*/ return ok1, fmt.Errorf("unknown target struct %q", tgtType)
 	}
-	/*line emit.goal:2177*/ srcFields, _ := structFieldsOf(e.info, srcType)
-	/*line emit.goal:2178*/ var stmts []string
+	/*line emit.goal:2299*/ srcFields, _ := structFieldsOf(e.info, srcType)
+	/*line emit.goal:2300*/ var stmts []string
 
-	/*line emit.goal:2179*/
+	/*line emit.goal:2301*/
 	for _, f := range tgtFields {
-		/*line emit.goal:2180*/ sf, found := findSemaField(srcFields, f.Name)
-		/*line emit.goal:2181*/ if !found {
-			/*line emit.goal:2182*/ return ok1, fmt.Errorf("nested field %q of %s is not sourced from %s", f.Name, tgtType, srcType)
+		/*line emit.goal:2302*/ sf, found := findSemaField(srcFields, f.Name)
+		/*line emit.goal:2303*/ if !found {
+			/*line emit.goal:2304*/ return ok1, fmt.Errorf("nested field %q of %s is not sourced from %s", f.Name, tgtType, srcType)
 		}
-		/*line emit.goal:2186*/ v1, err2 := e.resolveField(dstVar+"."+f.Name, srcExpr+"."+sf.Name, sf.Type, f.Type, fallible, errName, outVar)
+		/*line emit.goal:2308*/ v1, err2 := e.resolveField(dstVar+"."+f.Name, srcExpr+"."+sf.Name, sf.Type, f.Type, fallible, errName, outVar)
 		if err2 != nil {
 			{
-				/*line emit.goal:2188*/ return ok1, fmt.Errorf("nested field %q: %w", f.Name, err2)
+				/*line emit.goal:2310*/ return ok1, fmt.Errorf("nested field %q: %w", f.Name, err2)
 			}
 		} else {
 			{
-				/*line emit.goal:2187*/ stmts = append(stmts, v1...)
+				/*line emit.goal:2309*/ stmts = append(stmts, v1...)
 			}
 		}
 	}
-	/*line emit.goal:2191*/ return stmts, nil
+	/*line emit.goal:2313*/ return stmts, nil
 }
 
-//line emit.goal:2198
+//line emit.goal:2320
 func (e *emitter) indexExpr(x *ast.IndexExpr) {
-	/*line emit.goal:2199*/ if id, ok := x.X.(*ast.Ident); ok && id.Name == "Option" {
-		/*line emit.goal:2200*/ e.p("*")
-		/*line emit.goal:2201*/ e.expr(x.Index)
-		/*line emit.goal:2202*/ return
+	/*line emit.goal:2321*/ if id, ok := x.X.(*ast.Ident); ok && id.Name == "Option" {
+		/*line emit.goal:2322*/ e.p("*")
+		/*line emit.goal:2323*/ e.expr(x.Index)
+		/*line emit.goal:2324*/ return
 	}
-	/*line emit.goal:2204*/ e.expr(x.X)
-	/*line emit.goal:2205*/ e.p("[")
-	/*line emit.goal:2206*/ e.expr(x.Index)
-	/*line emit.goal:2207*/ e.p("]")
+	/*line emit.goal:2326*/ e.expr(x.X)
+	/*line emit.goal:2327*/ e.p("[")
+	/*line emit.goal:2328*/ e.expr(x.Index)
+	/*line emit.goal:2329*/ e.p("]")
 }
 
-//line emit.goal:2212
+//line emit.goal:2334
 func (e *emitter) returnStmt(s *ast.ReturnStmt) {
-	/*line emit.goal:2216*/ if cl, src, pos, fallible, ok := e.inlineDeriveReturn(s); ok {
-		/*line emit.goal:2217*/ e.emitInlineDerive(cl, src, pos, fallible)
-		/*line emit.goal:2218*/ return
+	/*line emit.goal:2338*/ if cl, src, pos, fallible, ok := e.inlineDeriveReturn(s); ok {
+		/*line emit.goal:2339*/ e.emitInlineDerive(cl, src, pos, fallible)
+		/*line emit.goal:2340*/ return
 	}
-	/*line emit.goal:2220*/ if len(s.Results) == 1 {
-		/*line emit.goal:2224*/ if m, ok := s.Results[0].(*ast.MatchExpr); ok {
-			/*line emit.goal:2225*/ if isSealedMatch(m) {
-				/*line emit.goal:2226*/ e.sealedMatch(m, posReturn, "")
-				/*line emit.goal:2227*/ return
+	/*line emit.goal:2342*/ if len(s.Results) == 1 {
+		/*line emit.goal:2346*/ if m, ok := s.Results[0].(*ast.MatchExpr); ok {
+			/*line emit.goal:2347*/ if isSealedMatch(m) {
+				/*line emit.goal:2348*/ e.sealedMatch(m, posReturn, "")
+				/*line emit.goal:2349*/ return
 			}
-			/*line emit.goal:2229*/ switch q := matchQualifier(m); {
+			/*line emit.goal:2351*/ switch q := matchQualifier(m); {
 			case q == "Result":
 				e.resultMatch(m, posReturn, "")
 				return
@@ -1900,132 +2014,144 @@ func (e *emitter) returnStmt(s *ast.ReturnStmt) {
 				return
 			}
 		}
-		/*line emit.goal:2241*/ switch e.fnKind {
+		/*line emit.goal:2363*/ switch e.fnKind {
 		case roResultOpen:
 			if e.emitResultReturn(s.Results[0]) {
-				/*line emit.goal:2244*/ return
+				/*line emit.goal:2366*/ return
 			}
 		case roOption:
 			if e.emitOptionReturn(s.Results[0]) {
-				/*line emit.goal:2248*/ return
+				/*line emit.goal:2370*/ return
 			}
 		case roResultClosed:
 			if e.emitClosedResultReturn(s.Results[0]) {
-				/*line emit.goal:2252*/ return
+				/*line emit.goal:2374*/ return
 			}
 		}
 	}
-	/*line emit.goal:2256*/ e.p("return")
-	/*line emit.goal:2257*/ if len(s.Results) > 0 {
-		/*line emit.goal:2258*/ e.p(" ")
-		/*line emit.goal:2259*/ e.exprList(s.Results)
+	/*line emit.goal:2378*/ e.p("return")
+	/*line emit.goal:2379*/ if len(s.Results) > 0 {
+		/*line emit.goal:2380*/ e.p(" ")
+		/*line emit.goal:2381*/ e.exprList(s.Results)
 	}
 }
 
-//line emit.goal:2270
+//line emit.goal:2392
 func (e *emitter) inlineDeriveReturn(s *ast.ReturnStmt) (*ast.CompositeLit, *ast.Ident, token.Pos, bool, bool) {
-	/*line emit.goal:2271*/ if len(s.Results) == 1 {
-		/*line emit.goal:2272*/ if cl, ok := s.Results[0].(*ast.CompositeLit); ok && cl.Type != nil {
-			/*line emit.goal:2273*/ if src, pos, ok := deriveSpreadSrc(cl); ok {
-				/*line emit.goal:2274*/ return cl, src, pos, false, true
+	/*line emit.goal:2393*/ if len(s.Results) == 1 {
+		/*line emit.goal:2394*/ if cl, ok := s.Results[0].(*ast.CompositeLit); ok && cl.Type != nil {
+			/*line emit.goal:2395*/ if src, pos, ok := deriveSpreadSrc(cl); ok {
+				/*line emit.goal:2396*/ return cl, src, pos, false, true
 			}
 		}
 	}
-	/*line emit.goal:2278*/ if len(s.Results) == 2 {
-		/*line emit.goal:2279*/ if cl, ok := s.Results[0].(*ast.CompositeLit); ok && cl.Type != nil && isNilIdent(s.Results[1]) {
-			/*line emit.goal:2280*/ if src, pos, ok := deriveSpreadSrc(cl); ok {
-				/*line emit.goal:2281*/ return cl, src, pos, true, true
+	/*line emit.goal:2400*/ if len(s.Results) == 2 {
+		/*line emit.goal:2401*/ if cl, ok := s.Results[0].(*ast.CompositeLit); ok && cl.Type != nil && isNilIdent(s.Results[1]) {
+			/*line emit.goal:2402*/ if src, pos, ok := deriveSpreadSrc(cl); ok {
+				/*line emit.goal:2403*/ return cl, src, pos, true, true
 			}
 		}
 	}
-	/*line emit.goal:2285*/ return nil, nil, token.Pos{}, false, false
+	/*line emit.goal:2407*/ return nil, nil, token.Pos{}, false, false
 }
 
-//line emit.goal:2290
+//line emit.goal:2412
 func deriveSpreadSrc(cl *ast.CompositeLit) (*ast.Ident, token.Pos, bool) {
-	/*line emit.goal:2291*/ for _, el := range cl.Elts {
-		/*line emit.goal:2292*/ sp, ok := el.(*ast.SpreadElement)
-		/*line emit.goal:2293*/ if !ok {
-			/*line emit.goal:2294*/ continue
+	/*line emit.goal:2413*/ for _, el := range cl.Elts {
+		/*line emit.goal:2414*/ sp, ok := el.(*ast.SpreadElement)
+		/*line emit.goal:2415*/ if !ok {
+			/*line emit.goal:2416*/ continue
 		}
-		/*line emit.goal:2296*/ call, ok := sp.X.(*ast.CallExpr)
-		/*line emit.goal:2297*/ if !ok {
-			/*line emit.goal:2298*/ continue
+		/*line emit.goal:2418*/ call, ok := sp.X.(*ast.CallExpr)
+		/*line emit.goal:2419*/ if !ok {
+			/*line emit.goal:2420*/ continue
 		}
-		/*line emit.goal:2300*/ fn, ok := call.Fun.(*ast.Ident)
-		/*line emit.goal:2301*/ if !ok || fn.Name != "derive" || len(call.Args) != 1 {
-			/*line emit.goal:2302*/ continue
+		/*line emit.goal:2422*/ fn, ok := call.Fun.(*ast.Ident)
+		/*line emit.goal:2423*/ if !ok || fn.Name != "derive" || len(call.Args) != 1 {
+			/*line emit.goal:2424*/ continue
 		}
-		/*line emit.goal:2304*/ if id, ok := call.Args[0].(*ast.Ident); ok {
-			/*line emit.goal:2305*/ return id, sp.Pos(), true
+		/*line emit.goal:2426*/ if id, ok := call.Args[0].(*ast.Ident); ok {
+			/*line emit.goal:2427*/ return id, sp.Pos(), true
 		}
 	}
-	/*line emit.goal:2308*/ return nil, token.Pos{}, false
+	/*line emit.goal:2430*/ return nil, token.Pos{}, false
 }
 
-//line emit.goal:2312
+//line emit.goal:2434
 func isNilIdent(e ast.Expr) bool {
-	/*line emit.goal:2313*/ id, ok := e.(*ast.Ident)
-	/*line emit.goal:2314*/ return ok && id.Name == "nil"
+	/*line emit.goal:2435*/ id, ok := e.(*ast.Ident)
+	/*line emit.goal:2436*/ return ok && id.Name == "nil"
 }
 
-//line emit.goal:2319
+//line emit.goal:2441
 func isDeriveSpread(sp *ast.SpreadElement) bool {
-	/*line emit.goal:2320*/ call, ok := sp.X.(*ast.CallExpr)
-	/*line emit.goal:2321*/ if !ok {
-		/*line emit.goal:2322*/ return false
+	/*line emit.goal:2442*/ call, ok := sp.X.(*ast.CallExpr)
+	/*line emit.goal:2443*/ if !ok {
+		/*line emit.goal:2444*/ return false
 	}
-	/*line emit.goal:2324*/ fn, ok := call.Fun.(*ast.Ident)
-	/*line emit.goal:2325*/ return ok && fn.Name == "derive"
+	/*line emit.goal:2446*/ fn, ok := call.Fun.(*ast.Ident)
+	/*line emit.goal:2447*/ return ok && fn.Name == "derive"
 }
 
-//line emit.goal:2333
+//line emit.goal:2455
 func (e *emitter) emitInlineDerive(cl *ast.CompositeLit, src *ast.Ident, pos token.Pos, fallible bool) {
-	/*line emit.goal:2334*/ tgtType := typeExprString(cl.Type)
-	/*line emit.goal:2335*/ srcType, ok := e.paramType(src.Name)
-	/*line emit.goal:2336*/ if !ok {
-		/*line emit.goal:2337*/ e.fail("`...derive` at %s: source `%s` must be a parameter of the enclosing function", pos, src.Name)
-		/*line emit.goal:2338*/ return
+	/*line emit.goal:2456*/ tgtType := typeExprString(cl.Type)
+	/*line emit.goal:2457*/ srcType, ok := e.paramType(src.Name)
+	/*line emit.goal:2458*/ if !ok {
+		/*line emit.goal:2459*/ e.fail("`...derive` at %s: source `%s` must be a parameter of the enclosing function", pos, src.Name)
+		/*line emit.goal:2460*/ return
 	}
-	/*line emit.goal:2340*/ if _, ok := structFieldsOf(e.info, derefType(tgtType)); !ok {
-		/*line emit.goal:2341*/ e.fail("`...derive` at %s: unknown target struct `%s` (no `type %s struct{…}` in this file)", pos, tgtType, derefType(tgtType))
-		/*line emit.goal:2342*/ return
+	/*line emit.goal:2462*/ if _, ok := structFieldsOf(e.info, derefType(tgtType)); !ok {
+		/*line emit.goal:2463*/ e.fail("`...derive` at %s: unknown target struct `%s` (no `type %s struct{…}` in this file)", pos, tgtType, derefType(tgtType))
+		/*line emit.goal:2464*/ return
 	}
-	/*line emit.goal:2344*/ overrides := overridesFromLit(cl)
-	/*line emit.goal:2345*/ e.p("{\n")
-	/*line emit.goal:2346*/ e.emitConversionBody("", src.Name, srcType, tgtType, fallible, overrides, pos)
-	/*line emit.goal:2347*/ e.p("}")
+	/*line emit.goal:2466*/ overrides := overridesFromLit(cl)
+	/*line emit.goal:2467*/ e.p("{\n")
+	/*line emit.goal:2468*/ e.emitConversionBody("", src.Name, srcType, tgtType, fallible, overrides, pos)
+	/*line emit.goal:2469*/ e.p("}")
 }
 
-//line emit.goal:2355
+//line emit.goal:2477
 func (e *emitter) tryVarMatch(d ast.Decl) bool {
-	/*line emit.goal:2356*/ gd, ok := d.(*ast.GenDecl)
-	/*line emit.goal:2357*/ if !ok || gd.Tok.String() != "var" || len(gd.Specs) != 1 {
-		/*line emit.goal:2358*/ return false
+	/*line emit.goal:2478*/ gd, ok := d.(*ast.GenDecl)
+	/*line emit.goal:2479*/ if !ok || gd.Tok.String() != "var" || len(gd.Specs) != 1 {
+		/*line emit.goal:2480*/ return false
 	}
-	/*line emit.goal:2360*/ vs, ok := gd.Specs[0].(*ast.ValueSpec)
-	/*line emit.goal:2361*/ if !ok || len(vs.Names) != 1 || vs.Type == nil || len(vs.Values) != 1 {
-		/*line emit.goal:2362*/ return false
+	/*line emit.goal:2482*/ vs, ok := gd.Specs[0].(*ast.ValueSpec)
+	/*line emit.goal:2483*/ if !ok || len(vs.Names) != 1 || vs.Type == nil || len(vs.Values) != 1 {
+		/*line emit.goal:2484*/ return false
 	}
-	/*line emit.goal:2364*/ m, ok := vs.Values[0].(*ast.MatchExpr)
-	/*line emit.goal:2365*/ if !ok {
-		/*line emit.goal:2366*/ return false
+	/*line emit.goal:2486*/ m, ok := vs.Values[0].(*ast.MatchExpr)
+	/*line emit.goal:2487*/ if !ok {
+		/*line emit.goal:2488*/ return false
 	}
-	/*line emit.goal:2368*/ q := matchQualifier(m)
-	/*line emit.goal:2369*/ if !isSealedMatch(m) && q != "Result" && q != "Option" && enumOf(e.info, q) == nil {
-		/*line emit.goal:2370*/ return false
+	/*line emit.goal:2490*/ q := matchQualifier(m)
+	/*line emit.goal:2491*/ if !isSealedMatch(m) && q != "Result" && q != "Option" && enumOf(e.info, q) == nil {
+		/*line emit.goal:2492*/ return false
 	}
-	/*line emit.goal:2372*/ name := vs.Names[0].Name
-	/*line emit.goal:2373*/ e.p("var " + name + " ")
-	/*line emit.goal:2374*/ e.expr(vs.Type)
-	/*line emit.goal:2375*/ e.p("\n")
-	/*line emit.goal:2376*/ e.matchValue(m, q, posVar, name)
-	/*line emit.goal:2377*/ return true
+	/*line emit.goal:2494*/ name := vs.Names[0].Name
+	/*line emit.goal:2495*/ e.p("var " + name + " ")
+	/*line emit.goal:2496*/ e.expr(vs.Type)
+	/*line emit.goal:2497*/ e.p("\n")
+	/*line emit.goal:2498*/ e.matchValue(m, q, posVar, name)
+	/*line emit.goal:2499*/ return true
 }
 
-//line emit.goal:2383
+//line emit.goal:2507
+func (e *emitter) valueMatchQualifier(m *ast.MatchExpr) (string, bool) {
+	/*line emit.goal:2508*/ if isSealedMatch(m) {
+		/*line emit.goal:2509*/ return "", true
+	}
+	/*line emit.goal:2511*/ q := matchQualifier(m)
+	/*line emit.goal:2512*/ if q == "Result" || q == "Option" || enumOf(e.info, q) != nil {
+		/*line emit.goal:2513*/ return q, true
+	}
+	/*line emit.goal:2515*/ return "", false
+}
+
+//line emit.goal:2521
 func (e *emitter) matchValue(m *ast.MatchExpr, q string, pos matchPos, name string) {
-	/*line emit.goal:2384*/ switch {
+	/*line emit.goal:2522*/ switch {
 	case isSealedMatch(m):
 		e.sealedMatch(m, pos, name)
 	case q == "Result":
@@ -2037,104 +2163,104 @@ func (e *emitter) matchValue(m *ast.MatchExpr, q string, pos matchPos, name stri
 	}
 }
 
-//line emit.goal:2405
+//line emit.goal:2543
 func (e *emitter) tryAssignMatch(s *ast.AssignStmt) bool {
-	/*line emit.goal:2406*/ if len(s.Lhs) != 1 || len(s.Rhs) != 1 {
-		/*line emit.goal:2407*/ return false
+	/*line emit.goal:2544*/ if len(s.Lhs) != 1 || len(s.Rhs) != 1 {
+		/*line emit.goal:2545*/ return false
 	}
-	/*line emit.goal:2409*/ id, ok := s.Lhs[0].(*ast.Ident)
-	/*line emit.goal:2410*/ if !ok {
-		/*line emit.goal:2411*/ return false
+	/*line emit.goal:2547*/ id, ok := s.Lhs[0].(*ast.Ident)
+	/*line emit.goal:2548*/ if !ok {
+		/*line emit.goal:2549*/ return false
 	}
-	/*line emit.goal:2413*/ m, ok := s.Rhs[0].(*ast.MatchExpr)
-	/*line emit.goal:2414*/ if !ok {
-		/*line emit.goal:2415*/ return false
+	/*line emit.goal:2551*/ m, ok := s.Rhs[0].(*ast.MatchExpr)
+	/*line emit.goal:2552*/ if !ok {
+		/*line emit.goal:2553*/ return false
 	}
-	/*line emit.goal:2417*/ q := matchQualifier(m)
-	/*line emit.goal:2418*/ if !isSealedMatch(m) && q != "Result" && q != "Option" && enumOf(e.info, q) == nil {
-		/*line emit.goal:2419*/ return false
+	/*line emit.goal:2555*/ q := matchQualifier(m)
+	/*line emit.goal:2556*/ if !isSealedMatch(m) && q != "Result" && q != "Option" && enumOf(e.info, q) == nil {
+		/*line emit.goal:2557*/ return false
 	}
-	/*line emit.goal:2421*/ typ, ok := e.inferMatchType(m)
-	/*line emit.goal:2422*/ if ok {
-		/*line emit.goal:2423*/ e.p("var " + id.Name + " " + typ + "\n")
-		/*line emit.goal:2424*/ e.matchValue(m, q, posVar, id.Name)
-		/*line emit.goal:2425*/ return true
+	/*line emit.goal:2559*/ typ, ok := e.inferMatchType(m)
+	/*line emit.goal:2560*/ if ok {
+		/*line emit.goal:2561*/ e.p("var " + id.Name + " " + typ + "\n")
+		/*line emit.goal:2562*/ e.matchValue(m, q, posVar, id.Name)
+		/*line emit.goal:2563*/ return true
 	}
-	/*line emit.goal:2427*/ if e.probeMode {
-		/*line emit.goal:2428*/ e.emitProbeMatch(m, q, id.Name)
-		/*line emit.goal:2429*/ return true
+	/*line emit.goal:2565*/ if e.probeMode {
+		/*line emit.goal:2566*/ e.emitProbeMatch(m, q, id.Name)
+		/*line emit.goal:2567*/ return true
 	}
-	/*line emit.goal:2431*/ e.fail("value-position `%s := match` needs an inferable result type (arms are not all one enum, string, or bool); annotate it as `var %s T = match ...` or use `return match ...`", id.Name, id.Name)
-	/*line emit.goal:2432*/ return true
+	/*line emit.goal:2569*/ e.fail("value-position `%s := match` needs an inferable result type (arms are not all one enum, string, or bool); annotate it as `var %s T = match ...` or use `return match ...`", id.Name, id.Name)
+	/*line emit.goal:2570*/ return true
 }
 
-//line emit.goal:2442
+//line emit.goal:2580
 func (e *emitter) emitProbeMatch(m *ast.MatchExpr, q, name string) {
-	/*line emit.goal:2443*/ prefix := matchProbePrefix(e.fileTag, m.Pos())
-	/*line emit.goal:2444*/ e.unresolvedMatches = append(e.unresolvedMatches, matchProbe{prefix: prefix})
-	/*line emit.goal:2445*/ prev := e.curMatchProbe
-	/*line emit.goal:2446*/ e.curMatchProbe = matchProbeState{active: true, prefix: prefix}
-	/*line emit.goal:2447*/ e.p("var " + name + " any\n")
-	/*line emit.goal:2448*/ e.matchValue(m, q, posVar, name)
-	/*line emit.goal:2449*/ e.p("\n_ = " + name)
-	/*line emit.goal:2450*/ e.curMatchProbe = prev
+	/*line emit.goal:2581*/ prefix := matchProbePrefix(e.fileTag, m.Pos())
+	/*line emit.goal:2582*/ e.unresolvedMatches = append(e.unresolvedMatches, matchProbe{prefix: prefix})
+	/*line emit.goal:2583*/ prev := e.curMatchProbe
+	/*line emit.goal:2584*/ e.curMatchProbe = matchProbeState{active: true, prefix: prefix}
+	/*line emit.goal:2585*/ e.p("var " + name + " any\n")
+	/*line emit.goal:2586*/ e.matchValue(m, q, posVar, name)
+	/*line emit.goal:2587*/ e.p("\n_ = " + name)
+	/*line emit.goal:2588*/ e.curMatchProbe = prev
 }
 
-//line emit.goal:2454
+//line emit.goal:2592
 type armClass int
 
-//line emit.go:2084
+//line emit.go:2210
 const (
 	armUnknown armClass = iota
 	armConcrete
 	armFlexible
 )
 
-//line emit.goal:2476
+//line emit.goal:2614
 func (e *emitter) inferMatchType(m *ast.MatchExpr) (string, bool) {
-	/*line emit.goal:2477*/ concrete := ""
-	/*line emit.goal:2478*/ sawFlexible := false
-	/*line emit.goal:2479*/ for _, arm := range m.Arms {
-		/*line emit.goal:2480*/ typ, class := e.classifyArm(m, arm.Body)
-		/*line emit.goal:2481*/ switch class {
+	/*line emit.goal:2615*/ concrete := ""
+	/*line emit.goal:2616*/ sawFlexible := false
+	/*line emit.goal:2617*/ for _, arm := range m.Arms {
+		/*line emit.goal:2618*/ typ, class := e.classifyArm(m, arm.Body)
+		/*line emit.goal:2619*/ switch class {
 		case armUnknown:
 			return "", false
 		case armFlexible:
 			sawFlexible = true
 		case armConcrete:
 			if concrete == "" {
-				/*line emit.goal:2488*/ concrete = typ
+				/*line emit.goal:2626*/ concrete = typ
 			} else if concrete != typ {
-				/*line emit.goal:2490*/ return "", false
+				/*line emit.goal:2628*/ return "", false
 			}
 		}
 	}
-	/*line emit.goal:2494*/ if concrete == "" {
-		/*line emit.goal:2495*/ return "", false
+	/*line emit.goal:2632*/ if concrete == "" {
+		/*line emit.goal:2633*/ return "", false
 	}
-	/*line emit.goal:2497*/ if sawFlexible && !isBuiltinNumericType(concrete) {
-		/*line emit.goal:2498*/ return "", false
+	/*line emit.goal:2635*/ if sawFlexible && !isBuiltinNumericType(concrete) {
+		/*line emit.goal:2636*/ return "", false
 	}
-	/*line emit.goal:2500*/ return concrete, true
+	/*line emit.goal:2638*/ return concrete, true
 }
 
-//line emit.goal:2507
+//line emit.goal:2645
 func (e *emitter) classifyArm(m *ast.MatchExpr, body ast.Node) (string, armClass) {
-	/*line emit.goal:2508*/ typ, class := e.armBodyType(body)
-	/*line emit.goal:2509*/ if class == armUnknown && e.resolvedMatchTypes != nil {
-		/*line emit.goal:2510*/ if t, ok := e.resolvedMatchTypes[matchProbePrefix(e.fileTag, m.Pos())]; ok && t != "" {
-			/*line emit.goal:2511*/ return t, armConcrete
+	/*line emit.goal:2646*/ typ, class := e.armBodyType(body)
+	/*line emit.goal:2647*/ if class == armUnknown && e.resolvedMatchTypes != nil {
+		/*line emit.goal:2648*/ if t, ok := e.resolvedMatchTypes[matchProbePrefix(e.fileTag, m.Pos())]; ok && t != "" {
+			/*line emit.goal:2649*/ return t, armConcrete
 		}
 	}
-	/*line emit.goal:2514*/ return typ, class
+	/*line emit.goal:2652*/ return typ, class
 }
 
-//line emit.goal:2523
+//line emit.goal:2661
 func (e *emitter) armBodyType(body ast.Node) (string, armClass) {
-	/*line emit.goal:2524*/ switch v1 := body.(type) {
+	/*line emit.goal:2662*/ switch v1 := body.(type) {
 	case *ast.BasicLit:
 		{
-			/*line emit.goal:2526*/ switch v1.Kind {
+			/*line emit.goal:2664*/ switch v1.Kind {
 			case token.STRING:
 				return "string", armConcrete
 			case token.INT, token.FLOAT, token.CHAR, token.IMAG:
@@ -2143,66 +2269,66 @@ func (e *emitter) armBodyType(body ast.Node) (string, armClass) {
 		}
 	case *ast.Ident:
 		{
-			/*line emit.goal:2534*/ if v1.Name == "true" || v1.Name == "false" {
-				/*line emit.goal:2535*/ return "bool", armConcrete
+			/*line emit.goal:2672*/ if v1.Name == "true" || v1.Name == "false" {
+				/*line emit.goal:2673*/ return "bool", armConcrete
 			}
-			/*line emit.goal:2538*/ if t, ok := e.paramType(v1.Name); ok && t != "" {
-				/*line emit.goal:2539*/ return t, armConcrete
+			/*line emit.goal:2676*/ if t, ok := e.paramType(v1.Name); ok && t != "" {
+				/*line emit.goal:2677*/ return t, armConcrete
 			}
 		}
 	case *ast.ParenExpr:
 		{
-			/*line emit.goal:2544*/ return e.armBodyType(v1.X)
+			/*line emit.goal:2682*/ return e.armBodyType(v1.X)
 		}
 	case *ast.UnaryExpr:
 		{
-			/*line emit.goal:2549*/ if v1.Op == token.NOT {
-				/*line emit.goal:2550*/ return "bool", armConcrete
+			/*line emit.goal:2687*/ if v1.Op == token.NOT {
+				/*line emit.goal:2688*/ return "bool", armConcrete
 			}
-			/*line emit.goal:2552*/ switch v1.Op {
+			/*line emit.goal:2690*/ switch v1.Op {
 			case token.SUB, token.ADD, token.XOR:
 				if _, class := e.armBodyType(v1.X); class == armFlexible {
-					/*line emit.goal:2555*/ return "", armFlexible
+					/*line emit.goal:2693*/ return "", armFlexible
 				}
 			}
 		}
 	case *ast.BinaryExpr:
 		{
-			/*line emit.goal:2563*/ switch v1.Op {
+			/*line emit.goal:2701*/ switch v1.Op {
 			case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ, token.LAND, token.LOR:
 				return "bool", armConcrete
 			case token.ADD, token.SUB, token.MUL, token.QUO, token.REM, token.AND, token.OR, token.XOR, token.SHL, token.SHR, token.AND_NOT:
 				_, lc := e.armBodyType(v1.X)
 				_, rc := e.armBodyType(v1.Y)
 				if lc == armFlexible && rc == armFlexible {
-					/*line emit.goal:2571*/ return "", armFlexible
+					/*line emit.goal:2709*/ return "", armFlexible
 				}
 			}
 		}
 	case *ast.SelectorExpr:
 		{
-			/*line emit.goal:2577*/ if key, ok := enumRef(v1.X); ok && v1.Sel != nil {
-				/*line emit.goal:2578*/ if en := enumOf(e.info, key); en != nil && en.VSet[v1.Sel.Name] {
-					/*line emit.goal:2579*/ return key, armConcrete
+			/*line emit.goal:2715*/ if key, ok := enumRef(v1.X); ok && v1.Sel != nil {
+				/*line emit.goal:2716*/ if en := enumOf(e.info, key); en != nil && en.VSet[v1.Sel.Name] {
+					/*line emit.goal:2717*/ return key, armConcrete
 				}
 			}
 		}
 	case *ast.VariantLit:
 		{
-			/*line emit.goal:2585*/ if key, ok := enumRef(v1.Enum); ok && enumOf(e.info, key) != nil {
-				/*line emit.goal:2586*/ return key, armConcrete
+			/*line emit.goal:2723*/ if key, ok := enumRef(v1.Enum); ok && enumOf(e.info, key) != nil {
+				/*line emit.goal:2724*/ return key, armConcrete
 			}
 		}
 	case *ast.CallExpr:
 		{
-			/*line emit.goal:2590*/ if id, ok := v1.Fun.(*ast.Ident); ok {
-				/*line emit.goal:2592*/ if e.info != nil && e.info.FuncSignatures != nil {
-					/*line emit.goal:2593*/ if sig, ok := e.info.FuncSignatures[id.Name]; ok && sig.RetType != "" {
-						/*line emit.goal:2594*/ return sig.RetType, armConcrete
+			/*line emit.goal:2728*/ if id, ok := v1.Fun.(*ast.Ident); ok {
+				/*line emit.goal:2730*/ if e.info != nil && e.info.FuncSignatures != nil {
+					/*line emit.goal:2731*/ if sig, ok := e.info.FuncSignatures[id.Name]; ok && sig.RetType != "" {
+						/*line emit.goal:2732*/ return sig.RetType, armConcrete
 					}
 				}
-				/*line emit.goal:2600*/ if len(v1.Args) == 1 && isBuiltinConvType(id.Name) {
-					/*line emit.goal:2601*/ return id.Name, armConcrete
+				/*line emit.goal:2738*/ if len(v1.Args) == 1 && isBuiltinConvType(id.Name) {
+					/*line emit.goal:2739*/ return id.Name, armConcrete
 				}
 			}
 		}
@@ -2210,47 +2336,47 @@ func (e *emitter) armBodyType(body ast.Node) (string, armClass) {
 		{
 		}
 	}
-	/*line emit.goal:2607*/ return "", armUnknown
+	/*line emit.goal:2745*/ return "", armUnknown
 }
 
-//line emit.goal:2612
+//line emit.goal:2750
 func isBuiltinNumericType(name string) bool {
-	/*line emit.goal:2613*/ switch name {
+	/*line emit.goal:2751*/ switch name {
 	case "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr", "byte", "rune", "float32", "float64", "complex64", "complex128":
 		return true
 	}
-	/*line emit.goal:2619*/ return false
+	/*line emit.goal:2757*/ return false
 }
 
-//line emit.goal:2624
+//line emit.goal:2762
 func isBuiltinConvType(name string) bool {
-	/*line emit.goal:2625*/ return name == "string" || isBuiltinNumericType(name)
+	/*line emit.goal:2763*/ return name == "string" || isBuiltinNumericType(name)
 }
 
-//line emit.goal:2632
+//line emit.goal:2770
 func matchProbePrefix(fileTag string, pos token.Pos) string {
-	/*line emit.goal:2633*/ return fmt.Sprintf("__goalmatch_%s_%d_", fileTag, pos.Offset)
+	/*line emit.goal:2771*/ return fmt.Sprintf("__goalmatch_%s_%d_", fileTag, pos.Offset)
 }
 
-//line emit.goal:2639
+//line emit.goal:2777
 func (e *emitter) emitResultReturn(x ast.Expr) bool {
-	/*line emit.goal:2640*/ call, ok := x.(*ast.CallExpr)
-	/*line emit.goal:2641*/ if !ok {
-		/*line emit.goal:2642*/ return false
+	/*line emit.goal:2778*/ call, ok := x.(*ast.CallExpr)
+	/*line emit.goal:2779*/ if !ok {
+		/*line emit.goal:2780*/ return false
 	}
-	/*line emit.goal:2644*/ sel, ok := call.Fun.(*ast.SelectorExpr)
-	/*line emit.goal:2645*/ if !ok || sel.Sel == nil {
-		/*line emit.goal:2646*/ return false
+	/*line emit.goal:2782*/ sel, ok := call.Fun.(*ast.SelectorExpr)
+	/*line emit.goal:2783*/ if !ok || sel.Sel == nil {
+		/*line emit.goal:2784*/ return false
 	}
-	/*line emit.goal:2648*/ if base, ok := sel.X.(*ast.Ident); !ok || base.Name != "Result" {
-		/*line emit.goal:2649*/ return false
+	/*line emit.goal:2786*/ if base, ok := sel.X.(*ast.Ident); !ok || base.Name != "Result" {
+		/*line emit.goal:2787*/ return false
 	}
-	/*line emit.goal:2651*/ switch sel.Sel.Name {
+	/*line emit.goal:2789*/ switch sel.Sel.Name {
 	case "Ok":
 		if len(call.Args) == 1 {
-			/*line emit.goal:2656*/ if expr, ok := e.optionValueExpr(call.Args[0]); ok {
-				/*line emit.goal:2657*/ e.p("return " + expr + ", nil")
-				/*line emit.goal:2658*/ return true
+			/*line emit.goal:2794*/ if expr, ok := e.optionValueExpr(call.Args[0]); ok {
+				/*line emit.goal:2795*/ e.p("return " + expr + ", nil")
+				/*line emit.goal:2796*/ return true
 			}
 		}
 		e.p("return ")
@@ -2262,44 +2388,44 @@ func (e *emitter) emitResultReturn(x ast.Expr) bool {
 		e.exprList(call.Args)
 		return true
 	}
-	/*line emit.goal:2670*/ return false
+	/*line emit.goal:2808*/ return false
 }
 
-//line emit.goal:2682
+//line emit.goal:2820
 func (e *emitter) optionValueExpr(x ast.Expr) (string, bool) {
-	/*line emit.goal:2683*/ if sel, ok := x.(*ast.SelectorExpr); ok {
-		/*line emit.goal:2684*/ if base, ok := sel.X.(*ast.Ident); ok && base.Name == "Option" && sel.Sel != nil && sel.Sel.Name == "None" {
-			/*line emit.goal:2685*/ return "nil", true
+	/*line emit.goal:2821*/ if sel, ok := x.(*ast.SelectorExpr); ok {
+		/*line emit.goal:2822*/ if base, ok := sel.X.(*ast.Ident); ok && base.Name == "Option" && sel.Sel != nil && sel.Sel.Name == "None" {
+			/*line emit.goal:2823*/ return "nil", true
 		}
 	}
-	/*line emit.goal:2688*/ call, ok := x.(*ast.CallExpr)
-	/*line emit.goal:2689*/ if !ok {
-		/*line emit.goal:2690*/ return "", false
+	/*line emit.goal:2826*/ call, ok := x.(*ast.CallExpr)
+	/*line emit.goal:2827*/ if !ok {
+		/*line emit.goal:2828*/ return "", false
 	}
-	/*line emit.goal:2692*/ sel, ok := call.Fun.(*ast.SelectorExpr)
-	/*line emit.goal:2693*/ if !ok || sel.Sel == nil || sel.Sel.Name != "Some" {
-		/*line emit.goal:2694*/ return "", false
+	/*line emit.goal:2830*/ sel, ok := call.Fun.(*ast.SelectorExpr)
+	/*line emit.goal:2831*/ if !ok || sel.Sel == nil || sel.Sel.Name != "Some" {
+		/*line emit.goal:2832*/ return "", false
 	}
-	/*line emit.goal:2696*/ if base, ok := sel.X.(*ast.Ident); !ok || base.Name != "Option" {
-		/*line emit.goal:2697*/ return "", false
+	/*line emit.goal:2834*/ if base, ok := sel.X.(*ast.Ident); !ok || base.Name != "Option" {
+		/*line emit.goal:2835*/ return "", false
 	}
-	/*line emit.goal:2699*/ if len(call.Args) != 1 {
-		/*line emit.goal:2700*/ return "", false
+	/*line emit.goal:2837*/ if len(call.Args) != 1 {
+		/*line emit.goal:2838*/ return "", false
 	}
-	/*line emit.goal:2702*/ some := e.gensym("some")
-	/*line emit.goal:2703*/ e.p(some + " := ")
-	/*line emit.goal:2704*/ e.expr(call.Args[0])
-	/*line emit.goal:2705*/ e.p("\n")
-	/*line emit.goal:2706*/ return "&" + some, true
+	/*line emit.goal:2840*/ some := e.gensym("some")
+	/*line emit.goal:2841*/ e.p(some + " := ")
+	/*line emit.goal:2842*/ e.expr(call.Args[0])
+	/*line emit.goal:2843*/ e.p("\n")
+	/*line emit.goal:2844*/ return "&" + some, true
 }
 
-//line emit.goal:2720
+//line emit.goal:2858
 func (e *emitter) tryOptionValue(x ast.Expr) bool {
-	/*line emit.goal:2721*/ kind, arg, ok := optionConstruction(x)
-	/*line emit.goal:2722*/ if !ok {
-		/*line emit.goal:2723*/ return false
+	/*line emit.goal:2859*/ kind, arg, ok := optionConstruction(x)
+	/*line emit.goal:2860*/ if !ok {
+		/*line emit.goal:2861*/ return false
 	}
-	/*line emit.goal:2725*/ switch kind {
+	/*line emit.goal:2863*/ switch kind {
 	case "none":
 		e.p("nil")
 	default:
@@ -2308,33 +2434,33 @@ func (e *emitter) tryOptionValue(x ast.Expr) bool {
 		e.expr(arg)
 		e.p(")")
 	}
-	/*line emit.goal:2734*/ return true
+	/*line emit.goal:2872*/ return true
 }
 
-//line emit.goal:2739
+//line emit.goal:2877
 func (e *emitter) emitOptionReturn(x ast.Expr) bool {
-	/*line emit.goal:2740*/ expr, ok := e.optionValueExpr(x)
-	/*line emit.goal:2741*/ if !ok {
-		/*line emit.goal:2742*/ return false
+	/*line emit.goal:2878*/ expr, ok := e.optionValueExpr(x)
+	/*line emit.goal:2879*/ if !ok {
+		/*line emit.goal:2880*/ return false
 	}
-	/*line emit.goal:2744*/ e.p("return " + expr)
-	/*line emit.goal:2745*/ return true
+	/*line emit.goal:2882*/ e.p("return " + expr)
+	/*line emit.goal:2883*/ return true
 }
 
-//line emit.goal:2754
+//line emit.goal:2892
 func (e *emitter) emitClosedResultReturn(x ast.Expr) bool {
-	/*line emit.goal:2755*/ call, ok := x.(*ast.CallExpr)
-	/*line emit.goal:2756*/ if !ok {
-		/*line emit.goal:2757*/ return false
+	/*line emit.goal:2893*/ call, ok := x.(*ast.CallExpr)
+	/*line emit.goal:2894*/ if !ok {
+		/*line emit.goal:2895*/ return false
 	}
-	/*line emit.goal:2759*/ sel, ok := call.Fun.(*ast.SelectorExpr)
-	/*line emit.goal:2760*/ if !ok || sel.Sel == nil {
-		/*line emit.goal:2761*/ return false
+	/*line emit.goal:2897*/ sel, ok := call.Fun.(*ast.SelectorExpr)
+	/*line emit.goal:2898*/ if !ok || sel.Sel == nil {
+		/*line emit.goal:2899*/ return false
 	}
-	/*line emit.goal:2763*/ if base, ok := sel.X.(*ast.Ident); !ok || base.Name != "Result" {
-		/*line emit.goal:2764*/ return false
+	/*line emit.goal:2901*/ if base, ok := sel.X.(*ast.Ident); !ok || base.Name != "Result" {
+		/*line emit.goal:2902*/ return false
 	}
-	/*line emit.goal:2766*/ switch sel.Sel.Name {
+	/*line emit.goal:2904*/ switch sel.Sel.Name {
 	case "Ok":
 		e.p(fmt.Sprintf("return Ok[%s, %s]{Value: ", e.closedT, e.closedE))
 	case "Err":
@@ -2342,22 +2468,22 @@ func (e *emitter) emitClosedResultReturn(x ast.Expr) bool {
 	default:
 		return false
 	}
-	/*line emit.goal:2774*/ e.exprList(call.Args)
-	/*line emit.goal:2775*/ e.p("}")
-	/*line emit.goal:2776*/ return true
+	/*line emit.goal:2912*/ e.exprList(call.Args)
+	/*line emit.goal:2913*/ e.p("}")
+	/*line emit.goal:2914*/ return true
 }
 
-//line emit.goal:2784
+//line emit.goal:2922
 func (e *emitter) unwrap(name string, u *ast.UnwrapExpr, discard bool, tok string) {
-	/*line emit.goal:2789*/ if e.nativeErr {
-		/*line emit.goal:2790*/ if discard {
-			/*line emit.goal:2791*/ e.unwrapNative(nil, u, tok)
+	/*line emit.goal:2927*/ if e.nativeErr {
+		/*line emit.goal:2928*/ if discard {
+			/*line emit.goal:2929*/ e.unwrapNative(nil, u, tok)
 		} else {
-			/*line emit.goal:2793*/ e.unwrapNative([]ast.Expr{&ast.Ident{Name: name}}, u, tok)
+			/*line emit.goal:2931*/ e.unwrapNative([]ast.Expr{&ast.Ident{Name: name}}, u, tok)
 		}
-		/*line emit.goal:2795*/ return
+		/*line emit.goal:2933*/ return
 	}
-	/*line emit.goal:2797*/ switch e.fnKind {
+	/*line emit.goal:2935*/ switch e.fnKind {
 	case roResultOpen:
 		e.unwrapResult(name, u, discard, tok)
 	case roOption:
@@ -2369,483 +2495,494 @@ func (e *emitter) unwrap(name string, u *ast.UnwrapExpr, discard bool, tok strin
 	}
 }
 
-//line emit.goal:2814
+//line emit.goal:2952
 func (e *emitter) unwrapClosed(name string, u *ast.UnwrapExpr, discard bool, tok string) {
-	/*line emit.goal:2815*/ sig, ok := e.calleeSig(u.X)
-	/*line emit.goal:2817*/ var isClosed bool
+	/*line emit.goal:2953*/ sig, ok := e.calleeSig(u.X)
+	/*line emit.goal:2955*/ var isClosed bool
 	switch sig.Mode.(type) {
 	case sema.Mode_ModeResultClosed:
 		isClosed = true
 	default:
 		isClosed = false
 	}
-	/*line emit.goal:2821*/ if !ok || !isClosed {
-		/*line emit.goal:2822*/ e.fail("closed-E `?` needs a closed-E Result-returning callee")
-		/*line emit.goal:2823*/ return
+	/*line emit.goal:2959*/ if !ok || !isClosed {
+		/*line emit.goal:2960*/ e.fail("closed-E `?` needs a closed-E Result-returning callee")
+		/*line emit.goal:2961*/ return
 	}
-	/*line emit.goal:2825*/ guard := e.gensym("r")
-	/*line emit.goal:2826*/ errValue := guard + ".Value"
-	/*line emit.goal:2827*/ if sig.E != e.closedE {
-		/*line emit.goal:2828*/ conv, found := e.info.FromRegistry[[2]string{sig.E, e.closedE}]
-		/*line emit.goal:2829*/ if !found {
-			/*line emit.goal:2830*/ e.fail("no `from func` conversion declared for %s -> %s (required to `?` across closed error types)", sig.E, e.closedE)
-			/*line emit.goal:2831*/ return
+	/*line emit.goal:2963*/ guard := e.gensym("r")
+	/*line emit.goal:2964*/ errValue := guard + ".Value"
+	/*line emit.goal:2965*/ if sig.E != e.closedE {
+		/*line emit.goal:2966*/ conv, found := e.info.FromRegistry[[2]string{sig.E, e.closedE}]
+		/*line emit.goal:2967*/ if !found {
+			/*line emit.goal:2968*/ e.fail("no `from func` conversion declared for %s -> %s (required to `?` across closed error types)", sig.E, e.closedE)
+			/*line emit.goal:2969*/ return
 		}
-		/*line emit.goal:2833*/ errValue = conv.Name + "(" + guard + ".Value)"
+		/*line emit.goal:2971*/ errValue = conv.Name + "(" + guard + ".Value)"
 	}
-	/*line emit.goal:2835*/ lhs := name
-	/*line emit.goal:2836*/ if discard {
-		/*line emit.goal:2837*/ lhs = "_"
+	/*line emit.goal:2973*/ lhs := name
+	/*line emit.goal:2974*/ if discard {
+		/*line emit.goal:2975*/ lhs = "_"
 	}
-	/*line emit.goal:2842*/ if discard || tok != "=" {
-		/*line emit.goal:2843*/ e.p("var " + lhs + " " + sig.T + "\n")
+	/*line emit.goal:2980*/ if discard || tok != "=" {
+		/*line emit.goal:2981*/ e.p("var " + lhs + " " + sig.T + "\n")
 	}
-	/*line emit.goal:2845*/ e.p("switch " + guard + " := ")
-	/*line emit.goal:2846*/ e.expr(u.X)
-	/*line emit.goal:2847*/ e.p(".(type) {\n")
-	/*line emit.goal:2848*/ e.p(fmt.Sprintf("case Ok[%s, %s]:\n%s = %s.Value\n", sig.T, sig.E, lhs, guard))
-	/*line emit.goal:2849*/ e.p(fmt.Sprintf("case Err[%s, %s]:\nreturn Err[%s, %s]{Value: %s}\n", sig.T, sig.E, e.closedT, e.closedE, errValue))
-	/*line emit.goal:2850*/ e.p(fmt.Sprintf("default:\npanic(%q)\n}", fmt.Sprintf("unreachable: non-exhaustive Result[%s, %s] (compiler invariant violated)", sig.T, sig.E)))
+	/*line emit.goal:2983*/ e.p("switch " + guard + " := ")
+	/*line emit.goal:2984*/ e.expr(u.X)
+	/*line emit.goal:2985*/ e.p(".(type) {\n")
+	/*line emit.goal:2986*/ e.p(fmt.Sprintf("case Ok[%s, %s]:\n%s = %s.Value\n", sig.T, sig.E, lhs, guard))
+	/*line emit.goal:2987*/ e.p(fmt.Sprintf("case Err[%s, %s]:\nreturn Err[%s, %s]{Value: %s}\n", sig.T, sig.E, e.closedT, e.closedE, errValue))
+	/*line emit.goal:2988*/ e.p(fmt.Sprintf("default:\npanic(%q)\n}", fmt.Sprintf("unreachable: non-exhaustive Result[%s, %s] (compiler invariant violated)", sig.T, sig.E)))
 }
 
-//line emit.goal:2856
+//line emit.goal:2994
 func bodyHasUnwrap(body *ast.BlockStmt) bool {
-	/*line emit.goal:2857*/ if body == nil {
-		/*line emit.goal:2858*/ return false
+	/*line emit.goal:2995*/ if body == nil {
+		/*line emit.goal:2996*/ return false
 	}
-	/*line emit.goal:2860*/ found := false
-	/*line emit.goal:2861*/ ast.Walk(identFinder(func(n ast.Node) bool {
-		/*line emit.goal:2862*/ if _, ok := n.(*ast.UnwrapExpr); ok {
-			/*line emit.goal:2863*/ found = true
+	/*line emit.goal:2998*/ found := false
+	/*line emit.goal:2999*/ ast.Walk(identFinder(func(n ast.Node) bool {
+		/*line emit.goal:3000*/ if _, ok := n.(*ast.UnwrapExpr); ok {
+			/*line emit.goal:3001*/ found = true
 		}
-		/*line emit.goal:2865*/ return !found
+		/*line emit.goal:3003*/ return !found
 	}), body)
-	/*line emit.goal:2867*/ return found
-}
-
-//line emit.goal:2875
-func nativeTrailingError(t *ast.FuncType) ([]ast.Expr, bool) {
-	/*line emit.goal:2876*/ if t == nil || t.Results == nil {
-		/*line emit.goal:2877*/ return nil, false
-	}
-	/*line emit.goal:2879*/ list := t.Results.List
-	/*line emit.goal:2880*/ if len(list) == 0 {
-		/*line emit.goal:2881*/ return nil, false
-	}
-	/*line emit.goal:2885*/ if k, _ := resultOptionKind(t); k != roNone {
-		/*line emit.goal:2886*/ return nil, false
-	}
-	/*line emit.goal:2888*/ for _, f := range list {
-		/*line emit.goal:2889*/ if len(f.Names) != 0 {
-			/*line emit.goal:2890*/ return nil, false
-		}
-	}
-	/*line emit.goal:2893*/ last := list[len(list)-1]
-	/*line emit.goal:2894*/ id, isId := last.Type.(*ast.Ident)
-	/*line emit.goal:2895*/ if !isId || id.Name != "error" {
-		/*line emit.goal:2896*/ return nil, false
-	}
-	/*line emit.goal:2898*/ var lead []ast.Expr
-
-	/*line emit.goal:2899*/
-	for _, f := range list[:len(list)-1] {
-		/*line emit.goal:2900*/ lead = append(lead, f.Type)
-	}
-	/*line emit.goal:2902*/ return lead, true
-}
-
-//line emit.goal:2913
-func nativeTrailingErrorNamed(t *ast.FuncType) ([]string, string, bool) {
-	/*line emit.goal:2914*/ if t == nil || t.Results == nil {
-		/*line emit.goal:2915*/ return nil, "", false
-	}
-	/*line emit.goal:2917*/ list := t.Results.List
-	/*line emit.goal:2918*/ if len(list) == 0 {
-		/*line emit.goal:2919*/ return nil, "", false
-	}
-	/*line emit.goal:2923*/ if k, _ := resultOptionKind(t); k != roNone {
-		/*line emit.goal:2924*/ return nil, "", false
-	}
-	/*line emit.goal:2928*/ var names []string
-
-	/*line emit.goal:2929*/
-	for _, f := range list {
-		/*line emit.goal:2930*/ if len(f.Names) == 0 {
-			/*line emit.goal:2931*/ return nil, "", false
-		}
-		/*line emit.goal:2933*/ for _, nm := range f.Names {
-			/*line emit.goal:2934*/ names = append(names, nm.Name)
-		}
-	}
-	/*line emit.goal:2937*/ last := list[len(list)-1]
-	/*line emit.goal:2938*/ id, isId := last.Type.(*ast.Ident)
-	/*line emit.goal:2939*/ if !isId || id.Name != "error" {
-		/*line emit.goal:2940*/ return nil, "", false
-	}
-	/*line emit.goal:2942*/ if len(names) == 0 {
-		/*line emit.goal:2943*/ return nil, "", false
-	}
-	/*line emit.goal:2945*/ return names[:len(names)-1], names[len(names)-1], true
-}
-
-//line emit.goal:2954
-func (e *emitter) unwrapNative(lhs []ast.Expr, u *ast.UnwrapExpr, tok string) {
-	/*line emit.goal:2955*/ e.noteArityFallback(u)
-	/*line emit.goal:2956*/ n := 2
-	/*line emit.goal:2957*/ if sig, ok := e.calleeSig(u.X); ok && sig.EndsInError && sig.Arity >= 1 {
-		/*line emit.goal:2958*/ n = sig.Arity
-	}
-	/*line emit.goal:2960*/ retLead := strings.Join(e.leadNames, ", ")
-	/*line emit.goal:2961*/ if retLead != "" {
-		/*line emit.goal:2962*/ retLead += ", "
-	}
-	/*line emit.goal:2964*/ ret := "return " + retLead + e.errName
-	/*line emit.goal:2966*/ if len(lhs) == 0 {
-		/*line emit.goal:2968*/ g := e.gensym("err")
-		/*line emit.goal:2969*/ e.p("if " + strings.Repeat("_, ", n-1) + g + " := ")
-		/*line emit.goal:2970*/ e.expr(u.X)
-		/*line emit.goal:2971*/ e.p("; " + g + " != nil {\nreturn " + retLead + g + "\n}")
-		/*line emit.goal:2972*/ return
-	}
-	/*line emit.goal:2974*/ e.exprList(lhs)
-	/*line emit.goal:2975*/ e.p(", " + e.errName + " " + tok + " ")
-	/*line emit.goal:2976*/ e.expr(u.X)
-	/*line emit.goal:2977*/ e.p("\nif " + e.errName + " != nil {\n" + ret + "\n}")
-}
-
-//line emit.goal:2986
-func (e *emitter) unwrapResult(name string, u *ast.UnwrapExpr, discard bool, tok string) {
-	/*line emit.goal:2987*/ e.noteArityFallback(u)
-	/*line emit.goal:2988*/ n := 2
-	/*line emit.goal:2989*/ if sig, ok := e.calleeSig(u.X); ok && sig.EndsInError && sig.Arity >= 1 {
-		/*line emit.goal:2990*/ n = sig.Arity
-	}
-	/*line emit.goal:2992*/ if discard {
-		/*line emit.goal:2993*/ e.p("if " + strings.Repeat("_, ", n-1) + e.errName + " := ")
-		/*line emit.goal:2994*/ e.expr(u.X)
-		/*line emit.goal:2995*/ e.p("; " + e.errName + " != nil {\nreturn " + e.okName + ", " + e.errName + "\n}")
-		/*line emit.goal:2996*/ return
-	}
-	/*line emit.goal:2998*/ if sig, ok := e.calleeSig(u.X); ok && sig.Arity != 2 {
-		/*line emit.goal:2999*/ e.fail("`?` binds a value but the callee returns %d value(s); write a bare `…?` to propagate only the error", sig.Arity)
-		/*line emit.goal:3000*/ return
-	}
-	/*line emit.goal:3002*/ e.p(name + ", " + e.errName + " " + tok + " ")
-	/*line emit.goal:3003*/ e.expr(u.X)
-	/*line emit.goal:3004*/ e.p("\nif " + e.errName + " != nil {\nreturn " + e.okName + ", " + e.errName + "\n}")
+	/*line emit.goal:3005*/ return found
 }
 
 //line emit.goal:3013
-func (e *emitter) noteArityFallback(u *ast.UnwrapExpr) {
-	/*line emit.goal:3014*/ if e.arity == nil || u == nil {
-		/*line emit.goal:3015*/ return
+func nativeTrailingError(t *ast.FuncType) ([]ast.Expr, bool) {
+	/*line emit.goal:3014*/ if t == nil || t.Results == nil {
+		/*line emit.goal:3015*/ return nil, false
 	}
-	/*line emit.goal:3017*/ call, ok := u.X.(*ast.CallExpr)
-	/*line emit.goal:3018*/ if !ok {
-		/*line emit.goal:3019*/ return
+	/*line emit.goal:3017*/ list := t.Results.List
+	/*line emit.goal:3018*/ if len(list) == 0 {
+		/*line emit.goal:3019*/ return nil, false
 	}
-	/*line emit.goal:3021*/ sel, ok := call.Fun.(*ast.SelectorExpr)
-	/*line emit.goal:3022*/ if !ok || sel.Sel == nil {
-		/*line emit.goal:3023*/ return
+	/*line emit.goal:3023*/ if k, _ := resultOptionKind(t); k != roNone {
+		/*line emit.goal:3024*/ return nil, false
 	}
-	/*line emit.goal:3025*/ pkg, ok := sel.X.(*ast.Ident)
-	/*line emit.goal:3026*/ if !ok {
-		/*line emit.goal:3027*/ return
-	}
-	/*line emit.goal:3031*/ if e.recvTypes != nil {
-		/*line emit.goal:3032*/ if _, isRecv := e.recvTypes[pkg.Name]; isRecv {
-			/*line emit.goal:3033*/ return
+	/*line emit.goal:3026*/ for _, f := range list {
+		/*line emit.goal:3027*/ if len(f.Names) != 0 {
+			/*line emit.goal:3028*/ return nil, false
 		}
 	}
-	/*line emit.goal:3036*/ path, ierr := e.arity.importErr(pkg.Name)
-	/*line emit.goal:3037*/ if ierr == nil {
-		/*line emit.goal:3038*/ return
+	/*line emit.goal:3031*/ last := list[len(list)-1]
+	/*line emit.goal:3032*/ id, isId := last.Type.(*ast.Ident)
+	/*line emit.goal:3033*/ if !isId || id.Name != "error" {
+		/*line emit.goal:3034*/ return nil, false
 	}
-	/*line emit.goal:3040*/ fallback := "the two-value (T, error) default"
-	/*line emit.goal:3041*/ if stdlibErrorOnly[pkg.Name+"."+sel.Sel.Name] {
-		/*line emit.goal:3042*/ fallback = "the curated stdlib error-only table"
+	/*line emit.goal:3036*/ var lead []ast.Expr
+
+	/*line emit.goal:3037*/
+	for _, f := range list[:len(list)-1] {
+		/*line emit.goal:3038*/ lead = append(lead, f.Type)
 	}
-	/*line emit.goal:3044*/ e.warns = append(e.warns, pipeline.Warning{File: e.srcFile, Line: u.Question.Line, Col: u.Question.Col, Code: "question-arity-fallback", Message: fmt.Sprintf("`?` arity for %s.%s could not be resolved: importing %q failed (%v); assumed %s", pkg.Name, sel.Sel.Name, path, ierr, fallback)})
+	/*line emit.goal:3040*/ return lead, true
 }
 
-//line emit.goal:3057
+//line emit.goal:3051
+func nativeTrailingErrorNamed(t *ast.FuncType) ([]string, string, bool) {
+	/*line emit.goal:3052*/ if t == nil || t.Results == nil {
+		/*line emit.goal:3053*/ return nil, "", false
+	}
+	/*line emit.goal:3055*/ list := t.Results.List
+	/*line emit.goal:3056*/ if len(list) == 0 {
+		/*line emit.goal:3057*/ return nil, "", false
+	}
+	/*line emit.goal:3061*/ if k, _ := resultOptionKind(t); k != roNone {
+		/*line emit.goal:3062*/ return nil, "", false
+	}
+	/*line emit.goal:3066*/ var names []string
+
+	/*line emit.goal:3067*/
+	for _, f := range list {
+		/*line emit.goal:3068*/ if len(f.Names) == 0 {
+			/*line emit.goal:3069*/ return nil, "", false
+		}
+		/*line emit.goal:3071*/ for _, nm := range f.Names {
+			/*line emit.goal:3072*/ names = append(names, nm.Name)
+		}
+	}
+	/*line emit.goal:3075*/ last := list[len(list)-1]
+	/*line emit.goal:3076*/ id, isId := last.Type.(*ast.Ident)
+	/*line emit.goal:3077*/ if !isId || id.Name != "error" {
+		/*line emit.goal:3078*/ return nil, "", false
+	}
+	/*line emit.goal:3080*/ if len(names) == 0 {
+		/*line emit.goal:3081*/ return nil, "", false
+	}
+	/*line emit.goal:3083*/ return names[:len(names)-1], names[len(names)-1], true
+}
+
+//line emit.goal:3092
+func (e *emitter) unwrapNative(lhs []ast.Expr, u *ast.UnwrapExpr, tok string) {
+	/*line emit.goal:3093*/ e.noteArityFallback(u)
+	/*line emit.goal:3094*/ n := 2
+	/*line emit.goal:3095*/ if sig, ok := e.calleeSig(u.X); ok && sig.EndsInError && sig.Arity >= 1 {
+		/*line emit.goal:3096*/ n = sig.Arity
+	}
+	/*line emit.goal:3098*/ retLead := strings.Join(e.leadNames, ", ")
+	/*line emit.goal:3099*/ if retLead != "" {
+		/*line emit.goal:3100*/ retLead += ", "
+	}
+	/*line emit.goal:3102*/ ret := "return " + retLead + e.errName
+	/*line emit.goal:3104*/ if len(lhs) == 0 {
+		/*line emit.goal:3106*/ g := e.gensym("err")
+		/*line emit.goal:3107*/ e.p("if " + strings.Repeat("_, ", n-1) + g + " := ")
+		/*line emit.goal:3108*/ e.expr(u.X)
+		/*line emit.goal:3109*/ e.p("; " + g + " != nil {\nreturn " + retLead + g + "\n}")
+		/*line emit.goal:3110*/ return
+	}
+	/*line emit.goal:3112*/ e.exprList(lhs)
+	/*line emit.goal:3113*/ e.p(", " + e.errName + " " + tok + " ")
+	/*line emit.goal:3114*/ e.expr(u.X)
+	/*line emit.goal:3115*/ e.p("\nif " + e.errName + " != nil {\n" + ret + "\n}")
+}
+
+//line emit.goal:3124
+func (e *emitter) unwrapResult(name string, u *ast.UnwrapExpr, discard bool, tok string) {
+	/*line emit.goal:3125*/ e.noteArityFallback(u)
+	/*line emit.goal:3126*/ n := 2
+	/*line emit.goal:3127*/ if sig, ok := e.calleeSig(u.X); ok && sig.EndsInError && sig.Arity >= 1 {
+		/*line emit.goal:3128*/ n = sig.Arity
+	}
+	/*line emit.goal:3130*/ if discard {
+		/*line emit.goal:3131*/ e.p("if " + strings.Repeat("_, ", n-1) + e.errName + " := ")
+		/*line emit.goal:3132*/ e.expr(u.X)
+		/*line emit.goal:3133*/ e.p("; " + e.errName + " != nil {\nreturn " + e.okName + ", " + e.errName + "\n}")
+		/*line emit.goal:3134*/ return
+	}
+	/*line emit.goal:3136*/ if sig, ok := e.calleeSig(u.X); ok && sig.Arity != 2 {
+		/*line emit.goal:3137*/ e.fail("`?` binds a value but the callee returns %d value(s); write a bare `…?` to propagate only the error", sig.Arity)
+		/*line emit.goal:3138*/ return
+	}
+	/*line emit.goal:3140*/ e.p(name + ", " + e.errName + " " + tok + " ")
+	/*line emit.goal:3141*/ e.expr(u.X)
+	/*line emit.goal:3142*/ e.p("\nif " + e.errName + " != nil {\nreturn " + e.okName + ", " + e.errName + "\n}")
+}
+
+//line emit.goal:3151
+func (e *emitter) noteArityFallback(u *ast.UnwrapExpr) {
+	/*line emit.goal:3152*/ if e.arity == nil || u == nil {
+		/*line emit.goal:3153*/ return
+	}
+	/*line emit.goal:3155*/ call, ok := u.X.(*ast.CallExpr)
+	/*line emit.goal:3156*/ if !ok {
+		/*line emit.goal:3157*/ return
+	}
+	/*line emit.goal:3159*/ sel, ok := call.Fun.(*ast.SelectorExpr)
+	/*line emit.goal:3160*/ if !ok || sel.Sel == nil {
+		/*line emit.goal:3161*/ return
+	}
+	/*line emit.goal:3163*/ pkg, ok := sel.X.(*ast.Ident)
+	/*line emit.goal:3164*/ if !ok {
+		/*line emit.goal:3165*/ return
+	}
+	/*line emit.goal:3169*/ if e.recvTypes != nil {
+		/*line emit.goal:3170*/ if _, isRecv := e.recvTypes[pkg.Name]; isRecv {
+			/*line emit.goal:3171*/ return
+		}
+	}
+	/*line emit.goal:3174*/ path, ierr := e.arity.importErr(pkg.Name)
+	/*line emit.goal:3175*/ if ierr == nil {
+		/*line emit.goal:3176*/ return
+	}
+	/*line emit.goal:3178*/ fallback := "the two-value (T, error) default"
+	/*line emit.goal:3179*/ if stdlibErrorOnly[pkg.Name+"."+sel.Sel.Name] {
+		/*line emit.goal:3180*/ fallback = "the curated stdlib error-only table"
+	}
+	/*line emit.goal:3182*/ e.warns = append(e.warns, pipeline.Warning{File: e.srcFile, Line: u.Question.Line, Col: u.Question.Col, Code: "question-arity-fallback", Message: fmt.Sprintf("`?` arity for %s.%s could not be resolved: importing %q failed (%v); assumed %s", pkg.Name, sel.Sel.Name, path, ierr, fallback)})
+}
+
+//line emit.goal:3195
 func (e *emitter) unwrapOption(name string, u *ast.UnwrapExpr, discard bool, tok string) {
-	/*line emit.goal:3058*/ o := e.gensym("o")
-	/*line emit.goal:3059*/ if discard {
-		/*line emit.goal:3060*/ e.p("if " + o + " := ")
-		/*line emit.goal:3061*/ e.expr(u.X)
-		/*line emit.goal:3062*/ e.p("; " + o + " == nil {\nreturn nil\n}")
-		/*line emit.goal:3063*/ return
+	/*line emit.goal:3196*/ o := e.gensym("o")
+	/*line emit.goal:3197*/ if discard {
+		/*line emit.goal:3198*/ e.p("if " + o + " := ")
+		/*line emit.goal:3199*/ e.expr(u.X)
+		/*line emit.goal:3200*/ e.p("; " + o + " == nil {\nreturn nil\n}")
+		/*line emit.goal:3201*/ return
 	}
-	/*line emit.goal:3065*/ e.p(o + " := ")
-	/*line emit.goal:3066*/ e.expr(u.X)
-	/*line emit.goal:3067*/ e.p("\nif " + o + " == nil {\nreturn nil\n}\n" + name + " " + tok + " *" + o)
+	/*line emit.goal:3203*/ e.p(o + " := ")
+	/*line emit.goal:3204*/ e.expr(u.X)
+	/*line emit.goal:3205*/ e.p("\nif " + o + " == nil {\nreturn nil\n}\n" + name + " " + tok + " *" + o)
 }
 
-//line emit.goal:3076
+//line emit.goal:3214
 var stdlibErrorOnly = map[string]bool{"os.Mkdir": true, "os.MkdirAll": true, "os.Remove": true, "os.RemoveAll": true, "os.Rename": true, "os.Chmod": true, "os.Chown": true, "os.Chdir": true, "os.Chtimes": true, "os.Symlink": true, "os.Link": true, "os.Truncate": true, "os.Setenv": true, "os.Unsetenv": true, "os.WriteFile": true, "json.Unmarshal": true, "xml.Unmarshal": true, "binary.Read": true, "binary.Write": true}
 
-//line emit.goal:3103
+//line emit.goal:3241
 func (e *emitter) calleeSig(x ast.Expr) (sema.FuncSig, bool) {
-	/*line emit.goal:3104*/ call, ok := x.(*ast.CallExpr)
-	/*line emit.goal:3105*/ if !ok {
-		/*line emit.goal:3106*/ return sema.FuncSig{}, false
+	/*line emit.goal:3242*/ call, ok := x.(*ast.CallExpr)
+	/*line emit.goal:3243*/ if !ok {
+		/*line emit.goal:3244*/ return sema.FuncSig{}, false
 	}
-	/*line emit.goal:3108*/ switch v1 := call.Fun.(type) {
+	/*line emit.goal:3246*/ switch v1 := call.Fun.(type) {
 	case *ast.Ident:
 		{
-			/*line emit.goal:3110*/ if e.info == nil || e.info.FuncSignatures == nil {
-				/*line emit.goal:3111*/ return sema.FuncSig{}, false
+			/*line emit.goal:3248*/ if e.info == nil || e.info.FuncSignatures == nil {
+				/*line emit.goal:3249*/ return sema.FuncSig{}, false
 			}
-			/*line emit.goal:3113*/ sig, ok := e.info.FuncSignatures[v1.Name]
-			/*line emit.goal:3114*/ return sig, ok
+			/*line emit.goal:3251*/ sig, ok := e.info.FuncSignatures[v1.Name]
+			/*line emit.goal:3252*/ return sig, ok
 		}
 	case *ast.SelectorExpr:
 		{
-			/*line emit.goal:3117*/ pkg, ok := v1.X.(*ast.Ident)
-			/*line emit.goal:3118*/ if !ok || v1.Sel == nil {
-				/*line emit.goal:3119*/ return sema.FuncSig{}, false
+			/*line emit.goal:3255*/ pkg, ok := v1.X.(*ast.Ident)
+			/*line emit.goal:3256*/ if !ok || v1.Sel == nil {
+				/*line emit.goal:3257*/ return sema.FuncSig{}, false
 			}
-			/*line emit.goal:3125*/ if sig, ok := e.methodCalleeSig(pkg.Name, v1.Sel.Name); ok {
-				/*line emit.goal:3126*/ return sig, true
+			/*line emit.goal:3263*/ if sig, ok := e.methodCalleeSig(pkg.Name, v1.Sel.Name); ok {
+				/*line emit.goal:3264*/ return sig, true
 			}
-			/*line emit.goal:3130*/ if a := e.arity.lookup(pkg.Name, v1.Sel.Name); a.resolved && a.endsErr {
-				/*line emit.goal:3131*/ return sema.FuncSig{Mode: sema.Mode(sema.Mode_ModeResult{}), Arity: a.results, EndsInError: true}, true
+			/*line emit.goal:3268*/ if a := e.arity.lookup(pkg.Name, v1.Sel.Name); a.resolved && a.endsErr {
+				/*line emit.goal:3269*/ return sema.FuncSig{Mode: sema.Mode(sema.Mode_ModeResult{}), Arity: a.results, EndsInError: true}, true
 			}
-			/*line emit.goal:3133*/ if stdlibErrorOnly[pkg.Name+"."+v1.Sel.Name] {
-				/*line emit.goal:3134*/ return sema.FuncSig{Mode: sema.Mode(sema.Mode_ModeResult{}), Arity: 1, EndsInError: true}, true
+			/*line emit.goal:3271*/ if stdlibErrorOnly[pkg.Name+"."+v1.Sel.Name] {
+				/*line emit.goal:3272*/ return sema.FuncSig{Mode: sema.Mode(sema.Mode_ModeResult{}), Arity: 1, EndsInError: true}, true
 			}
-			/*line emit.goal:3136*/ return sema.FuncSig{}, false
+			/*line emit.goal:3274*/ return sema.FuncSig{}, false
 		}
 	default:
 		{
 		}
 	}
-	/*line emit.goal:3140*/ return sema.FuncSig{}, false
+	/*line emit.goal:3278*/ return sema.FuncSig{}, false
 }
 
-//line emit.goal:3150
+//line emit.goal:3288
 func (e *emitter) methodCalleeSig(recv, method string) (sema.FuncSig, bool) {
-	/*line emit.goal:3151*/ if e.info == nil || e.recvTypes == nil {
-		/*line emit.goal:3152*/ return sema.FuncSig{}, false
+	/*line emit.goal:3289*/ if e.info == nil || e.recvTypes == nil {
+		/*line emit.goal:3290*/ return sema.FuncSig{}, false
 	}
-	/*line emit.goal:3154*/ typ, ok := e.recvTypes[recv]
-	/*line emit.goal:3155*/ if !ok || typ == "" {
-		/*line emit.goal:3156*/ return sema.FuncSig{}, false
+	/*line emit.goal:3292*/ typ, ok := e.recvTypes[recv]
+	/*line emit.goal:3293*/ if !ok || typ == "" {
+		/*line emit.goal:3294*/ return sema.FuncSig{}, false
 	}
-	/*line emit.goal:3158*/ for _, m := range e.info.Methods[typ] {
-		/*line emit.goal:3159*/ if m.Name == method {
-			/*line emit.goal:3160*/ return m.Return, true
+	/*line emit.goal:3296*/ for _, m := range e.info.Methods[typ] {
+		/*line emit.goal:3297*/ if m.Name == method {
+			/*line emit.goal:3298*/ return m.Return, true
 		}
 	}
-	/*line emit.goal:3163*/ for _, m := range e.info.Interfaces[typ] {
-		/*line emit.goal:3164*/ if m.Name == method {
-			/*line emit.goal:3165*/ return m.Return, true
+	/*line emit.goal:3301*/ for _, m := range e.info.Interfaces[typ] {
+		/*line emit.goal:3302*/ if m.Name == method {
+			/*line emit.goal:3303*/ return m.Return, true
 		}
 	}
-	/*line emit.goal:3168*/ return sema.FuncSig{}, false
+	/*line emit.goal:3306*/ return sema.FuncSig{}, false
 }
 
-//line emit.goal:3176
+//line emit.goal:3314
 func (e *emitter) buildRecvTypes(d *ast.FuncDecl) map[string]string {
-	/*line emit.goal:3177*/ out := map[string]string{}
-	/*line emit.goal:3178*/ add := func(fl *ast.FieldList) {
-		/*line emit.goal:3179*/ if fl == nil {
-			/*line emit.goal:3180*/ return
+	/*line emit.goal:3315*/ out := map[string]string{}
+	/*line emit.goal:3316*/ add := func(fl *ast.FieldList) {
+		/*line emit.goal:3317*/ if fl == nil {
+			/*line emit.goal:3318*/ return
 		}
-		/*line emit.goal:3182*/ for _, f := range fl.List {
-			/*line emit.goal:3183*/ base := recvBaseType(f.Type)
-			/*line emit.goal:3184*/ if base == "" {
-				/*line emit.goal:3185*/ continue
+		/*line emit.goal:3320*/ for _, f := range fl.List {
+			/*line emit.goal:3321*/ base := recvBaseType(f.Type)
+			/*line emit.goal:3322*/ if base == "" {
+				/*line emit.goal:3323*/ continue
 			}
-			/*line emit.goal:3187*/ for _, n := range f.Names {
-				/*line emit.goal:3188*/ if n != nil && n.Name != "" && n.Name != "_" {
-					/*line emit.goal:3189*/ out[n.Name] = base
+			/*line emit.goal:3325*/ for _, n := range f.Names {
+				/*line emit.goal:3326*/ if n != nil && n.Name != "" && n.Name != "_" {
+					/*line emit.goal:3327*/ out[n.Name] = base
 				}
 			}
 		}
 	}
-	/*line emit.goal:3194*/ add(d.Recv)
-	/*line emit.goal:3195*/ if d.Type != nil {
-		/*line emit.goal:3196*/ add(d.Type.Params)
+	/*line emit.goal:3332*/ add(d.Recv)
+	/*line emit.goal:3333*/ if d.Type != nil {
+		/*line emit.goal:3334*/ add(d.Type.Params)
 	}
-	/*line emit.goal:3198*/ if len(out) == 0 {
-		/*line emit.goal:3199*/ return nil
+	/*line emit.goal:3336*/ if len(out) == 0 {
+		/*line emit.goal:3337*/ return nil
 	}
-	/*line emit.goal:3201*/ return out
+	/*line emit.goal:3339*/ return out
 }
 
-//line emit.goal:3207
+//line emit.goal:3345
 func buildCurParams(d *ast.FuncDecl) map[string]string {
-	/*line emit.goal:3208*/ if d.Type == nil || d.Type.Params == nil {
-		/*line emit.goal:3209*/ return nil
+	/*line emit.goal:3346*/ if d.Type == nil || d.Type.Params == nil {
+		/*line emit.goal:3347*/ return nil
 	}
-	/*line emit.goal:3211*/ out := map[string]string{}
-	/*line emit.goal:3212*/ for _, f := range d.Type.Params.List {
-		/*line emit.goal:3213*/ ts := typeExprString(f.Type)
-		/*line emit.goal:3214*/ for _, n := range f.Names {
-			/*line emit.goal:3215*/ if n != nil && n.Name != "" && n.Name != "_" {
-				/*line emit.goal:3216*/ out[n.Name] = ts
+	/*line emit.goal:3349*/ out := map[string]string{}
+	/*line emit.goal:3350*/ for _, f := range d.Type.Params.List {
+		/*line emit.goal:3351*/ ts := typeExprString(f.Type)
+		/*line emit.goal:3352*/ for _, n := range f.Names {
+			/*line emit.goal:3353*/ if n != nil && n.Name != "" && n.Name != "_" {
+				/*line emit.goal:3354*/ out[n.Name] = ts
 			}
 		}
 	}
-	/*line emit.goal:3220*/ if len(out) == 0 {
-		/*line emit.goal:3221*/ return nil
+	/*line emit.goal:3358*/ if len(out) == 0 {
+		/*line emit.goal:3359*/ return nil
 	}
-	/*line emit.goal:3223*/ return out
+	/*line emit.goal:3361*/ return out
 }
 
-//line emit.goal:3227
+//line emit.goal:3365
 func (e *emitter) paramType(name string) (string, bool) {
-	/*line emit.goal:3228*/ if e.curParams == nil {
-		/*line emit.goal:3229*/ return "", false
+	/*line emit.goal:3366*/ if e.curParams == nil {
+		/*line emit.goal:3367*/ return "", false
 	}
-	/*line emit.goal:3231*/ t, ok := e.curParams[name]
-	/*line emit.goal:3232*/ return t, ok
+	/*line emit.goal:3369*/ t, ok := e.curParams[name]
+	/*line emit.goal:3370*/ return t, ok
 }
 
-//line emit.goal:3239
+//line emit.goal:3377
 func recvBaseType(x ast.Expr) string {
-	/*line emit.goal:3240*/ switch v1 := x.(type) {
+	/*line emit.goal:3378*/ switch v1 := x.(type) {
 	case *ast.StarExpr:
 		{
-			/*line emit.goal:3242*/ return recvBaseType(v1.X)
+			/*line emit.goal:3380*/ return recvBaseType(v1.X)
 		}
 	case *ast.Ident:
 		{
-			/*line emit.goal:3245*/ return v1.Name
+			/*line emit.goal:3383*/ return v1.Name
 		}
 	case *ast.IndexExpr:
 		{
-			/*line emit.goal:3248*/ return recvBaseType(v1.X)
+			/*line emit.goal:3386*/ return recvBaseType(v1.X)
 		}
 	case *ast.IndexListExpr:
 		{
-			/*line emit.goal:3251*/ return recvBaseType(v1.X)
+			/*line emit.goal:3389*/ return recvBaseType(v1.X)
 		}
 	default:
 		{
-			/*line emit.goal:3254*/ return ""
+			/*line emit.goal:3392*/ return ""
 		}
 	}
 }
 
-//line emit.goal:3262
+//line emit.goal:3400
 func (e *emitter) matchStmt(m *ast.MatchExpr) {
-	/*line emit.goal:3263*/ if isSealedMatch(m) {
-		/*line emit.goal:3264*/ e.sealedMatch(m, posStmt, "")
-		/*line emit.goal:3265*/ return
+	/*line emit.goal:3401*/ if isSealedMatch(m) {
+		/*line emit.goal:3402*/ e.sealedMatch(m, posStmt, "")
+		/*line emit.goal:3403*/ return
 	}
-	/*line emit.goal:3267*/ switch q := matchQualifier(m); q {
+	/*line emit.goal:3405*/ switch q := matchQualifier(m); q {
 	case "Result":
 		e.resultMatch(m, posStmt, "")
 	case "Option":
 		e.optionMatch(m, posStmt, "")
 	default:
 		if enumOf(e.info, q) != nil {
-			/*line emit.goal:3274*/ e.enumMatch(m, posStmt, "")
-			/*line emit.goal:3275*/ return
+			/*line emit.goal:3412*/ e.enumMatch(m, posStmt, "")
+			/*line emit.goal:3413*/ return
 		}
 		e.fail("unsupported statement-position match on %q (only Result/Option and enum match are lowered)", q)
 	}
 }
 
-//line emit.goal:3284
+//line emit.goal:3422
 type matchPos int
 
-//line emit.go:2754
+//line emit.go:2880
 const (
 	posStmt matchPos = iota
 	posReturn
 	posVar
 )
 
-//line emit.goal:3299
+//line emit.goal:3437
 func (e *emitter) enumMatch(m *ast.MatchExpr, pos matchPos, name string) {
-	/*line emit.goal:3300*/ enumName := matchQualifier(m)
-	/*line emit.goal:3301*/ en := enumOf(e.info, enumName)
-	/*line emit.goal:3303*/ usesBinding := false
-	/*line emit.goal:3304*/ for _, arm := range m.Arms {
-		/*line emit.goal:3305*/ if vp, ok := arm.Pattern.(*ast.VariantPattern); ok && vp.Binding != nil && usesIdent(arm.Body, vp.Binding.Name) {
-			/*line emit.goal:3306*/ usesBinding = true
-			/*line emit.goal:3307*/ break
+	/*line emit.goal:3438*/ enumName := matchQualifier(m)
+	/*line emit.goal:3439*/ en := enumOf(e.info, enumName)
+	/*line emit.goal:3441*/ usesBinding := false
+	/*line emit.goal:3442*/ for _, arm := range m.Arms {
+		/*line emit.goal:3443*/ if vp, ok := arm.Pattern.(*ast.VariantPattern); ok && vp.Binding != nil && usesIdent(arm.Body, vp.Binding.Name) {
+			/*line emit.goal:3444*/ usesBinding = true
+			/*line emit.goal:3445*/ break
 		}
 	}
-	/*line emit.goal:3311*/ guard := ""
-	/*line emit.goal:3312*/ e.p("switch ")
-	/*line emit.goal:3313*/ if usesBinding {
-		/*line emit.goal:3314*/ guard = e.gensym("v")
-		/*line emit.goal:3315*/ e.p(guard + " := ")
+	/*line emit.goal:3449*/ guard := ""
+	/*line emit.goal:3450*/ e.p("switch ")
+	/*line emit.goal:3451*/ if usesBinding {
+		/*line emit.goal:3452*/ guard = e.gensym("v")
+		/*line emit.goal:3453*/ e.p(guard + " := ")
 	}
-	/*line emit.goal:3317*/ e.expr(m.Subject)
-	/*line emit.goal:3318*/ e.p(".(type) {\n")
-	/*line emit.goal:3320*/ var restArm *ast.MatchArm
+	/*line emit.goal:3455*/ e.expr(m.Subject)
+	/*line emit.goal:3456*/ e.p(".(type) {\n")
+	/*line emit.goal:3458*/ var restArm *ast.MatchArm
 
-	/*line emit.goal:3321*/
+	/*line emit.goal:3459*/
 	for _, arm := range m.Arms {
-		/*line emit.goal:3322*/ vp, ok := arm.Pattern.(*ast.VariantPattern)
-		/*line emit.goal:3323*/ if !ok {
-			/*line emit.goal:3324*/ if _, isRest := arm.Pattern.(*ast.RestPattern); isRest {
-				/*line emit.goal:3325*/ restArm = arm
+		/*line emit.goal:3460*/ vp, ok := arm.Pattern.(*ast.VariantPattern)
+		/*line emit.goal:3461*/ if !ok {
+			/*line emit.goal:3462*/ if _, isRest := arm.Pattern.(*ast.RestPattern); isRest {
+				/*line emit.goal:3463*/ restArm = arm
 			}
-			/*line emit.goal:3327*/ continue
+			/*line emit.goal:3465*/ continue
 		}
-		/*line emit.goal:3329*/ if vp.Variant == nil {
-			/*line emit.goal:3330*/ e.fail("enum match arm has no variant tag")
-			/*line emit.goal:3331*/ return
+		/*line emit.goal:3467*/ if vp.Variant == nil {
+			/*line emit.goal:3468*/ e.fail("enum match arm has no variant tag")
+			/*line emit.goal:3469*/ return
 		}
-		/*line emit.goal:3333*/ e.p("case " + enumName + "_" + vp.Variant.Name + ":\n")
-		/*line emit.goal:3334*/ e.emitEnumArm(arm, vp, en, guard, pos, name)
-		/*line emit.goal:3335*/ e.p("\n")
+		/*line emit.goal:3471*/ e.p("case " + enumName + "_" + vp.Variant.Name + ":\n")
+		/*line emit.goal:3472*/ e.emitEnumArm(arm, vp, en, guard, pos, name)
+		/*line emit.goal:3473*/ e.p("\n")
 	}
-	/*line emit.goal:3338*/ e.p("default:\n")
-	/*line emit.goal:3339*/ if restArm != nil {
-		/*line emit.goal:3340*/ e.emitEnumArm(restArm, nil, en, guard, pos, name)
+	/*line emit.goal:3476*/ e.p("default:\n")
+	/*line emit.goal:3477*/ if restArm != nil {
+		/*line emit.goal:3478*/ e.emitEnumArm(restArm, nil, en, guard, pos, name)
 	} else {
-		/*line emit.goal:3342*/ e.p(fmt.Sprintf("panic(%q)", fmt.Sprintf("unreachable: non-exhaustive %s (compiler invariant violated)", enumName)))
+		/*line emit.goal:3480*/ e.p(fmt.Sprintf("panic(%q)", fmt.Sprintf("unreachable: non-exhaustive %s (compiler invariant violated)", enumName)))
 	}
-	/*line emit.goal:3344*/ e.p("\n}")
+	/*line emit.goal:3482*/ e.p("\n}")
 }
 
-//line emit.goal:3350
+//line emit.goal:3488
 func (e *emitter) emitEnumArm(arm *ast.MatchArm, vp *ast.VariantPattern, en *sema.Enum, guard string, pos matchPos, name string) {
-	/*line emit.goal:3351*/ binding := ""
-	/*line emit.goal:3352*/ if vp != nil && vp.Binding != nil {
-		/*line emit.goal:3353*/ binding = vp.Binding.Name
+	/*line emit.goal:3489*/ binding := ""
+	/*line emit.goal:3490*/ if vp != nil && vp.Binding != nil {
+		/*line emit.goal:3491*/ binding = vp.Binding.Name
 	}
-	/*line emit.goal:3355*/ if binding != "" {
-		/*line emit.goal:3356*/ if e.renames == nil {
-			/*line emit.goal:3357*/ e.renames = map[string]string{}
+	/*line emit.goal:3493*/ if binding != "" {
+		/*line emit.goal:3494*/ if e.renames == nil {
+			/*line emit.goal:3495*/ e.renames = map[string]string{}
 		}
-		/*line emit.goal:3359*/ e.renames[binding] = guard
-		/*line emit.goal:3360*/ prevBinding, prevFields := e.armBinding, e.armFields
-		/*line emit.goal:3361*/ e.armBinding = binding
-		/*line emit.goal:3362*/ if en != nil && vp.Variant != nil {
-			/*line emit.goal:3363*/ e.armFields = en.FieldSet[vp.Variant.Name]
-		} else {
-			/*line emit.goal:3365*/ e.armFields = nil
+		/*line emit.goal:3497*/ e.renames[binding] = guard
+		/*line emit.goal:3498*/ var fields map[string]bool
+
+		/*line emit.goal:3499*/
+		if en != nil && vp.Variant != nil {
+			/*line emit.goal:3500*/ fields = en.FieldSet[vp.Variant.Name]
 		}
-		/*line emit.goal:3367*/ defer func() {
-			/*line emit.goal:3368*/ delete(e.renames, binding)
-			/*line emit.goal:3369*/ e.armBinding, e.armFields = prevBinding, prevFields
+		/*line emit.goal:3502*/ prevFields, hadPrev := e.bindingFields[binding]
+		/*line emit.goal:3503*/ e.bindingFields[binding] = fields
+		/*line emit.goal:3504*/ defer func() {
+			/*line emit.goal:3505*/ delete(e.renames, binding)
+			/*line emit.goal:3506*/ if hadPrev {
+				/*line emit.goal:3507*/ e.bindingFields[binding] = prevFields
+			} else {
+				/*line emit.goal:3509*/ delete(e.bindingFields, binding)
+			}
 		}()
 	}
-	/*line emit.goal:3372*/ e.armWrap(arm.Body, pos, name)
+	/*line emit.goal:3513*/ e.armWrap(arm.Body, pos, name)
 }
 
-//line emit.goal:3386
+//line emit.goal:3527
 func (e *emitter) armWrap(body ast.Node, pos matchPos, name string) {
-	/*line emit.goal:3387*/ switch pos {
+	/*line emit.goal:3533*/ if mx, ok := body.(*ast.MatchExpr); ok {
+		/*line emit.goal:3534*/ if q, isVal := e.valueMatchQualifier(mx); isVal {
+			/*line emit.goal:3535*/ e.matchValue(mx, q, pos, name)
+			/*line emit.goal:3536*/ return
+		}
+	}
+	/*line emit.goal:3539*/ switch pos {
 	case posReturn:
 		if expr, isExpr := body.(ast.Expr); isExpr {
-			/*line emit.goal:3390*/ switch e.fnKind {
+			/*line emit.goal:3542*/ switch e.fnKind {
 			case roResultOpen:
 				if e.emitResultReturn(expr) {
-					/*line emit.goal:3393*/ return
+					/*line emit.goal:3545*/ return
 				}
 			case roResultClosed:
 				if e.emitClosedResultReturn(expr) {
-					/*line emit.goal:3397*/ return
+					/*line emit.goal:3549*/ return
 				}
 			}
 		}
@@ -2853,7 +2990,7 @@ func (e *emitter) armWrap(body ast.Node, pos matchPos, name string) {
 		e.armBody(body)
 	case posVar:
 		if e.probeMode && e.curMatchProbe.active && e.captureProbeArm(body) {
-			/*line emit.goal:3405*/ return
+			/*line emit.goal:3557*/ return
 		}
 		e.p(name + " = ")
 		e.armBody(body)
@@ -2862,85 +2999,85 @@ func (e *emitter) armWrap(body ast.Node, pos matchPos, name string) {
 	}
 }
 
-//line emit.goal:3420
+//line emit.goal:3572
 func (e *emitter) captureProbeArm(body ast.Node) bool {
-	/*line emit.goal:3421*/ if _, class := e.armBodyType(body); class != armUnknown {
-		/*line emit.goal:3422*/ return false
+	/*line emit.goal:3573*/ if _, class := e.armBodyType(body); class != armUnknown {
+		/*line emit.goal:3574*/ return false
 	}
-	/*line emit.goal:3424*/ cap := fmt.Sprintf("%s%d", e.curMatchProbe.prefix, e.curMatchProbe.count)
-	/*line emit.goal:3425*/ e.curMatchProbe.count++
-	/*line emit.goal:3426*/ e.p(cap + " := ")
-	/*line emit.goal:3427*/ e.armBody(body)
-	/*line emit.goal:3428*/ e.p("\n_ = " + cap)
-	/*line emit.goal:3429*/ return true
+	/*line emit.goal:3576*/ cap := fmt.Sprintf("%s%d", e.curMatchProbe.prefix, e.curMatchProbe.count)
+	/*line emit.goal:3577*/ e.curMatchProbe.count++
+	/*line emit.goal:3578*/ e.p(cap + " := ")
+	/*line emit.goal:3579*/ e.armBody(body)
+	/*line emit.goal:3580*/ e.p("\n_ = " + cap)
+	/*line emit.goal:3581*/ return true
 }
 
-//line emit.goal:3439
+//line emit.goal:3591
 func (e *emitter) sealedMatch(m *ast.MatchExpr, pos matchPos, name string) {
-	/*line emit.goal:3440*/ usesBinding := false
-	/*line emit.goal:3441*/ for _, arm := range m.Arms {
-		/*line emit.goal:3442*/ if tp, ok := arm.Pattern.(*ast.TypePattern); ok && tp.Binding != nil && usesIdent(arm.Body, tp.Binding.Name) {
-			/*line emit.goal:3443*/ usesBinding = true
-			/*line emit.goal:3444*/ break
+	/*line emit.goal:3592*/ usesBinding := false
+	/*line emit.goal:3593*/ for _, arm := range m.Arms {
+		/*line emit.goal:3594*/ if tp, ok := arm.Pattern.(*ast.TypePattern); ok && tp.Binding != nil && usesIdent(arm.Body, tp.Binding.Name) {
+			/*line emit.goal:3595*/ usesBinding = true
+			/*line emit.goal:3596*/ break
 		}
 	}
-	/*line emit.goal:3448*/ guard := ""
-	/*line emit.goal:3449*/ e.p("switch ")
-	/*line emit.goal:3450*/ if usesBinding {
-		/*line emit.goal:3451*/ guard = e.gensym("v")
-		/*line emit.goal:3452*/ e.p(guard + " := ")
+	/*line emit.goal:3600*/ guard := ""
+	/*line emit.goal:3601*/ e.p("switch ")
+	/*line emit.goal:3602*/ if usesBinding {
+		/*line emit.goal:3603*/ guard = e.gensym("v")
+		/*line emit.goal:3604*/ e.p(guard + " := ")
 	}
-	/*line emit.goal:3454*/ e.expr(m.Subject)
-	/*line emit.goal:3455*/ e.p(".(type) {\n")
-	/*line emit.goal:3457*/ var restArm *ast.MatchArm
+	/*line emit.goal:3606*/ e.expr(m.Subject)
+	/*line emit.goal:3607*/ e.p(".(type) {\n")
+	/*line emit.goal:3609*/ var restArm *ast.MatchArm
 
-	/*line emit.goal:3458*/
+	/*line emit.goal:3610*/
 	for _, arm := range m.Arms {
-		/*line emit.goal:3459*/ tp, ok := arm.Pattern.(*ast.TypePattern)
-		/*line emit.goal:3460*/ if !ok {
-			/*line emit.goal:3461*/ if _, isRest := arm.Pattern.(*ast.RestPattern); isRest {
-				/*line emit.goal:3462*/ restArm = arm
+		/*line emit.goal:3611*/ tp, ok := arm.Pattern.(*ast.TypePattern)
+		/*line emit.goal:3612*/ if !ok {
+			/*line emit.goal:3613*/ if _, isRest := arm.Pattern.(*ast.RestPattern); isRest {
+				/*line emit.goal:3614*/ restArm = arm
 			}
-			/*line emit.goal:3464*/ continue
+			/*line emit.goal:3616*/ continue
 		}
-		/*line emit.goal:3466*/ if tp.Type == nil {
-			/*line emit.goal:3467*/ e.fail("sealed match arm has no concrete type")
-			/*line emit.goal:3468*/ return
+		/*line emit.goal:3618*/ if tp.Type == nil {
+			/*line emit.goal:3619*/ e.fail("sealed match arm has no concrete type")
+			/*line emit.goal:3620*/ return
 		}
-		/*line emit.goal:3470*/ e.p("case ")
-		/*line emit.goal:3471*/ e.expr(tp.Type)
-		/*line emit.goal:3472*/ e.p(":\n")
-		/*line emit.goal:3473*/ e.emitSealedArm(arm, tp, guard, pos, name)
-		/*line emit.goal:3474*/ e.p("\n")
+		/*line emit.goal:3622*/ e.p("case ")
+		/*line emit.goal:3623*/ e.expr(tp.Type)
+		/*line emit.goal:3624*/ e.p(":\n")
+		/*line emit.goal:3625*/ e.emitSealedArm(arm, tp, guard, pos, name)
+		/*line emit.goal:3626*/ e.p("\n")
 	}
-	/*line emit.goal:3477*/ e.p("default:\n")
-	/*line emit.goal:3478*/ if restArm != nil {
-		/*line emit.goal:3479*/ e.emitSealedArm(restArm, nil, guard, pos, name)
+	/*line emit.goal:3629*/ e.p("default:\n")
+	/*line emit.goal:3630*/ if restArm != nil {
+		/*line emit.goal:3631*/ e.emitSealedArm(restArm, nil, guard, pos, name)
 	} else {
-		/*line emit.goal:3481*/ e.p(fmt.Sprintf("panic(%q)", "unreachable: non-exhaustive sealed match (compiler invariant violated)"))
+		/*line emit.goal:3633*/ e.p(fmt.Sprintf("panic(%q)", "unreachable: non-exhaustive sealed match (compiler invariant violated)"))
 	}
-	/*line emit.goal:3483*/ e.p("\n}")
+	/*line emit.goal:3635*/ e.p("\n}")
 }
 
-//line emit.goal:3491
+//line emit.goal:3643
 func (e *emitter) emitSealedArm(arm *ast.MatchArm, tp *ast.TypePattern, guard string, pos matchPos, name string) {
-	/*line emit.goal:3492*/ binding := ""
-	/*line emit.goal:3493*/ if tp != nil && tp.Binding != nil {
-		/*line emit.goal:3494*/ binding = tp.Binding.Name
+	/*line emit.goal:3644*/ binding := ""
+	/*line emit.goal:3645*/ if tp != nil && tp.Binding != nil {
+		/*line emit.goal:3646*/ binding = tp.Binding.Name
 	}
-	/*line emit.goal:3496*/ if binding != "" {
-		/*line emit.goal:3497*/ if e.renames == nil {
-			/*line emit.goal:3498*/ e.renames = map[string]string{}
+	/*line emit.goal:3648*/ if binding != "" {
+		/*line emit.goal:3649*/ if e.renames == nil {
+			/*line emit.goal:3650*/ e.renames = map[string]string{}
 		}
-		/*line emit.goal:3500*/ e.renames[binding] = guard
-		/*line emit.goal:3501*/ defer delete(e.renames, binding)
+		/*line emit.goal:3652*/ e.renames[binding] = guard
+		/*line emit.goal:3653*/ defer delete(e.renames, binding)
 	}
-	/*line emit.goal:3503*/ e.armWrap(arm.Body, pos, name)
+	/*line emit.goal:3655*/ e.armWrap(arm.Body, pos, name)
 }
 
-//line emit.goal:3514
+//line emit.goal:3666
 func (e *emitter) resultMatch(m *ast.MatchExpr, pos matchPos, name string) {
-	/*line emit.goal:3515*/ var subjectIsClosed bool
+	/*line emit.goal:3667*/ var subjectIsClosed bool
 	switch e.calleeMode(m.Subject).(type) {
 	case sema.Mode_ModeResultClosed:
 		subjectIsClosed = true
@@ -2953,155 +3090,155 @@ func (e *emitter) resultMatch(m *ast.MatchExpr, pos matchPos, name string) {
 	default:
 		panic("unreachable: non-exhaustive sema.Mode (compiler invariant violated)")
 	}
-	/*line emit.goal:3521*/ if subjectIsClosed {
-		/*line emit.goal:3522*/ e.closedResultMatch(m, pos, name)
-		/*line emit.goal:3523*/ return
+	/*line emit.goal:3673*/ if subjectIsClosed {
+		/*line emit.goal:3674*/ e.closedResultMatch(m, pos, name)
+		/*line emit.goal:3675*/ return
 	}
-	/*line emit.goal:3525*/ okArm, errArm := armByVariant(m, "Ok"), armByVariant(m, "Err")
-	/*line emit.goal:3526*/ if okArm == nil || errArm == nil {
-		/*line emit.goal:3527*/ e.fail("Result match must have both Result.Ok and Result.Err arms")
-		/*line emit.goal:3528*/ return
+	/*line emit.goal:3677*/ okArm, errArm := armByVariant(m, "Ok"), armByVariant(m, "Err")
+	/*line emit.goal:3678*/ if okArm == nil || errArm == nil {
+		/*line emit.goal:3679*/ e.fail("Result match must have both Result.Ok and Result.Err arms")
+		/*line emit.goal:3680*/ return
 	}
-	/*line emit.goal:3530*/ val, errVar := e.gensym("v"), e.gensym("err")
-	/*line emit.goal:3531*/ okBinding := bindingName(okArm.Pattern)
-	/*line emit.goal:3532*/ okLHS := "_"
-	/*line emit.goal:3533*/ if okBinding != "" && usesIdent(okArm.Body, okBinding) {
-		/*line emit.goal:3534*/ okLHS = val
+	/*line emit.goal:3682*/ val, errVar := e.gensym("v"), e.gensym("err")
+	/*line emit.goal:3683*/ okBinding := bindingName(okArm.Pattern)
+	/*line emit.goal:3684*/ okLHS := "_"
+	/*line emit.goal:3685*/ if okBinding != "" && usesIdent(okArm.Body, okBinding) {
+		/*line emit.goal:3686*/ okLHS = val
 	}
-	/*line emit.goal:3536*/ e.p(okLHS + ", " + errVar + " := ")
-	/*line emit.goal:3537*/ e.expr(m.Subject)
-	/*line emit.goal:3538*/ e.p("\nif " + errVar + " != nil {\n")
-	/*line emit.goal:3539*/ e.armBodyRenamedWrap(errArm.Body, bindingName(errArm.Pattern), errVar, pos, name)
-	/*line emit.goal:3540*/ e.p("\n} else {\n")
-	/*line emit.goal:3541*/ e.armBodyRenamedWrap(okArm.Body, okBinding, val, pos, name)
-	/*line emit.goal:3542*/ e.p("\n}")
+	/*line emit.goal:3688*/ e.p(okLHS + ", " + errVar + " := ")
+	/*line emit.goal:3689*/ e.expr(m.Subject)
+	/*line emit.goal:3690*/ e.p("\nif " + errVar + " != nil {\n")
+	/*line emit.goal:3691*/ e.armBodyRenamedWrap(errArm.Body, bindingName(errArm.Pattern), errVar, pos, name)
+	/*line emit.goal:3692*/ e.p("\n} else {\n")
+	/*line emit.goal:3693*/ e.armBodyRenamedWrap(okArm.Body, okBinding, val, pos, name)
+	/*line emit.goal:3694*/ e.p("\n}")
 }
 
-//line emit.goal:3551
+//line emit.goal:3703
 func (e *emitter) closedResultMatch(m *ast.MatchExpr, pos matchPos, name string) {
-	/*line emit.goal:3552*/ sig, _ := e.calleeSig(m.Subject)
-	/*line emit.goal:3553*/ okArm, errArm := armByVariant(m, "Ok"), armByVariant(m, "Err")
-	/*line emit.goal:3554*/ if okArm == nil || errArm == nil {
-		/*line emit.goal:3555*/ e.fail("Result match must have both Result.Ok and Result.Err arms")
-		/*line emit.goal:3556*/ return
+	/*line emit.goal:3704*/ sig, _ := e.calleeSig(m.Subject)
+	/*line emit.goal:3705*/ okArm, errArm := armByVariant(m, "Ok"), armByVariant(m, "Err")
+	/*line emit.goal:3706*/ if okArm == nil || errArm == nil {
+		/*line emit.goal:3707*/ e.fail("Result match must have both Result.Ok and Result.Err arms")
+		/*line emit.goal:3708*/ return
 	}
-	/*line emit.goal:3558*/ okBinding, errBinding := bindingName(okArm.Pattern), bindingName(errArm.Pattern)
-	/*line emit.goal:3559*/ okUse := okBinding != "" && usesIdent(okArm.Body, okBinding)
-	/*line emit.goal:3560*/ errUse := errBinding != "" && usesIdent(errArm.Body, errBinding)
-	/*line emit.goal:3562*/ guard := ""
-	/*line emit.goal:3563*/ e.p("switch ")
-	/*line emit.goal:3564*/ if okUse || errUse {
-		/*line emit.goal:3565*/ guard = e.gensym("r")
-		/*line emit.goal:3566*/ e.p(guard + " := ")
+	/*line emit.goal:3710*/ okBinding, errBinding := bindingName(okArm.Pattern), bindingName(errArm.Pattern)
+	/*line emit.goal:3711*/ okUse := okBinding != "" && usesIdent(okArm.Body, okBinding)
+	/*line emit.goal:3712*/ errUse := errBinding != "" && usesIdent(errArm.Body, errBinding)
+	/*line emit.goal:3714*/ guard := ""
+	/*line emit.goal:3715*/ e.p("switch ")
+	/*line emit.goal:3716*/ if okUse || errUse {
+		/*line emit.goal:3717*/ guard = e.gensym("r")
+		/*line emit.goal:3718*/ e.p(guard + " := ")
 	}
-	/*line emit.goal:3568*/ e.expr(m.Subject)
-	/*line emit.goal:3569*/ e.p(".(type) {\n")
-	/*line emit.goal:3571*/ e.p(fmt.Sprintf("case Ok[%s, %s]:\n", sig.T, sig.E))
-	/*line emit.goal:3572*/ if okUse {
-		/*line emit.goal:3573*/ e.p(okBinding + " := " + guard + ".Value\n")
+	/*line emit.goal:3720*/ e.expr(m.Subject)
+	/*line emit.goal:3721*/ e.p(".(type) {\n")
+	/*line emit.goal:3723*/ e.p(fmt.Sprintf("case Ok[%s, %s]:\n", sig.T, sig.E))
+	/*line emit.goal:3724*/ if okUse {
+		/*line emit.goal:3725*/ e.p(okBinding + " := " + guard + ".Value\n")
 	}
-	/*line emit.goal:3575*/ e.armWrap(okArm.Body, pos, name)
-	/*line emit.goal:3576*/ e.p(fmt.Sprintf("\ncase Err[%s, %s]:\n", sig.T, sig.E))
-	/*line emit.goal:3577*/ if errUse {
-		/*line emit.goal:3578*/ e.p(errBinding + " := " + guard + ".Value\n")
+	/*line emit.goal:3727*/ e.armWrap(okArm.Body, pos, name)
+	/*line emit.goal:3728*/ e.p(fmt.Sprintf("\ncase Err[%s, %s]:\n", sig.T, sig.E))
+	/*line emit.goal:3729*/ if errUse {
+		/*line emit.goal:3730*/ e.p(errBinding + " := " + guard + ".Value\n")
 	}
-	/*line emit.goal:3580*/ e.armWrap(errArm.Body, pos, name)
-	/*line emit.goal:3581*/ e.p(fmt.Sprintf("\ndefault:\npanic(%q)\n}", fmt.Sprintf("unreachable: non-exhaustive Result[%s, %s] (compiler invariant violated)", sig.T, sig.E)))
+	/*line emit.goal:3732*/ e.armWrap(errArm.Body, pos, name)
+	/*line emit.goal:3733*/ e.p(fmt.Sprintf("\ndefault:\npanic(%q)\n}", fmt.Sprintf("unreachable: non-exhaustive Result[%s, %s] (compiler invariant violated)", sig.T, sig.E)))
 }
 
-//line emit.goal:3587
+//line emit.goal:3739
 func (e *emitter) optionMatch(m *ast.MatchExpr, pos matchPos, name string) {
-	/*line emit.goal:3588*/ someArm, noneArm := armByVariant(m, "Some"), armByVariant(m, "None")
-	/*line emit.goal:3589*/ if someArm == nil || noneArm == nil {
-		/*line emit.goal:3590*/ e.fail("Option match must have both Option.Some and Option.None arms")
-		/*line emit.goal:3591*/ return
+	/*line emit.goal:3740*/ someArm, noneArm := armByVariant(m, "Some"), armByVariant(m, "None")
+	/*line emit.goal:3741*/ if someArm == nil || noneArm == nil {
+		/*line emit.goal:3742*/ e.fail("Option match must have both Option.Some and Option.None arms")
+		/*line emit.goal:3743*/ return
 	}
-	/*line emit.goal:3593*/ o := e.gensym("o")
-	/*line emit.goal:3594*/ e.p("if " + o + " := ")
-	/*line emit.goal:3595*/ e.expr(m.Subject)
-	/*line emit.goal:3596*/ e.p("; " + o + " != nil {\n")
-	/*line emit.goal:3597*/ if b := bindingName(someArm.Pattern); b != "" && usesIdent(someArm.Body, b) {
-		/*line emit.goal:3598*/ e.p(b + " := *" + o + "\n")
+	/*line emit.goal:3745*/ o := e.gensym("o")
+	/*line emit.goal:3746*/ e.p("if " + o + " := ")
+	/*line emit.goal:3747*/ e.expr(m.Subject)
+	/*line emit.goal:3748*/ e.p("; " + o + " != nil {\n")
+	/*line emit.goal:3749*/ if b := bindingName(someArm.Pattern); b != "" && usesIdent(someArm.Body, b) {
+		/*line emit.goal:3750*/ e.p(b + " := *" + o + "\n")
 	}
-	/*line emit.goal:3600*/ e.optionArm(someArm.Body, pos, name)
-	/*line emit.goal:3601*/ e.p("\n} else {\n")
-	/*line emit.goal:3602*/ e.optionArm(noneArm.Body, pos, name)
-	/*line emit.goal:3603*/ e.p("\n}")
+	/*line emit.goal:3752*/ e.optionArm(someArm.Body, pos, name)
+	/*line emit.goal:3753*/ e.p("\n} else {\n")
+	/*line emit.goal:3754*/ e.optionArm(noneArm.Body, pos, name)
+	/*line emit.goal:3755*/ e.p("\n}")
 }
 
-//line emit.goal:3612
+//line emit.goal:3764
 func (e *emitter) optionArm(body ast.Node, pos matchPos, name string) {
-	/*line emit.goal:3613*/ if pos == posStmt {
-		/*line emit.goal:3614*/ if blk, ok := body.(*ast.BlockStmt); ok {
-			/*line emit.goal:3615*/ e.blockInner(blk)
-			/*line emit.goal:3616*/ return
+	/*line emit.goal:3765*/ if pos == posStmt {
+		/*line emit.goal:3766*/ if blk, ok := body.(*ast.BlockStmt); ok {
+			/*line emit.goal:3767*/ e.blockInner(blk)
+			/*line emit.goal:3768*/ return
 		}
 	}
-	/*line emit.goal:3619*/ e.armWrap(body, pos, name)
+	/*line emit.goal:3771*/ e.armWrap(body, pos, name)
 }
 
-//line emit.goal:3623
+//line emit.goal:3775
 func armByVariant(m *ast.MatchExpr, variant string) *ast.MatchArm {
-	/*line emit.goal:3624*/ for _, arm := range m.Arms {
-		/*line emit.goal:3625*/ if vp, ok := arm.Pattern.(*ast.VariantPattern); ok && vp.Variant != nil && vp.Variant.Name == variant {
-			/*line emit.goal:3626*/ return arm
+	/*line emit.goal:3776*/ for _, arm := range m.Arms {
+		/*line emit.goal:3777*/ if vp, ok := arm.Pattern.(*ast.VariantPattern); ok && vp.Variant != nil && vp.Variant.Name == variant {
+			/*line emit.goal:3778*/ return arm
 		}
 	}
-	/*line emit.goal:3629*/ return nil
+	/*line emit.goal:3781*/ return nil
 }
 
-//line emit.goal:3633
+//line emit.goal:3785
 func bindingName(p ast.Expr) string {
-	/*line emit.goal:3634*/ if vp, ok := p.(*ast.VariantPattern); ok && vp.Binding != nil {
-		/*line emit.goal:3635*/ return vp.Binding.Name
+	/*line emit.goal:3786*/ if vp, ok := p.(*ast.VariantPattern); ok && vp.Binding != nil {
+		/*line emit.goal:3787*/ return vp.Binding.Name
 	}
-	/*line emit.goal:3637*/ return ""
+	/*line emit.goal:3789*/ return ""
 }
 
-//line emit.goal:3643
+//line emit.goal:3795
 func (e *emitter) calleeMode(x ast.Expr) sema.Mode {
-	/*line emit.goal:3644*/ call, ok := x.(*ast.CallExpr)
-	/*line emit.goal:3645*/ if !ok {
-		/*line emit.goal:3646*/ return sema.Mode(sema.Mode_ModeNone{})
+	/*line emit.goal:3796*/ call, ok := x.(*ast.CallExpr)
+	/*line emit.goal:3797*/ if !ok {
+		/*line emit.goal:3798*/ return sema.Mode(sema.Mode_ModeNone{})
 	}
-	/*line emit.goal:3648*/ id, ok := call.Fun.(*ast.Ident)
-	/*line emit.goal:3649*/ if !ok || e.info == nil || e.info.FuncSignatures == nil {
-		/*line emit.goal:3650*/ return sema.Mode(sema.Mode_ModeNone{})
+	/*line emit.goal:3800*/ id, ok := call.Fun.(*ast.Ident)
+	/*line emit.goal:3801*/ if !ok || e.info == nil || e.info.FuncSignatures == nil {
+		/*line emit.goal:3802*/ return sema.Mode(sema.Mode_ModeNone{})
 	}
-	/*line emit.goal:3654*/ sig, found := e.info.FuncSignatures[id.Name]
-	/*line emit.goal:3655*/ if !found {
-		/*line emit.goal:3656*/ return sema.Mode(sema.Mode_ModeNone{})
+	/*line emit.goal:3806*/ sig, found := e.info.FuncSignatures[id.Name]
+	/*line emit.goal:3807*/ if !found {
+		/*line emit.goal:3808*/ return sema.Mode(sema.Mode_ModeNone{})
 	}
-	/*line emit.goal:3658*/ return sig.Mode
+	/*line emit.goal:3810*/ return sig.Mode
 }
 
-//line emit.goal:3663
+//line emit.goal:3815
 func (e *emitter) armBodyRenamed(body ast.Node, binding, target string) {
-	/*line emit.goal:3664*/ if binding != "" {
-		/*line emit.goal:3665*/ if e.renames == nil {
-			/*line emit.goal:3666*/ e.renames = map[string]string{}
+	/*line emit.goal:3816*/ if binding != "" {
+		/*line emit.goal:3817*/ if e.renames == nil {
+			/*line emit.goal:3818*/ e.renames = map[string]string{}
 		}
-		/*line emit.goal:3668*/ e.renames[binding] = target
-		/*line emit.goal:3669*/ defer delete(e.renames, binding)
+		/*line emit.goal:3820*/ e.renames[binding] = target
+		/*line emit.goal:3821*/ defer delete(e.renames, binding)
 	}
-	/*line emit.goal:3671*/ e.armBody(body)
+	/*line emit.goal:3823*/ e.armBody(body)
 }
 
-//line emit.goal:3678
+//line emit.goal:3830
 func (e *emitter) armBodyRenamedWrap(body ast.Node, binding, target string, pos matchPos, name string) {
-	/*line emit.goal:3679*/ if binding != "" {
-		/*line emit.goal:3680*/ if e.renames == nil {
-			/*line emit.goal:3681*/ e.renames = map[string]string{}
+	/*line emit.goal:3831*/ if binding != "" {
+		/*line emit.goal:3832*/ if e.renames == nil {
+			/*line emit.goal:3833*/ e.renames = map[string]string{}
 		}
-		/*line emit.goal:3683*/ e.renames[binding] = target
-		/*line emit.goal:3684*/ defer delete(e.renames, binding)
+		/*line emit.goal:3835*/ e.renames[binding] = target
+		/*line emit.goal:3836*/ defer delete(e.renames, binding)
 	}
-	/*line emit.goal:3686*/ e.armWrap(body, pos, name)
+	/*line emit.goal:3838*/ e.armWrap(body, pos, name)
 }
 
-//line emit.goal:3699
+//line emit.goal:3851
 func (e *emitter) armBody(n ast.Node) {
-	/*line emit.goal:3700*/ switch b := n.(type) {
+	/*line emit.goal:3852*/ switch b := n.(type) {
 	case nil:
 	case ast.Stmt:
 		e.stmt(b)
@@ -3112,27 +3249,27 @@ func (e *emitter) armBody(n ast.Node) {
 	}
 }
 
-//line emit.goal:3712
+//line emit.goal:3864
 func (e *emitter) sliceExpr(x *ast.SliceExpr) {
-	/*line emit.goal:3713*/ e.expr(x.X)
-	/*line emit.goal:3714*/ e.p("[")
-	/*line emit.goal:3715*/ if x.Low != nil {
-		/*line emit.goal:3716*/ e.expr(x.Low)
+	/*line emit.goal:3865*/ e.expr(x.X)
+	/*line emit.goal:3866*/ e.p("[")
+	/*line emit.goal:3867*/ if x.Low != nil {
+		/*line emit.goal:3868*/ e.expr(x.Low)
 	}
-	/*line emit.goal:3718*/ e.p(":")
-	/*line emit.goal:3719*/ if x.High != nil {
-		/*line emit.goal:3720*/ e.expr(x.High)
+	/*line emit.goal:3870*/ e.p(":")
+	/*line emit.goal:3871*/ if x.High != nil {
+		/*line emit.goal:3872*/ e.expr(x.High)
 	}
-	/*line emit.goal:3722*/ if x.Max != nil {
-		/*line emit.goal:3723*/ e.p(":")
-		/*line emit.goal:3724*/ e.expr(x.Max)
+	/*line emit.goal:3874*/ if x.Max != nil {
+		/*line emit.goal:3875*/ e.p(":")
+		/*line emit.goal:3876*/ e.expr(x.Max)
 	}
-	/*line emit.goal:3726*/ e.p("]")
+	/*line emit.goal:3878*/ e.p("]")
 }
 
-//line emit.goal:3729
+//line emit.goal:3881
 func (e *emitter) chanType(x *ast.ChanType) {
-	/*line emit.goal:3730*/ switch x.Dir.(type) {
+	/*line emit.goal:3882*/ switch x.Dir.(type) {
 	case ast.ChanDir_RecvOnly:
 		e.p("<-chan ")
 	case ast.ChanDir_SendOnly:
@@ -3142,25 +3279,25 @@ func (e *emitter) chanType(x *ast.ChanType) {
 	default:
 		panic("unreachable: non-exhaustive ast.ChanDir (compiler invariant violated)")
 	}
-	/*line emit.goal:3735*/ e.expr(x.Value)
+	/*line emit.goal:3887*/ e.expr(x.Value)
 }
 
-//line emit.goal:3738
+//line emit.goal:3890
 func (e *emitter) identList(ids []*ast.Ident) {
-	/*line emit.goal:3739*/ for i, id := range ids {
-		/*line emit.goal:3740*/ if i > 0 {
-			/*line emit.goal:3741*/ e.p(", ")
+	/*line emit.goal:3891*/ for i, id := range ids {
+		/*line emit.goal:3892*/ if i > 0 {
+			/*line emit.goal:3893*/ e.p(", ")
 		}
-		/*line emit.goal:3743*/ e.p(id.Name)
+		/*line emit.goal:3895*/ e.p(id.Name)
 	}
 }
 
-//line emit.goal:3747
+//line emit.goal:3899
 func (e *emitter) exprList(xs []ast.Expr) {
-	/*line emit.goal:3748*/ for i, x := range xs {
-		/*line emit.goal:3749*/ if i > 0 {
-			/*line emit.goal:3750*/ e.p(", ")
+	/*line emit.goal:3900*/ for i, x := range xs {
+		/*line emit.goal:3901*/ if i > 0 {
+			/*line emit.goal:3902*/ e.p(", ")
 		}
-		/*line emit.goal:3752*/ e.expr(x)
+		/*line emit.goal:3904*/ e.expr(x)
 	}
 }
