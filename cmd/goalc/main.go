@@ -3,9 +3,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/urfave/cli/v3"
 
 	"goal/internal/backend"
 	"goal/internal/parser"
@@ -28,27 +31,39 @@ func main() {
 }
 
 // run transpiles the input named in args (or stdin when given "-") and writes the
-// lowered Go to out. It first runs the static checker and writes any diagnostics to
-// errOut; an Error-severity diagnostic rejects the program before lowering (unless
-// -nocheck is given). With the -test flag it instead writes the doctest sidecar
-// `_test.go`, erroring if the input has no doctests.
+// lowered Go to out. It is a urfave/cli v3 command: `-test`/`-nocheck` are flags and
+// the single positional is the input file (or "-"). It first runs the static checker
+// and writes any diagnostics to errOut; an Error-severity diagnostic rejects the
+// program before lowering (unless -nocheck is given). With the -test flag it instead
+// writes the doctest sidecar `_test.go`, erroring if the input has no doctests.
 func run(args []string, stdin io.Reader, out, errOut io.Writer) error {
-	testMode := false
-	noCheck := false
-	var files []string
-	for _, a := range args {
-		switch a {
-		case "-version", "--version":
-			fmt.Fprintf(out, "goalc %s (commit %s, built %s)\n", version, commit, date)
-			return nil
-		case "-test":
-			testMode = true
-		case "-nocheck":
-			noCheck = true
-		default:
-			files = append(files, a)
-		}
+	cli.VersionPrinter = func(cmd *cli.Command) {
+		fmt.Fprintf(cmd.Root().Writer, "goalc %s (commit %s, built %s)\n", version, commit, date)
 	}
+	cmd := &cli.Command{
+		Name:            "goalc",
+		Usage:           "transpile a single .goal file to Go",
+		ArgsUsage:       "<file.goal | ->",
+		Version:         version,
+		Writer:          out,
+		ErrWriter:       errOut,
+		HideHelpCommand: true,
+		ExitErrHandler:  func(context.Context, *cli.Command, error) {},
+		Flags: []cli.Flag{
+			&cli.BoolFlag{Name: "test", Usage: "write the doctest sidecar `_test.go` instead of the main output"},
+			&cli.BoolFlag{Name: "nocheck", Usage: "skip the static checker and lower unconditionally"},
+		},
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			return transpile(cmd.Bool("test"), cmd.Bool("nocheck"), cmd.Args().Slice(), stdin, out, errOut)
+		},
+	}
+	return cmd.Run(context.Background(), append([]string{"goalc"}, args...))
+}
+
+// transpile is goalc's action body: it validates that exactly one input was given,
+// reads it (or stdin for "-"), checks it unless noCheck, then writes the lowered Go
+// (or the doctest sidecar when testMode) to out.
+func transpile(testMode, noCheck bool, files []string, stdin io.Reader, out, errOut io.Writer) error {
 	if len(files) != 1 {
 		return fmt.Errorf("usage: goalc [-test] [-nocheck] <file.goal | ->")
 	}

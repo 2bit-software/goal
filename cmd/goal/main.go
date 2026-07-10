@@ -23,6 +23,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +36,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/urfave/cli/v3"
 
 	"goal/internal/backend"
 	"goal/internal/fix"
@@ -188,92 +191,261 @@ func main() {
 	}
 }
 
+// run builds the goal CLI as a urfave/cli v3 command tree and executes it over args,
+// routing all output to out/errOut. It returns the error the invoked subcommand (or
+// flag parsing) produced, tagged with an exit-code tier where it matters; main maps
+// that to the process exit code via exitCode, and the test harness inspects it
+// directly. A no-op ExitErrHandler keeps urfave from calling os.Exit itself, so a
+// single exit path (main) owns the process code.
 func run(args []string, out, errOut io.Writer) error {
-	if len(args) == 0 {
-		return usageErr(fmt.Errorf("%s", topUsage()))
+	// `goal --ai [section]` is a legacy alias for `goal ai [section]`; rewrite it
+	// before urfave sees it as an unknown root flag.
+	if len(args) > 0 && args[0] == "--ai" {
+		args = append([]string{"ai"}, args[1:]...)
 	}
-	cmd, rest := args[0], args[1:]
-	if cmd == "--ai" { // alias: `goal --ai [section]` == `goal ai [section]`
-		cmd = "ai"
+	root := newApp(out, errOut)
+	return root.Run(context.Background(), append([]string{"goal"}, args...))
+}
+
+// printVersion writes goal's version banner in the historical
+// `goal <version> (commit <c>, built <d>)` form, used by both `goal version` and
+// `goal --version`.
+func printVersion(w io.Writer) {
+	fmt.Fprintf(w, "goal %s (commit %s, built %s)\n", version, commit, date)
+}
+
+// newApp constructs the root `goal` command. Flag parsing and usage errors are tagged
+// usageErr (exit 2) via wrapUsage / OnUsageError so goal's documented exit-code tiers
+// survive the move to urfave.
+func newApp(out, errOut io.Writer) *cli.Command {
+	// Match goal's historical version banner for `--version` (the flag urfave adds).
+	cli.VersionPrinter = func(cmd *cli.Command) { printVersion(cmd.Root().Writer) }
+	return &cli.Command{
+		Name:            "goal",
+		Usage:           "the umbrella CLI for the goal language",
+		Version:         version,
+		Writer:          out,
+		ErrWriter:       errOut,
+		HideHelpCommand: true,
+		// urfave would otherwise os.Exit on an ExitCoder; keep the single exit path in
+		// main so the documented 0/1/2/3 tiers are applied uniformly.
+		ExitErrHandler: func(context.Context, *cli.Command, error) {},
+		OnUsageError:   func(_ context.Context, _ *cli.Command, err error, _ bool) error { return usageErr(err) },
+		// An unknown subcommand falls through to the root Action with the bad name as
+		// the first argument; report it as a usage error so the exit code is 2.
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			if a := cmd.Args().First(); a != "" {
+				return usageErr(fmt.Errorf("unknown command %q (%s)", a, topUsage()))
+			}
+			return usageErr(errors.New(topUsage()))
+		},
+		Commands: []*cli.Command{
+			buildCommand(out, errOut),
+			runCommand(out, errOut),
+			checkCommand(out, errOut),
+			testCommand(out, errOut),
+			fixCommand(out, errOut),
+			fmtCommand(out, errOut),
+			cleanCommand(out, errOut),
+			aiCommand(out),
+			categoryCommand(out),
+			lspCommand(out),
+			versionCommand(out),
+		},
 	}
-	switch cmd {
-	case "version", "--version":
-		fmt.Fprintf(out, "goal %s (commit %s, built %s)\n", version, commit, date)
-		return nil
-	case "ai":
-		return cmdAI(rest, out)
-	case "category":
-		return cmdCategory(rest, out)
-	case "lsp":
-		return lsp.NewServer(out).Run(os.Stdin)
-	case "fix":
-		path, inplace, err := parseFixFlags(rest)
-		if err != nil {
-			return usageErr(err)
-		}
-		return cmdFix(path, inplace, out, errOut)
-	case "fmt":
-		path, write, err := parseFmtFlags(rest)
-		if err != nil {
-			return usageErr(err)
-		}
-		return cmdFmt(path, write, out, errOut)
-	case "clean":
-		path, dryRun, err := parseCleanFlags(rest)
-		if err != nil {
-			return usageErr(err)
-		}
-		return cmdClean(path, dryRun, out, errOut)
-	case "run":
-		engine, emit, emitDir, root, progArgs, err := parseRunFlags(rest)
-		if err != nil {
-			return usageErr(err)
-		}
-		if engine == engineInterp {
-			return cmdRunInterp(root, progArgs, out, errOut)
-		}
-		return cmdRun(root, emit, emitDir, progArgs, out, errOut)
-	case "test":
-		emit, jsonOut, prune, _, root, err := parseFlags(rest)
-		if err != nil {
-			return usageErr(err)
-		}
-		// `goal test` is deliberately ephemeral: --emit (write files to the tree),
-		// --json (a check-only diagnostics mode), and --prune (an --emit modifier)
-		// all contradict it.
-		if emit {
-			return usageErr(fmt.Errorf("unknown flag %q", "--emit"))
-		}
-		if jsonOut {
-			return usageErr(fmt.Errorf("unknown flag %q", "--json"))
-		}
-		if prune {
-			return usageErr(fmt.Errorf("unknown flag %q", "--prune"))
-		}
-		return cmdTest(root, out, errOut)
-	case "build", "check":
-		emit, jsonOut, prune, emitDir, root, err := parseFlags(rest)
-		if err != nil {
-			return usageErr(err)
-		}
-		if cmd == "build" {
+}
+
+func versionCommand(out io.Writer) *cli.Command {
+	return &cli.Command{
+		Name:  "version",
+		Usage: "print the goal version",
+		Action: func(context.Context, *cli.Command) error {
+			printVersion(out)
+			return nil
+		},
+	}
+}
+
+// Every path command below sets SkipFlagParsing and reuses goal's existing flag
+// parsers. goal's flag grammar does not map onto urfave's typed flags — `--emit[=dir]`
+// is an optional-value flag (a bare `--emit` must not swallow the following path), and
+// `run` hands every token after the path to the child program — so urfave owns the
+// command tree, help, version, and dispatch while the parsers keep flag behavior (and
+// its exit-2 rejections) byte-identical to the pre-urfave CLI. ArgsUsage documents the
+// grammar for `--help`.
+
+func buildCommand(out, errOut io.Writer) *cli.Command {
+	return &cli.Command{
+		Name:            "build",
+		Usage:           "transpile and `go build` the package(s)",
+		ArgsUsage:       "[--emit[=dir]] [--prune] [path]",
+		SkipFlagParsing: true,
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			emit, jsonOut, prune, emitDir, root, err := parseFlags(cmd.Args().Slice())
+			if err != nil {
+				return usageErr(err)
+			}
 			if jsonOut {
 				return usageErr(fmt.Errorf("unknown flag %q", "--json"))
 			}
-			// --prune only makes sense alongside --emit (it deletes orphaned
-			// generated files); without --emit it would silently do nothing.
+			// --prune only makes sense alongside --emit (it deletes orphaned generated
+			// files); without --emit it would silently do nothing.
 			if prune && !emit {
-				return usageErr(fmt.Errorf("--prune requires --emit"))
+				return usageErr(errors.New("--prune requires --emit"))
 			}
 			return cmdBuild(root, emit, emitDir, prune, out, errOut)
-		}
-		// `goal check` never emits, so --prune has nothing to act on.
-		if prune {
-			return usageErr(fmt.Errorf("unknown flag %q", "--prune"))
-		}
-		return cmdCheck(root, jsonOut, out, errOut)
-	default:
-		return usageErr(fmt.Errorf("unknown command %q (%s)", cmd, topUsage()))
+		},
+	}
+}
+
+func checkCommand(out, errOut io.Writer) *cli.Command {
+	return &cli.Command{
+		Name:            "check",
+		Usage:           "run the static checker over the package(s)",
+		ArgsUsage:       "[--json] [path]",
+		SkipFlagParsing: true,
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			_, jsonOut, prune, _, root, err := parseFlags(cmd.Args().Slice())
+			if err != nil {
+				return usageErr(err)
+			}
+			// `goal check` never emits, so --prune has nothing to act on.
+			if prune {
+				return usageErr(fmt.Errorf("unknown flag %q", "--prune"))
+			}
+			return cmdCheck(root, jsonOut, out, errOut)
+		},
+	}
+}
+
+func testCommand(out, errOut io.Writer) *cli.Command {
+	return &cli.Command{
+		Name:            "test",
+		Usage:           "transpile and `go test` the package's doctests (ephemeral, via -overlay)",
+		ArgsUsage:       "[path]",
+		SkipFlagParsing: true,
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			emit, jsonOut, prune, _, root, err := parseFlags(cmd.Args().Slice())
+			if err != nil {
+				return usageErr(err)
+			}
+			// `goal test` is deliberately ephemeral: --emit (write files to the tree),
+			// --json (a check-only diagnostics mode), and --prune (an --emit modifier)
+			// all contradict it.
+			if emit {
+				return usageErr(fmt.Errorf("unknown flag %q", "--emit"))
+			}
+			if jsonOut {
+				return usageErr(fmt.Errorf("unknown flag %q", "--json"))
+			}
+			if prune {
+				return usageErr(fmt.Errorf("unknown flag %q", "--prune"))
+			}
+			return cmdTest(root, out, errOut)
+		},
+	}
+}
+
+// runCommand keeps go-run-style passthrough: goal's own flags precede the path, and
+// every token after the path — flags included — is handed to the running program.
+func runCommand(out, errOut io.Writer) *cli.Command {
+	return &cli.Command{
+		Name:            "run",
+		Usage:           "transpile and `go run` the sole main package (or interpret a single file)",
+		ArgsUsage:       "[--engine=ast|interp] [--emit[=dir]] [path] [args...]",
+		SkipFlagParsing: true,
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			engine, emit, emitDir, rootPath, progArgs, err := parseRunFlags(cmd.Args().Slice())
+			if err != nil {
+				return usageErr(err)
+			}
+			if engine == engineInterp {
+				return cmdRunInterp(rootPath, progArgs, out, errOut)
+			}
+			return cmdRun(rootPath, emit, emitDir, progArgs, out, errOut)
+		},
+	}
+}
+
+func fixCommand(out, errOut io.Writer) *cli.Command {
+	return &cli.Command{
+		Name:            "fix",
+		Usage:           "rewrite plain-Go patterns into idiomatic goal (Result + `?`)",
+		ArgsUsage:       "[-inplace] [path]",
+		SkipFlagParsing: true,
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			path, inplace, err := parseFixFlags(cmd.Args().Slice())
+			if err != nil {
+				return usageErr(err)
+			}
+			return cmdFix(path, inplace, out, errOut)
+		},
+	}
+}
+
+func fmtCommand(out, errOut io.Writer) *cli.Command {
+	return &cli.Command{
+		Name:            "fmt",
+		Usage:           "format .goal source into the canonical, comment-preserving layout",
+		ArgsUsage:       "[-w] [path]",
+		SkipFlagParsing: true,
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			path, write, err := parseFmtFlags(cmd.Args().Slice())
+			if err != nil {
+				return usageErr(err)
+			}
+			return cmdFmt(path, write, out, errOut)
+		},
+	}
+}
+
+func cleanCommand(out, errOut io.Writer) *cli.Command {
+	return &cli.Command{
+		Name:            "clean",
+		Usage:           "remove goal-generated .go files under a path (only files goal generated)",
+		ArgsUsage:       "[-n] [path]",
+		SkipFlagParsing: true,
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			path, dryRun, err := parseCleanFlags(cmd.Args().Slice())
+			if err != nil {
+				return usageErr(err)
+			}
+			return cmdClean(path, dryRun, out, errOut)
+		},
+	}
+}
+
+func aiCommand(out io.Writer) *cli.Command {
+	return &cli.Command{
+		Name:            "ai",
+		Usage:           "print the AI bootstrap guide (how to write goal) to stdout",
+		ArgsUsage:       "[section]",
+		SkipFlagParsing: true,
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			return cmdAI(cmd.Args().Slice(), out)
+		},
+	}
+}
+
+func categoryCommand(out io.Writer) *cli.Command {
+	return &cli.Command{
+		Name:            "category",
+		Usage:           "list the language features, or print one feature's full reference",
+		ArgsUsage:       "[name]",
+		SkipFlagParsing: true,
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			return cmdCategory(cmd.Args().Slice(), out)
+		},
+	}
+}
+
+func lspCommand(out io.Writer) *cli.Command {
+	return &cli.Command{
+		Name:  "lsp",
+		Usage: "run the language server (editor diagnostics) over stdio",
+		Action: func(context.Context, *cli.Command) error {
+			return lsp.NewServer(out).Run(os.Stdin)
+		},
 	}
 }
 
