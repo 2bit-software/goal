@@ -51,6 +51,19 @@
         "path": "./syntaxes/goal.tmLanguage.json"
       }
     ],
+    "configurationDefaults": {
+      "editor.tokenColorCustomizations": {
+        "textMateRules": [
+          {
+            "scope": "keyword.operator.unwrap.goal",
+            "settings": {
+              "foreground": "#FF9011",
+              "fontStyle": "bold"
+            }
+          }
+        ]
+      }
+    },
     "configuration": {
       "title": "Goal",
       "properties": {
