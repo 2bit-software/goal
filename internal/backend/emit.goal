@@ -3781,9 +3781,12 @@ func armByVariant(m *ast.MatchExpr, variant string) *ast.MatchArm {
 	return nil
 }
 
-// bindingName returns a variant pattern's payload binding name, or "".
+// bindingName returns a variant pattern's payload binding name, or "". A blank
+// `_` binding discards the payload, so it counts as no binding: callers gate the
+// payload declaration on a non-empty name, and declaring `_ := <payload>` (a sole
+// blank on the left of `:=`) is never legal Go.
 func bindingName(p ast.Expr) string {
-	if vp, ok := p.(*ast.VariantPattern); ok && vp.Binding != nil {
+	if vp, ok := p.(*ast.VariantPattern); ok && vp.Binding != nil && vp.Binding.Name != "_" {
 		return vp.Binding.Name
 	}
 	return ""
