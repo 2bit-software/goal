@@ -23,6 +23,24 @@ func area(s Shape) float64 {
 lowers to a sealed-interface sum type and an exhaustive type switch — idiomatic Go the
 compiler already understands.
 
+## Install
+
+On macOS, install the latest release with:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/2bit-software/goal/main/scripts/install.sh | bash
+```
+
+This downloads the release archive for your architecture, verifies it against the published
+checksums, and installs both `goal` and `goalc` into `/usr/local/bin`. Two env vars tune it:
+
+```bash
+GOAL_INSTALL_DIR=~/.local/bin  ...   # install somewhere user-writable (no sudo prompt)
+GOAL_VERSION=v0.3.0            ...   # pin a specific release instead of the latest
+```
+
+Prefer to build from source? See [Quick start](#quick-start) below.
+
 ## Quick start
 
 Requires Go 1.26+. There are two binaries: **`goal`**, the umbrella CLI that drives whole
