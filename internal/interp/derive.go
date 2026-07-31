@@ -294,75 +294,80 @@ func deriveOverridesOf(body *ast.BlockStmt) []deriveOverride {
 	/*line derive.goal:348*/ return nil
 }
 
-//line derive.goal:354
+//line derive.goal:355
 func findFieldFold(fields []sema.Field, name string) (sema.Field, bool) {
-	/*line derive.goal:355*/ for _, f := range fields {
-		/*line derive.goal:356*/ if f.Name == name {
-			/*line derive.goal:357*/ return f, true
+	/*line derive.goal:356*/ for _, f := range fields {
+		/*line derive.goal:357*/ if f.Name == name {
+			/*line derive.goal:358*/ return f, true
 		}
 	}
-	/*line derive.goal:360*/ return sema.Field{}, false
+	/*line derive.goal:361*/ for _, f := range fields {
+		/*line derive.goal:362*/ if strings.EqualFold(f.Name, name) {
+			/*line derive.goal:363*/ return f, true
+		}
+	}
+	/*line derive.goal:366*/ return sema.Field{}, false
 }
 
-//line derive.goal:365
+//line derive.goal:371
 func derefTypeName(s string) string {
-	/*line derive.goal:366*/ s = strings.TrimSpace(s)
-	/*line derive.goal:367*/ if rest, ok := strings.CutPrefix(s, "*"); ok {
-		/*line derive.goal:368*/ return strings.TrimSpace(rest)
+	/*line derive.goal:372*/ s = strings.TrimSpace(s)
+	/*line derive.goal:373*/ if rest, ok := strings.CutPrefix(s, "*"); ok {
+		/*line derive.goal:374*/ return strings.TrimSpace(rest)
 	}
-	/*line derive.goal:370*/ return s
+	/*line derive.goal:376*/ return s
 }
 
-//line derive.goal:374
+//line derive.goal:380
 func sliceElem(s string) (string, bool) {
-	/*line derive.goal:375*/ s = strings.TrimSpace(s)
-	/*line derive.goal:376*/ if rest, ok := strings.CutPrefix(s, "[]"); ok {
-		/*line derive.goal:377*/ return strings.TrimSpace(rest), true
+	/*line derive.goal:381*/ s = strings.TrimSpace(s)
+	/*line derive.goal:382*/ if rest, ok := strings.CutPrefix(s, "[]"); ok {
+		/*line derive.goal:383*/ return strings.TrimSpace(rest), true
 	}
-	/*line derive.goal:379*/ return "", false
+	/*line derive.goal:385*/ return "", false
 }
 
-//line derive.goal:384
+//line derive.goal:390
 func arrayElem(s string) (n, elem string, ok bool) {
-	/*line derive.goal:385*/ s = strings.TrimSpace(s)
-	/*line derive.goal:386*/ if !strings.HasPrefix(s, "[") || strings.HasPrefix(s, "[]") {
-		/*line derive.goal:387*/ return "", "", false
+	/*line derive.goal:391*/ s = strings.TrimSpace(s)
+	/*line derive.goal:392*/ if !strings.HasPrefix(s, "[") || strings.HasPrefix(s, "[]") {
+		/*line derive.goal:393*/ return "", "", false
 	}
-	/*line derive.goal:389*/ closeIdx := strings.IndexByte(s, ']')
-	/*line derive.goal:390*/ if closeIdx < 0 {
-		/*line derive.goal:391*/ return "", "", false
+	/*line derive.goal:395*/ closeIdx := strings.IndexByte(s, ']')
+	/*line derive.goal:396*/ if closeIdx < 0 {
+		/*line derive.goal:397*/ return "", "", false
 	}
-	/*line derive.goal:393*/ n = strings.TrimSpace(s[1:closeIdx])
-	/*line derive.goal:394*/ if n == "" {
-		/*line derive.goal:395*/ return "", "", false
+	/*line derive.goal:399*/ n = strings.TrimSpace(s[1:closeIdx])
+	/*line derive.goal:400*/ if n == "" {
+		/*line derive.goal:401*/ return "", "", false
 	}
-	/*line derive.goal:397*/ return n, strings.TrimSpace(s[closeIdx+1:]), true
+	/*line derive.goal:403*/ return n, strings.TrimSpace(s[closeIdx+1:]), true
 }
 
-//line derive.goal:402
+//line derive.goal:408
 func mapKeyVal(s string) (k, v string, ok bool) {
-	/*line derive.goal:403*/ s = strings.TrimSpace(s)
-	/*line derive.goal:404*/ if !strings.HasPrefix(s, "map[") {
-		/*line derive.goal:405*/ return "", "", false
+	/*line derive.goal:409*/ s = strings.TrimSpace(s)
+	/*line derive.goal:410*/ if !strings.HasPrefix(s, "map[") {
+		/*line derive.goal:411*/ return "", "", false
 	}
-	/*line derive.goal:407*/ depth := 0
-	/*line derive.goal:408*/ for i := len("map[") - 1; i < len(s); i++ {
-		/*line derive.goal:409*/ switch s[i] {
+	/*line derive.goal:413*/ depth := 0
+	/*line derive.goal:414*/ for i := len("map[") - 1; i < len(s); i++ {
+		/*line derive.goal:415*/ switch s[i] {
 		case '[':
 			depth++
 		case ']':
 			depth--
 			if depth == 0 {
-				/*line derive.goal:415*/ return strings.TrimSpace(s[len("map["):i]), strings.TrimSpace(s[i+1:]), true
+				/*line derive.goal:421*/ return strings.TrimSpace(s[len("map["):i]), strings.TrimSpace(s[i+1:]), true
 			}
 		}
 	}
-	/*line derive.goal:419*/ return "", "", false
+	/*line derive.goal:425*/ return "", "", false
 }
 
-//line derive.goal:426
+//line derive.goal:432
 func typeName(x ast.Expr) string {
-	/*line derive.goal:427*/ switch x := x.(type) {
+	/*line derive.goal:433*/ switch x := x.(type) {
 	case nil:
 		return ""
 	case *ast.Ident:
@@ -372,12 +377,12 @@ func typeName(x ast.Expr) string {
 	case *ast.SelectorExpr:
 		base := typeName(x.X)
 		if base == "" || x.Sel == nil {
-			/*line derive.goal:437*/ return ""
+			/*line derive.goal:443*/ return ""
 		}
 		return base + "." + x.Sel.Name
 	case *ast.ArrayType:
 		if x.Len != nil {
-			/*line derive.goal:442*/ return "[" + typeName(x.Len) + "]" + typeName(x.Elt)
+			/*line derive.goal:448*/ return "[" + typeName(x.Len) + "]" + typeName(x.Elt)
 		}
 		return "[]" + typeName(x.Elt)
 	case *ast.MapType:
@@ -387,7 +392,7 @@ func typeName(x ast.Expr) string {
 	case *ast.IndexListExpr:
 		parts := make([]string, 0, len(x.Indices))
 		for _, idx := range x.Indices {
-			/*line derive.goal:452*/ parts = append(parts, typeName(idx))
+			/*line derive.goal:458*/ parts = append(parts, typeName(idx))
 		}
 		return typeName(x.X) + "[" + strings.Join(parts, ", ") + "]"
 	case *ast.BasicLit:

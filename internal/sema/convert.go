@@ -179,5 +179,10 @@ func findConvField(fields []Field, name string) (Field, bool) {
 			/*line convert.goal:248*/ return f, true
 		}
 	}
-	/*line convert.goal:251*/ return Field{}, false
+	/*line convert.goal:255*/ for _, f := range fields {
+		/*line convert.goal:256*/ if strings.EqualFold(f.Name, name) {
+			/*line convert.goal:257*/ return f, true
+		}
+	}
+	/*line convert.goal:260*/ return Field{}, false
 }

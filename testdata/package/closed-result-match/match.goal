@@ -1,0 +1,33 @@
+package closedresult
+
+// Regression (full-pipeline tier): a closed-E Result (error type is a user enum) matched
+// in STATEMENT position, whose arms USE their payload binding inside a BLOCK whose body is
+// a `return`. That arm shape emits `binding := r.Value` followed by the arm body; the body
+// must be inlined rather than wrapped in a bare `{…}`, or the generated Go re-parse for
+// source mapping (declSites → the goal parser, which drops newlines) reads
+// `binding := r.Value` + `{ return … }` as a composite literal `r.Value{ return … }` and
+// fails ("expected expression, found return"), so TranspilePackage errors at the "line
+// directives" stage. A `return` body is load-bearing here: an expression-statement body
+// (e.g. `{ f(v) }`) is a valid composite-literal element and would mask the bug. This case
+// runs through backend.TranspilePackage and is built by the go toolchain.
+
+enum ParseError {
+	Empty
+	Malformed { detail string }
+}
+
+func parse(s string) Result[string, ParseError] {
+	if s == "" {
+		return Result.Err(ParseError.Empty)
+	}
+	return Result.Ok(s)
+}
+
+func label(e ParseError) int { return 1 }
+
+func Classify(input string) int {
+	match parse(input) {
+		Result.Ok(v) => { return len(v) }
+		Result.Err(e) => { return label(e) }
+	}
+}

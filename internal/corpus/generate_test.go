@@ -33,13 +33,14 @@ func TestGenerateCounts(t *testing.T) {
 		}
 	}
 
-	if transpile != 81 {
-		t.Errorf("file-mode transpile pairs = %d, want 81", transpile)
+	if transpile != 82 {
+		t.Errorf("file-mode transpile pairs = %d, want 82", transpile)
 	}
 	// Package-mode cases reify the formerly-inline cross-file and foreign-derive
-	// package tests as on-disk fixtures.
-	if pkg != 2 {
-		t.Errorf("package-mode cases = %d, want 2", pkg)
+	// package tests as on-disk fixtures, plus the closed-result-match full-pipeline
+	// regression (a closed-E Result statement match must re-parse for source mapping).
+	if pkg != 3 {
+		t.Errorf("package-mode cases = %d, want 3", pkg)
 	}
 	if check != 71 {
 		t.Errorf("check cases = %d, want 71", check)

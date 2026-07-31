@@ -73,6 +73,14 @@
       "normalize": "gofmt"
     },
     {
+      "id": "features-03-result-examples-result_closed_match",
+      "kind": "transpile",
+      "input": "features/03-result/examples/result_closed_match.goal",
+      "expected": "features/03-result/examples/result_closed_match.go.expected",
+      "mode": "file",
+      "normalize": "gofmt"
+    },
+    {
       "id": "features-03-result-examples-result_int",
       "kind": "transpile",
       "input": "features/03-result/examples/result_int.goal",
@@ -361,16 +369,16 @@
       "normalize": "gofmt"
     },
     {
-      "id": "features-11-doctests-examples-add-doctest",
-      "kind": "doctest",
+      "id": "features-11-doctests-examples-add",
+      "kind": "transpile",
       "input": "features/11-doctests/examples/add.goal",
       "expected": "features/11-doctests/examples/add.go.expected",
       "mode": "file",
       "normalize": "gofmt"
     },
     {
-      "id": "features-11-doctests-examples-add",
-      "kind": "transpile",
+      "id": "features-11-doctests-examples-add-doctest",
+      "kind": "doctest",
       "input": "features/11-doctests/examples/add.goal",
       "expected": "features/11-doctests/examples/add.go.expected",
       "mode": "file",
@@ -1247,6 +1255,20 @@
       "expected": "testdata/option_some_copy.go.expected",
       "mode": "file",
       "normalize": "gofmt"
+    },
+    {
+      "id": "testdata-package-closed-result-match",
+      "kind": "transpile",
+      "input": "testdata/package/closed-result-match",
+      "expected": "",
+      "mode": "package",
+      "normalize": "none",
+      "package": {
+        "name": "closedresult",
+        "files": [
+          "testdata/package/closed-result-match/match.goal"
+        ]
+      }
     },
     {
       "id": "testdata-package-cross-file-demo",

@@ -1,0 +1,44 @@
+package config
+
+type Result[T, E any] interface{ isResult() }
+type Ok[T, E any] struct{ Value T }
+type Err[T, E any] struct{ Value E }
+
+func (Ok[T, E]) isResult()  {}
+func (Err[T, E]) isResult() {}
+
+type ParseError interface{ isParseError() }
+
+type ParseError_Empty struct{}
+type ParseError_Malformed struct {
+	Detail string
+}
+
+func (ParseError_Empty) isParseError()     {}
+func (ParseError_Malformed) isParseError() {}
+
+func parse(s string) Result[string, ParseError] {
+	if s == "" {
+		return Err[string, ParseError]{Value: ParseError(ParseError_Empty{})}
+	}
+	return Ok[string, ParseError]{Value: s}
+}
+
+func label(e ParseError) int {
+	return 1
+}
+
+func classify(input string) int {
+	switch r := parse(input).(type) {
+	case Ok[string, ParseError]:
+		v := r.Value
+		return len(v)
+
+	case Err[string, ParseError]:
+		e := r.Value
+		return label(e)
+
+	default:
+		panic("unreachable: non-exhaustive Result[string, ParseError] (compiler invariant violated)")
+	}
+}

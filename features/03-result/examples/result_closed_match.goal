@@ -1,0 +1,31 @@
+package config
+
+// A closed-E Result (error type is a user enum, not `error`) matched in statement
+// position lowers to a type switch over the Ok[T,E]/Err[T,E] sum. When an arm USES its
+// payload binding, the arm emits `binding := r.Value` — and a BLOCK-bodied arm must then
+// inline its statements rather than emit a bare `{…}`, or `binding := r.Value` immediately
+// followed by `{ return … }` is misparsed as a composite literal `r.Value{ return … }`
+// when the generated Go is re-parsed for source-mapping (the goal parser drops the
+// newline). A `return` body is the shape that surfaces it: an expression-statement body is
+// a valid composite-literal element and would not misparse.
+
+enum ParseError {
+	Empty
+	Malformed { detail string }
+}
+
+func parse(s string) Result[string, ParseError] {
+	if s == "" {
+		return Result.Err(ParseError.Empty)
+	}
+	return Result.Ok(s)
+}
+
+func label(e ParseError) int { return 1 }
+
+func classify(input string) int {
+	match parse(input) {
+		Result.Ok(v) => { return len(v) }
+		Result.Err(e) => { return label(e) }
+	}
+}

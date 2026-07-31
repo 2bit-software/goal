@@ -248,5 +248,14 @@ func findConvField(fields []Field, name string) (Field, bool) {
 			return f, true
 		}
 	}
+	// Case-insensitive fallback (spec feature-12): a target field is sourced from
+	// its same-named source field matched case-insensitively, so an unexported goal
+	// field (`name`) sources from a generated proto's exported field (`Name`). An
+	// exact match above always wins, keeping the in-package fold deterministic.
+	for _, f := range fields {
+		if strings.EqualFold(f.Name, name) {
+			return f, true
+		}
+	}
 	return Field{}, false
 }

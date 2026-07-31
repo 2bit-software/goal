@@ -3724,12 +3724,12 @@ func (e *emitter) closedResultMatch(m *ast.MatchExpr, pos matchPos, name string)
 	if okUse {
 		e.p(okBinding + " := " + guard + ".Value\n")
 	}
-	e.armWrap(okArm.Body, pos, name)
+	e.stmtInlineArm(okArm.Body, pos, name)
 	e.p(fmt.Sprintf("\ncase Err[%s, %s]:\n", sig.T, sig.E))
 	if errUse {
 		e.p(errBinding + " := " + guard + ".Value\n")
 	}
-	e.armWrap(errArm.Body, pos, name)
+	e.stmtInlineArm(errArm.Body, pos, name)
 	e.p(fmt.Sprintf("\ndefault:\npanic(%q)\n}", fmt.Sprintf("unreachable: non-exhaustive Result[%s, %s] (compiler invariant violated)", sig.T, sig.E)))
 }
 
@@ -3749,19 +3749,21 @@ func (e *emitter) optionMatch(m *ast.MatchExpr, pos matchPos, name string) {
 	if b := bindingName(someArm.Pattern); b != "" && usesIdent(someArm.Body, b) {
 		e.p(b + " := *" + o + "\n")
 	}
-	e.optionArm(someArm.Body, pos, name)
+	e.stmtInlineArm(someArm.Body, pos, name)
 	e.p("\n} else {\n")
-	e.optionArm(noneArm.Body, pos, name)
+	e.stmtInlineArm(noneArm.Body, pos, name)
 	e.p("\n}")
 }
 
-// optionArm emits an Option-match arm body into the if/else split. In statement position
-// a block arm's statements are inlined rather than emitted as a nested `{…}`: the emitted
-// `binding := *o` immediately followed by a bare `{…}` would be misparsed as a composite
-// literal by declSites' re-parse (the goal parser does not terminate the statement at the
-// newline before a bare block). The if/else already scopes the arm, so inlining is safe.
+// stmtInlineArm emits a match arm body into an enclosing scope (an if/else split or a
+// type-switch case). In statement position a block arm's statements are inlined rather
+// than emitted as a nested `{…}`: a preceding payload alias (`binding := *o`, or
+// `binding := guard.Value` in a closed-Result type switch) immediately followed by a
+// bare `{…}` would be misparsed as a composite literal by declSites' re-parse (the goal
+// parser drops the newline, so it does not terminate the statement before the bare
+// block). The enclosing branch already scopes the arm, so inlining is safe.
 // Value-position arms (posReturn/posVar) and non-block bodies keep armWrap's behavior.
-func (e *emitter) optionArm(body ast.Node, pos matchPos, name string) {
+func (e *emitter) stmtInlineArm(body ast.Node, pos matchPos, name string) {
 	if pos == posStmt {
 		if blk, ok := body.(*ast.BlockStmt); ok {
 			e.blockInner(blk)

@@ -3137,12 +3137,12 @@ func (e *emitter) closedResultMatch(m *ast.MatchExpr, pos matchPos, name string)
 	/*line emit.goal:3724*/ if okUse {
 		/*line emit.goal:3725*/ e.p(okBinding + " := " + guard + ".Value\n")
 	}
-	/*line emit.goal:3727*/ e.armWrap(okArm.Body, pos, name)
+	/*line emit.goal:3727*/ e.stmtInlineArm(okArm.Body, pos, name)
 	/*line emit.goal:3728*/ e.p(fmt.Sprintf("\ncase Err[%s, %s]:\n", sig.T, sig.E))
 	/*line emit.goal:3729*/ if errUse {
 		/*line emit.goal:3730*/ e.p(errBinding + " := " + guard + ".Value\n")
 	}
-	/*line emit.goal:3732*/ e.armWrap(errArm.Body, pos, name)
+	/*line emit.goal:3732*/ e.stmtInlineArm(errArm.Body, pos, name)
 	/*line emit.goal:3733*/ e.p(fmt.Sprintf("\ndefault:\npanic(%q)\n}", fmt.Sprintf("unreachable: non-exhaustive Result[%s, %s] (compiler invariant violated)", sig.T, sig.E)))
 }
 
@@ -3160,85 +3160,85 @@ func (e *emitter) optionMatch(m *ast.MatchExpr, pos matchPos, name string) {
 	/*line emit.goal:3749*/ if b := bindingName(someArm.Pattern); b != "" && usesIdent(someArm.Body, b) {
 		/*line emit.goal:3750*/ e.p(b + " := *" + o + "\n")
 	}
-	/*line emit.goal:3752*/ e.optionArm(someArm.Body, pos, name)
+	/*line emit.goal:3752*/ e.stmtInlineArm(someArm.Body, pos, name)
 	/*line emit.goal:3753*/ e.p("\n} else {\n")
-	/*line emit.goal:3754*/ e.optionArm(noneArm.Body, pos, name)
+	/*line emit.goal:3754*/ e.stmtInlineArm(noneArm.Body, pos, name)
 	/*line emit.goal:3755*/ e.p("\n}")
 }
 
-//line emit.goal:3764
-func (e *emitter) optionArm(body ast.Node, pos matchPos, name string) {
-	/*line emit.goal:3765*/ if pos == posStmt {
-		/*line emit.goal:3766*/ if blk, ok := body.(*ast.BlockStmt); ok {
-			/*line emit.goal:3767*/ e.blockInner(blk)
-			/*line emit.goal:3768*/ return
+//line emit.goal:3766
+func (e *emitter) stmtInlineArm(body ast.Node, pos matchPos, name string) {
+	/*line emit.goal:3767*/ if pos == posStmt {
+		/*line emit.goal:3768*/ if blk, ok := body.(*ast.BlockStmt); ok {
+			/*line emit.goal:3769*/ e.blockInner(blk)
+			/*line emit.goal:3770*/ return
 		}
 	}
-	/*line emit.goal:3771*/ e.armWrap(body, pos, name)
+	/*line emit.goal:3773*/ e.armWrap(body, pos, name)
 }
 
-//line emit.goal:3775
+//line emit.goal:3777
 func armByVariant(m *ast.MatchExpr, variant string) *ast.MatchArm {
-	/*line emit.goal:3776*/ for _, arm := range m.Arms {
-		/*line emit.goal:3777*/ if vp, ok := arm.Pattern.(*ast.VariantPattern); ok && vp.Variant != nil && vp.Variant.Name == variant {
-			/*line emit.goal:3778*/ return arm
+	/*line emit.goal:3778*/ for _, arm := range m.Arms {
+		/*line emit.goal:3779*/ if vp, ok := arm.Pattern.(*ast.VariantPattern); ok && vp.Variant != nil && vp.Variant.Name == variant {
+			/*line emit.goal:3780*/ return arm
 		}
 	}
-	/*line emit.goal:3781*/ return nil
+	/*line emit.goal:3783*/ return nil
 }
 
-//line emit.goal:3788
+//line emit.goal:3790
 func bindingName(p ast.Expr) string {
-	/*line emit.goal:3789*/ if vp, ok := p.(*ast.VariantPattern); ok && vp.Binding != nil && vp.Binding.Name != "_" {
-		/*line emit.goal:3790*/ return vp.Binding.Name
+	/*line emit.goal:3791*/ if vp, ok := p.(*ast.VariantPattern); ok && vp.Binding != nil && vp.Binding.Name != "_" {
+		/*line emit.goal:3792*/ return vp.Binding.Name
 	}
-	/*line emit.goal:3792*/ return ""
+	/*line emit.goal:3794*/ return ""
 }
 
-//line emit.goal:3798
+//line emit.goal:3800
 func (e *emitter) calleeMode(x ast.Expr) sema.Mode {
-	/*line emit.goal:3799*/ call, ok := x.(*ast.CallExpr)
-	/*line emit.goal:3800*/ if !ok {
-		/*line emit.goal:3801*/ return sema.Mode(sema.Mode_ModeNone{})
+	/*line emit.goal:3801*/ call, ok := x.(*ast.CallExpr)
+	/*line emit.goal:3802*/ if !ok {
+		/*line emit.goal:3803*/ return sema.Mode(sema.Mode_ModeNone{})
 	}
-	/*line emit.goal:3803*/ id, ok := call.Fun.(*ast.Ident)
-	/*line emit.goal:3804*/ if !ok || e.info == nil || e.info.FuncSignatures == nil {
-		/*line emit.goal:3805*/ return sema.Mode(sema.Mode_ModeNone{})
+	/*line emit.goal:3805*/ id, ok := call.Fun.(*ast.Ident)
+	/*line emit.goal:3806*/ if !ok || e.info == nil || e.info.FuncSignatures == nil {
+		/*line emit.goal:3807*/ return sema.Mode(sema.Mode_ModeNone{})
 	}
-	/*line emit.goal:3809*/ sig, found := e.info.FuncSignatures[id.Name]
-	/*line emit.goal:3810*/ if !found {
-		/*line emit.goal:3811*/ return sema.Mode(sema.Mode_ModeNone{})
+	/*line emit.goal:3811*/ sig, found := e.info.FuncSignatures[id.Name]
+	/*line emit.goal:3812*/ if !found {
+		/*line emit.goal:3813*/ return sema.Mode(sema.Mode_ModeNone{})
 	}
-	/*line emit.goal:3813*/ return sig.Mode
+	/*line emit.goal:3815*/ return sig.Mode
 }
 
-//line emit.goal:3818
+//line emit.goal:3820
 func (e *emitter) armBodyRenamed(body ast.Node, binding, target string) {
-	/*line emit.goal:3819*/ if binding != "" {
-		/*line emit.goal:3820*/ if e.renames == nil {
-			/*line emit.goal:3821*/ e.renames = map[string]string{}
+	/*line emit.goal:3821*/ if binding != "" {
+		/*line emit.goal:3822*/ if e.renames == nil {
+			/*line emit.goal:3823*/ e.renames = map[string]string{}
 		}
-		/*line emit.goal:3823*/ e.renames[binding] = target
-		/*line emit.goal:3824*/ defer delete(e.renames, binding)
+		/*line emit.goal:3825*/ e.renames[binding] = target
+		/*line emit.goal:3826*/ defer delete(e.renames, binding)
 	}
-	/*line emit.goal:3826*/ e.armBody(body)
+	/*line emit.goal:3828*/ e.armBody(body)
 }
 
-//line emit.goal:3833
+//line emit.goal:3835
 func (e *emitter) armBodyRenamedWrap(body ast.Node, binding, target string, pos matchPos, name string) {
-	/*line emit.goal:3834*/ if binding != "" {
-		/*line emit.goal:3835*/ if e.renames == nil {
-			/*line emit.goal:3836*/ e.renames = map[string]string{}
+	/*line emit.goal:3836*/ if binding != "" {
+		/*line emit.goal:3837*/ if e.renames == nil {
+			/*line emit.goal:3838*/ e.renames = map[string]string{}
 		}
-		/*line emit.goal:3838*/ e.renames[binding] = target
-		/*line emit.goal:3839*/ defer delete(e.renames, binding)
+		/*line emit.goal:3840*/ e.renames[binding] = target
+		/*line emit.goal:3841*/ defer delete(e.renames, binding)
 	}
-	/*line emit.goal:3841*/ e.armWrap(body, pos, name)
+	/*line emit.goal:3843*/ e.armWrap(body, pos, name)
 }
 
-//line emit.goal:3854
+//line emit.goal:3856
 func (e *emitter) armBody(n ast.Node) {
-	/*line emit.goal:3855*/ switch b := n.(type) {
+	/*line emit.goal:3857*/ switch b := n.(type) {
 	case nil:
 	case ast.Stmt:
 		e.stmt(b)
@@ -3249,27 +3249,27 @@ func (e *emitter) armBody(n ast.Node) {
 	}
 }
 
-//line emit.goal:3867
+//line emit.goal:3869
 func (e *emitter) sliceExpr(x *ast.SliceExpr) {
-	/*line emit.goal:3868*/ e.expr(x.X)
-	/*line emit.goal:3869*/ e.p("[")
-	/*line emit.goal:3870*/ if x.Low != nil {
-		/*line emit.goal:3871*/ e.expr(x.Low)
+	/*line emit.goal:3870*/ e.expr(x.X)
+	/*line emit.goal:3871*/ e.p("[")
+	/*line emit.goal:3872*/ if x.Low != nil {
+		/*line emit.goal:3873*/ e.expr(x.Low)
 	}
-	/*line emit.goal:3873*/ e.p(":")
-	/*line emit.goal:3874*/ if x.High != nil {
-		/*line emit.goal:3875*/ e.expr(x.High)
+	/*line emit.goal:3875*/ e.p(":")
+	/*line emit.goal:3876*/ if x.High != nil {
+		/*line emit.goal:3877*/ e.expr(x.High)
 	}
-	/*line emit.goal:3877*/ if x.Max != nil {
-		/*line emit.goal:3878*/ e.p(":")
-		/*line emit.goal:3879*/ e.expr(x.Max)
+	/*line emit.goal:3879*/ if x.Max != nil {
+		/*line emit.goal:3880*/ e.p(":")
+		/*line emit.goal:3881*/ e.expr(x.Max)
 	}
-	/*line emit.goal:3881*/ e.p("]")
+	/*line emit.goal:3883*/ e.p("]")
 }
 
-//line emit.goal:3884
+//line emit.goal:3886
 func (e *emitter) chanType(x *ast.ChanType) {
-	/*line emit.goal:3885*/ switch x.Dir.(type) {
+	/*line emit.goal:3887*/ switch x.Dir.(type) {
 	case ast.ChanDir_RecvOnly:
 		e.p("<-chan ")
 	case ast.ChanDir_SendOnly:
@@ -3279,25 +3279,25 @@ func (e *emitter) chanType(x *ast.ChanType) {
 	default:
 		panic("unreachable: non-exhaustive ast.ChanDir (compiler invariant violated)")
 	}
-	/*line emit.goal:3890*/ e.expr(x.Value)
+	/*line emit.goal:3892*/ e.expr(x.Value)
 }
 
-//line emit.goal:3893
+//line emit.goal:3895
 func (e *emitter) identList(ids []*ast.Ident) {
-	/*line emit.goal:3894*/ for i, id := range ids {
-		/*line emit.goal:3895*/ if i > 0 {
-			/*line emit.goal:3896*/ e.p(", ")
+	/*line emit.goal:3896*/ for i, id := range ids {
+		/*line emit.goal:3897*/ if i > 0 {
+			/*line emit.goal:3898*/ e.p(", ")
 		}
-		/*line emit.goal:3898*/ e.p(id.Name)
+		/*line emit.goal:3900*/ e.p(id.Name)
 	}
 }
 
-//line emit.goal:3902
+//line emit.goal:3904
 func (e *emitter) exprList(xs []ast.Expr) {
-	/*line emit.goal:3903*/ for i, x := range xs {
-		/*line emit.goal:3904*/ if i > 0 {
-			/*line emit.goal:3905*/ e.p(", ")
+	/*line emit.goal:3905*/ for i, x := range xs {
+		/*line emit.goal:3906*/ if i > 0 {
+			/*line emit.goal:3907*/ e.p(", ")
 		}
-		/*line emit.goal:3907*/ e.expr(x)
+		/*line emit.goal:3909*/ e.expr(x)
 	}
 }

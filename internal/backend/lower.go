@@ -437,203 +437,208 @@ func structFieldsOf(info *sema.Info, name string) ([]sema.Field, bool) {
 	/*line lower.goal:512*/ return fs, ok
 }
 
-//line lower.goal:526
+//line lower.goal:527
 func findSemaField(fields []sema.Field, name string) (sema.Field, bool) {
-	/*line lower.goal:527*/ for _, f := range fields {
-		/*line lower.goal:528*/ if f.Name == name {
-			/*line lower.goal:529*/ return f, true
+	/*line lower.goal:528*/ for _, f := range fields {
+		/*line lower.goal:529*/ if f.Name == name {
+			/*line lower.goal:530*/ return f, true
 		}
 	}
-	/*line lower.goal:532*/ return sema.Field{}, false
+	/*line lower.goal:533*/ for _, f := range fields {
+		/*line lower.goal:534*/ if strings.EqualFold(f.Name, name) {
+			/*line lower.goal:535*/ return f, true
+		}
+	}
+	/*line lower.goal:538*/ return sema.Field{}, false
 }
 
-//line lower.goal:538
+//line lower.goal:544
 func derefType(s string) string {
-	/*line lower.goal:539*/ s = strings.TrimSpace(s)
-	/*line lower.goal:540*/ if rest, ok := strings.CutPrefix(s, "*"); ok {
-		/*line lower.goal:541*/ return strings.TrimSpace(rest)
+	/*line lower.goal:545*/ s = strings.TrimSpace(s)
+	/*line lower.goal:546*/ if rest, ok := strings.CutPrefix(s, "*"); ok {
+		/*line lower.goal:547*/ return strings.TrimSpace(rest)
 	}
-	/*line lower.goal:543*/ return s
+	/*line lower.goal:549*/ return s
 }
 
-//line lower.goal:549
+//line lower.goal:555
 func ptrInner(s string) (string, bool) {
-	/*line lower.goal:550*/ s = strings.TrimSpace(s)
-	/*line lower.goal:551*/ if strings.HasPrefix(s, "*") {
-		/*line lower.goal:552*/ return strings.TrimSpace(s[1:]), true
+	/*line lower.goal:556*/ s = strings.TrimSpace(s)
+	/*line lower.goal:557*/ if strings.HasPrefix(s, "*") {
+		/*line lower.goal:558*/ return strings.TrimSpace(s[1:]), true
 	}
-	/*line lower.goal:554*/ if strings.HasPrefix(s, "Option[") && strings.HasSuffix(s, "]") {
-		/*line lower.goal:555*/ return strings.TrimSpace(s[len("Option[") : len(s)-1]), true
+	/*line lower.goal:560*/ if strings.HasPrefix(s, "Option[") && strings.HasSuffix(s, "]") {
+		/*line lower.goal:561*/ return strings.TrimSpace(s[len("Option[") : len(s)-1]), true
 	}
-	/*line lower.goal:557*/ return "", false
+	/*line lower.goal:563*/ return "", false
 }
 
-//line lower.goal:562
+//line lower.goal:568
 func arrElem(s string) (n, elem string, ok bool) {
-	/*line lower.goal:563*/ s = strings.TrimSpace(s)
-	/*line lower.goal:564*/ if !strings.HasPrefix(s, "[") || strings.HasPrefix(s, "[]") {
-		/*line lower.goal:565*/ return "", "", false
+	/*line lower.goal:569*/ s = strings.TrimSpace(s)
+	/*line lower.goal:570*/ if !strings.HasPrefix(s, "[") || strings.HasPrefix(s, "[]") {
+		/*line lower.goal:571*/ return "", "", false
 	}
-	/*line lower.goal:567*/ close := strings.IndexByte(s, ']')
-	/*line lower.goal:568*/ if close < 0 {
-		/*line lower.goal:569*/ return "", "", false
+	/*line lower.goal:573*/ close := strings.IndexByte(s, ']')
+	/*line lower.goal:574*/ if close < 0 {
+		/*line lower.goal:575*/ return "", "", false
 	}
-	/*line lower.goal:571*/ n = strings.TrimSpace(s[1:close])
-	/*line lower.goal:572*/ if n == "" {
-		/*line lower.goal:573*/ return "", "", false
+	/*line lower.goal:577*/ n = strings.TrimSpace(s[1:close])
+	/*line lower.goal:578*/ if n == "" {
+		/*line lower.goal:579*/ return "", "", false
 	}
-	/*line lower.goal:575*/ return n, strings.TrimSpace(s[close+1:]), true
+	/*line lower.goal:581*/ return n, strings.TrimSpace(s[close+1:]), true
 }
 
-//line lower.goal:580
+//line lower.goal:586
 func mapKV(s string) (k, v string, ok bool) {
-	/*line lower.goal:581*/ s = strings.TrimSpace(s)
-	/*line lower.goal:582*/ if !strings.HasPrefix(s, "map[") {
-		/*line lower.goal:583*/ return "", "", false
+	/*line lower.goal:587*/ s = strings.TrimSpace(s)
+	/*line lower.goal:588*/ if !strings.HasPrefix(s, "map[") {
+		/*line lower.goal:589*/ return "", "", false
 	}
-	/*line lower.goal:585*/ depth := 0
-	/*line lower.goal:586*/ for i := len("map[") - 1; i < len(s); i++ {
-		/*line lower.goal:587*/ switch s[i] {
+	/*line lower.goal:591*/ depth := 0
+	/*line lower.goal:592*/ for i := len("map[") - 1; i < len(s); i++ {
+		/*line lower.goal:593*/ switch s[i] {
 		case '[':
 			depth++
 		case ']':
 			depth--
 			if depth == 0 {
-				/*line lower.goal:593*/ return strings.TrimSpace(s[len("map["):i]), strings.TrimSpace(s[i+1:]), true
+				/*line lower.goal:599*/ return strings.TrimSpace(s[len("map["):i]), strings.TrimSpace(s[i+1:]), true
 			}
 		}
 	}
-	/*line lower.goal:597*/ return "", "", false
+	/*line lower.goal:603*/ return "", "", false
 }
 
-//line lower.goal:603
+//line lower.goal:609
 func elemConv(a, b string, reg map[[2]string]sema.ConvEntry) (func(string) string, error) {
-	/*line lower.goal:604*/ a, b = strings.TrimSpace(a), strings.TrimSpace(b)
-	/*line lower.goal:605*/ if a == b {
-		/*line lower.goal:606*/ return func(x string) string {
-			/*line lower.goal:606*/ return x
+	/*line lower.goal:610*/ a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	/*line lower.goal:611*/ if a == b {
+		/*line lower.goal:612*/ return func(x string) string {
+			/*line lower.goal:612*/ return x
 		}, nil
 	}
-	/*line lower.goal:608*/ if e, ok := reg[[2]string{a, b}]; ok && !e.Fallible {
-		/*line lower.goal:609*/ return func(x string) string {
-			/*line lower.goal:609*/ return e.Name + "(" + x + ")"
+	/*line lower.goal:614*/ if e, ok := reg[[2]string{a, b}]; ok && !e.Fallible {
+		/*line lower.goal:615*/ return func(x string) string {
+			/*line lower.goal:615*/ return e.Name + "(" + x + ")"
 		}, nil
 	}
-	/*line lower.goal:611*/ return nil, fmt.Errorf("no total element conversion %s -> %s for container recursion", a, b)
+	/*line lower.goal:617*/ return nil, fmt.Errorf("no total element conversion %s -> %s for container recursion", a, b)
 }
 
-//line lower.goal:617
+//line lower.goal:623
 func deriveTarget(fl *ast.FieldList) (tgt string, fallible bool, ok bool) {
-	/*line lower.goal:618*/ if fl == nil || len(fl.List) == 0 {
-		/*line lower.goal:619*/ return "", false, false
-	}
-	/*line lower.goal:623*/ tgt = typeExprString(fl.List[0].Type)
-	/*line lower.goal:624*/ if tgt == "" {
+	/*line lower.goal:624*/ if fl == nil || len(fl.List) == 0 {
 		/*line lower.goal:625*/ return "", false, false
 	}
-	/*line lower.goal:628*/ count := 0
-	/*line lower.goal:629*/ for _, f := range fl.List {
-		/*line lower.goal:630*/ if n := len(f.Names); n > 0 {
-			/*line lower.goal:631*/ count += n
+	/*line lower.goal:629*/ tgt = typeExprString(fl.List[0].Type)
+	/*line lower.goal:630*/ if tgt == "" {
+		/*line lower.goal:631*/ return "", false, false
+	}
+	/*line lower.goal:634*/ count := 0
+	/*line lower.goal:635*/ for _, f := range fl.List {
+		/*line lower.goal:636*/ if n := len(f.Names); n > 0 {
+			/*line lower.goal:637*/ count += n
 		} else {
-			/*line lower.goal:633*/ count++
+			/*line lower.goal:639*/ count++
 		}
 	}
-	/*line lower.goal:636*/ return tgt, count > 1, true
+	/*line lower.goal:642*/ return tgt, count > 1, true
 }
 
-//line lower.goal:643
+//line lower.goal:649
 func typeExprString(x ast.Expr) string {
-	/*line lower.goal:646*/ if x == nil {
-		/*line lower.goal:647*/ return ""
+	/*line lower.goal:652*/ if x == nil {
+		/*line lower.goal:653*/ return ""
 	}
-	/*line lower.goal:649*/ switch v1 := x.(type) {
+	/*line lower.goal:655*/ switch v1 := x.(type) {
 	case *ast.Ident:
 		{
-			/*line lower.goal:651*/ return v1.Name
+			/*line lower.goal:657*/ return v1.Name
 		}
 	case *ast.StarExpr:
 		{
-			/*line lower.goal:654*/ return "*" + typeExprString(v1.X)
+			/*line lower.goal:660*/ return "*" + typeExprString(v1.X)
 		}
 	case *ast.SelectorExpr:
 		{
-			/*line lower.goal:657*/ base := typeExprString(v1.X)
-			/*line lower.goal:658*/ if base == "" || v1.Sel == nil {
-				/*line lower.goal:659*/ return ""
+			/*line lower.goal:663*/ base := typeExprString(v1.X)
+			/*line lower.goal:664*/ if base == "" || v1.Sel == nil {
+				/*line lower.goal:665*/ return ""
 			}
-			/*line lower.goal:661*/ return base + "." + v1.Sel.Name
+			/*line lower.goal:667*/ return base + "." + v1.Sel.Name
 		}
 	case *ast.ArrayType:
 		{
-			/*line lower.goal:664*/ if v1.Len != nil {
-				/*line lower.goal:665*/ return "[" + typeExprString(v1.Len) + "]" + typeExprString(v1.Elt)
+			/*line lower.goal:670*/ if v1.Len != nil {
+				/*line lower.goal:671*/ return "[" + typeExprString(v1.Len) + "]" + typeExprString(v1.Elt)
 			}
-			/*line lower.goal:667*/ return "[]" + typeExprString(v1.Elt)
+			/*line lower.goal:673*/ return "[]" + typeExprString(v1.Elt)
 		}
 	case *ast.MapType:
 		{
-			/*line lower.goal:670*/ return "map[" + typeExprString(v1.Key) + "]" + typeExprString(v1.Value)
+			/*line lower.goal:676*/ return "map[" + typeExprString(v1.Key) + "]" + typeExprString(v1.Value)
 		}
 	case *ast.IndexExpr:
 		{
-			/*line lower.goal:673*/ return typeExprString(v1.X) + "[" + typeExprString(v1.Index) + "]"
+			/*line lower.goal:679*/ return typeExprString(v1.X) + "[" + typeExprString(v1.Index) + "]"
 		}
 	case *ast.IndexListExpr:
 		{
-			/*line lower.goal:676*/ parts := make([]string, 0, len(v1.Indices))
-			/*line lower.goal:677*/ for _, idx := range v1.Indices {
-				/*line lower.goal:678*/ parts = append(parts, typeExprString(idx))
+			/*line lower.goal:682*/ parts := make([]string, 0, len(v1.Indices))
+			/*line lower.goal:683*/ for _, idx := range v1.Indices {
+				/*line lower.goal:684*/ parts = append(parts, typeExprString(idx))
 			}
-			/*line lower.goal:680*/ return typeExprString(v1.X) + "[" + strings.Join(parts, ", ") + "]"
+			/*line lower.goal:686*/ return typeExprString(v1.X) + "[" + strings.Join(parts, ", ") + "]"
 		}
 	case *ast.BasicLit:
 		{
-			/*line lower.goal:683*/ return v1.Value
+			/*line lower.goal:689*/ return v1.Value
 		}
 	default:
 		{
-			/*line lower.goal:686*/ return ""
+			/*line lower.goal:692*/ return ""
 		}
 	}
 }
 
-//line lower.goal:698
+//line lower.goal:704
 func pointerReceiverSet(f *ast.File) map[string]bool {
-	/*line lower.goal:699*/ set := map[string]bool{}
-	/*line lower.goal:700*/ if f == nil {
-		/*line lower.goal:701*/ return set
+	/*line lower.goal:705*/ set := map[string]bool{}
+	/*line lower.goal:706*/ if f == nil {
+		/*line lower.goal:707*/ return set
 	}
-	/*line lower.goal:703*/ for _, d := range f.Decls {
-		/*line lower.goal:704*/ fd, ok := d.(*ast.FuncDecl)
-		/*line lower.goal:705*/ if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 {
-			/*line lower.goal:706*/ continue
+	/*line lower.goal:709*/ for _, d := range f.Decls {
+		/*line lower.goal:710*/ fd, ok := d.(*ast.FuncDecl)
+		/*line lower.goal:711*/ if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 {
+			/*line lower.goal:712*/ continue
 		}
-		/*line lower.goal:708*/ if star, ok := fd.Recv.List[0].Type.(*ast.StarExpr); ok {
-			/*line lower.goal:709*/ if id, ok := star.X.(*ast.Ident); ok {
-				/*line lower.goal:710*/ set[id.Name] = true
+		/*line lower.goal:714*/ if star, ok := fd.Recv.List[0].Type.(*ast.StarExpr); ok {
+			/*line lower.goal:715*/ if id, ok := star.X.(*ast.Ident); ok {
+				/*line lower.goal:716*/ set[id.Name] = true
 			}
 		}
 	}
-	/*line lower.goal:714*/ return set
+	/*line lower.goal:720*/ return set
 }
 
-//line lower.goal:724
+//line lower.goal:730
 func buildEnumMethods(f *ast.File, info *sema.Info) map[string][]*ast.FuncDecl {
-	/*line lower.goal:725*/ out := map[string][]*ast.FuncDecl{}
-	/*line lower.goal:726*/ if f == nil {
-		/*line lower.goal:727*/ return out
+	/*line lower.goal:731*/ out := map[string][]*ast.FuncDecl{}
+	/*line lower.goal:732*/ if f == nil {
+		/*line lower.goal:733*/ return out
 	}
-	/*line lower.goal:729*/ for _, d := range f.Decls {
-		/*line lower.goal:730*/ fd, ok := d.(*ast.FuncDecl)
-		/*line lower.goal:731*/ if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 {
-			/*line lower.goal:732*/ continue
+	/*line lower.goal:735*/ for _, d := range f.Decls {
+		/*line lower.goal:736*/ fd, ok := d.(*ast.FuncDecl)
+		/*line lower.goal:737*/ if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 {
+			/*line lower.goal:738*/ continue
 		}
-		/*line lower.goal:734*/ base := recvBaseType(fd.Recv.List[0].Type)
-		/*line lower.goal:735*/ if base == "" || enumOf(info, base) == nil {
-			/*line lower.goal:736*/ continue
+		/*line lower.goal:740*/ base := recvBaseType(fd.Recv.List[0].Type)
+		/*line lower.goal:741*/ if base == "" || enumOf(info, base) == nil {
+			/*line lower.goal:742*/ continue
 		}
-		/*line lower.goal:738*/ out[base] = append(out[base], fd)
+		/*line lower.goal:744*/ out[base] = append(out[base], fd)
 	}
-	/*line lower.goal:740*/ return out
+	/*line lower.goal:746*/ return out
 }

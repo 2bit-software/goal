@@ -348,12 +348,18 @@ func deriveOverridesOf(body *ast.BlockStmt) []deriveOverride {
 	return nil
 }
 
-// findFieldFold returns the source field whose name matches name exactly
-// (case-sensitive), so a target field is sourced only from its same-named source
-// field. Mirrors the backend's findSemaField.
+// findFieldFold returns the source field a target field named name is sourced
+// from: an exact same-name match first, then the spec's case-insensitive fold
+// (feature-12) so an unexported goal field (`name`) sources from a generated
+// proto's exported field (`Name`). Mirrors the backend's findSemaField.
 func findFieldFold(fields []sema.Field, name string) (sema.Field, bool) {
 	for _, f := range fields {
 		if f.Name == name {
+			return f, true
+		}
+	}
+	for _, f := range fields {
+		if strings.EqualFold(f.Name, name) {
 			return f, true
 		}
 	}
