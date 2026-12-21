@@ -50,29 +50,33 @@ func captureVarTypes(info *types.Info, typesPkg *types.Package) map[string]strin
 		/*line matchprobe.goal:70*/ if obj == nil || !strings.HasPrefix(id.Name, "__goalmatch_") {
 			/*line matchprobe.goal:71*/ continue
 		}
-		/*line matchprobe.goal:73*/ if v, ok := obj.(*types.Var); ok {
-			/*line matchprobe.goal:74*/ out[id.Name] = types.TypeString(v.Type(), qualifier)
+		/*line matchprobe.goal:73*/ v, ok := obj.(*types.Var)
+		/*line matchprobe.goal:74*/ if !ok {
+			/*line matchprobe.goal:75*/ continue
+		}
+		/*line matchprobe.goal:79*/ if typ := types.TypeString(v.Type(), qualifier); !strings.Contains(typ, "invalid type") {
+			/*line matchprobe.goal:80*/ out[id.Name] = typ
 		}
 	}
-	/*line matchprobe.goal:77*/ return out
+	/*line matchprobe.goal:83*/ return out
 }
 
-//line matchprobe.goal:83
+//line matchprobe.goal:89
 func agreedCaptureType(capTypes map[string]string, prefix string) (string, bool) {
-	/*line matchprobe.goal:84*/ agreed := ""
-	/*line matchprobe.goal:85*/ found := false
-	/*line matchprobe.goal:86*/ for name, typ := range capTypes {
-		/*line matchprobe.goal:87*/ if !strings.HasPrefix(name, prefix) {
-			/*line matchprobe.goal:88*/ continue
+	/*line matchprobe.goal:90*/ agreed := ""
+	/*line matchprobe.goal:91*/ found := false
+	/*line matchprobe.goal:92*/ for name, typ := range capTypes {
+		/*line matchprobe.goal:93*/ if !strings.HasPrefix(name, prefix) {
+			/*line matchprobe.goal:94*/ continue
 		}
-		/*line matchprobe.goal:90*/ if typ == "" {
-			/*line matchprobe.goal:91*/ return "", false
+		/*line matchprobe.goal:96*/ if typ == "" {
+			/*line matchprobe.goal:97*/ return "", false
 		}
-		/*line matchprobe.goal:93*/ if !found {
-			/*line matchprobe.goal:94*/ agreed, found = typ, true
+		/*line matchprobe.goal:99*/ if !found {
+			/*line matchprobe.goal:100*/ agreed, found = typ, true
 		} else if agreed != typ {
-			/*line matchprobe.goal:96*/ return "", false
+			/*line matchprobe.goal:102*/ return "", false
 		}
 	}
-	/*line matchprobe.goal:99*/ return agreed, found
+	/*line matchprobe.goal:105*/ return agreed, found
 }

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("package e\nenum ParseError{Empty y{y g}}type g struct{w g}func parse(s g)(t g){match parse(t){Result.Ok(cfg)=>n(cfg)t.Err(e)=>t(e)}r")

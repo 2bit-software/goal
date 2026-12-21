@@ -64,31 +64,38 @@ func zeroVarOf(typ string, pos token.Pos, info *Info) **zeroVar {
 
 //line zeroread.goal:73
 func enumFields(typ string, info *Info) map[string]string {
-	/*line zeroread.goal:74*/ out := map[string]string{}
-	/*line zeroread.goal:75*/ key := NamedTypeKey(typ)
-	/*line zeroread.goal:76*/ if info.TypeDecls[key] != "struct" || strings.HasPrefix(strings.TrimSpace(typ), "*") {
-		/*line zeroread.goal:77*/ return out
+	/*line zeroread.goal:74*/ return enumFieldsOnPath(typ, info, map[string]bool{})
+}
+
+//line zeroread.goal:81
+func enumFieldsOnPath(typ string, info *Info, path map[string]bool) map[string]string {
+	/*line zeroread.goal:82*/ out := map[string]string{}
+	/*line zeroread.goal:83*/ key := NamedTypeKey(typ)
+	/*line zeroread.goal:84*/ if path[key] || info.TypeDecls[key] != "struct" || strings.HasPrefix(strings.TrimSpace(typ), "*") {
+		/*line zeroread.goal:85*/ return out
 	}
-	/*line zeroread.goal:79*/ fields, ok := info.Structs[key]
-	/*line zeroread.goal:80*/ if !ok {
-		/*line zeroread.goal:81*/ fields = info.GoalStructs[key]
+	/*line zeroread.goal:87*/ path[key] = true
+	/*line zeroread.goal:88*/ defer delete(path, key)
+	/*line zeroread.goal:89*/ fields, ok := info.Structs[key]
+	/*line zeroread.goal:90*/ if !ok {
+		/*line zeroread.goal:91*/ fields = info.GoalStructs[key]
 	}
-	/*line zeroread.goal:83*/ for _, f := range fields {
-		/*line zeroread.goal:84*/ if en := enumNamed(f.Type, info); en != nil {
-			/*line zeroread.goal:85*/ out[f.Name] = en.Name
-			/*line zeroread.goal:86*/ continue
+	/*line zeroread.goal:93*/ for _, f := range fields {
+		/*line zeroread.goal:94*/ if en := enumNamed(f.Type, info); en != nil {
+			/*line zeroread.goal:95*/ out[f.Name] = en.Name
+			/*line zeroread.goal:96*/ continue
 		}
-		/*line zeroread.goal:88*/ if inner := enumFields(f.Type, info); len(inner) > 0 && NamedTypeKey(f.Type) != key {
-			/*line zeroread.goal:89*/ for _, en := range inner {
-				/*line zeroread.goal:90*/ out[f.Name] = en
-				/*line zeroread.goal:91*/ break
+		/*line zeroread.goal:98*/ if inner := enumFieldsOnPath(f.Type, info, path); len(inner) > 0 {
+			/*line zeroread.goal:99*/ for _, en := range inner {
+				/*line zeroread.goal:100*/ out[f.Name] = en
+				/*line zeroread.goal:101*/ break
 			}
 		}
 	}
-	/*line zeroread.goal:95*/ return out
+	/*line zeroread.goal:105*/ return out
 }
 
-//line zeroread.goal:99
+//line zeroread.goal:109
 type zeroReads struct {
 	info     *Info
 	vars     map[string]*zeroVar
@@ -101,21 +108,21 @@ type zeroReads struct {
 	decls    map[*ast.Ident]bool
 }
 
-//line zeroread.goal:111
+//line zeroread.goal:121
 func zeroReadsIn(ft *ast.FuncType, body *ast.BlockStmt, info *Info) []Diagnostic {
-	/*line zeroread.goal:112*/ if body == nil {
-		/*line zeroread.goal:113*/ return nil
+	/*line zeroread.goal:122*/ if body == nil {
+		/*line zeroread.goal:123*/ return nil
 	}
-	/*line zeroread.goal:115*/ z := &zeroReads{info: info, vars: map[string]*zeroVar{}, diags: nil, errLast: false, named: nil, assigned: map[*ast.Ident]bool{}, fields: map[*ast.Ident]string{}, decls: map[*ast.Ident]bool{}, inLit: 0}
-	/*line zeroread.goal:126*/ results := resultTypes(ft)
-	/*line zeroread.goal:127*/ z.errLast = len(results) > 0 && results[len(results)-1] == "error"
-	/*line zeroread.goal:128*/ if ft != nil && ft.Results != nil {
-		/*line zeroread.goal:129*/ for _, f := range ft.Results.List {
-			/*line zeroread.goal:130*/ for _, n := range f.Names {
-				/*line zeroread.goal:131*/ z.named = append(z.named, n.Name)
-				/*line zeroread.goal:132*/ if o := zeroVarOf(typeString(f.Type), n.Pos(), info); o != nil {
+	/*line zeroread.goal:125*/ z := &zeroReads{info: info, vars: map[string]*zeroVar{}, diags: nil, errLast: false, named: nil, assigned: map[*ast.Ident]bool{}, fields: map[*ast.Ident]string{}, decls: map[*ast.Ident]bool{}, inLit: 0}
+	/*line zeroread.goal:136*/ results := resultTypes(ft)
+	/*line zeroread.goal:137*/ z.errLast = len(results) > 0 && results[len(results)-1] == "error"
+	/*line zeroread.goal:138*/ if ft != nil && ft.Results != nil {
+		/*line zeroread.goal:139*/ for _, f := range ft.Results.List {
+			/*line zeroread.goal:140*/ for _, n := range f.Names {
+				/*line zeroread.goal:141*/ z.named = append(z.named, n.Name)
+				/*line zeroread.goal:142*/ if o := zeroVarOf(typeString(f.Type), n.Pos(), info); o != nil {
 					v := *o
-					/*line zeroread.goal:134*/ z.vars[n.Name] = v
+					/*line zeroread.goal:144*/ z.vars[n.Name] = v
 
 				} else {
 
@@ -123,77 +130,77 @@ func zeroReadsIn(ft *ast.FuncType, body *ast.BlockStmt, info *Info) []Diagnostic
 			}
 		}
 	}
-	/*line zeroread.goal:141*/ z.markContexts(body)
-	/*line zeroread.goal:142*/ z.walk(body)
-	/*line zeroread.goal:143*/ return z.diags
+	/*line zeroread.goal:151*/ z.markContexts(body)
+	/*line zeroread.goal:152*/ z.walk(body)
+	/*line zeroread.goal:153*/ return z.diags
 }
 
-//line zeroread.goal:148
+//line zeroread.goal:158
 func (z *zeroReads) markContexts(body *ast.BlockStmt) {
-	/*line zeroread.goal:149*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
-		/*line zeroread.goal:150*/ switch v1 := n.(type) {
+	/*line zeroread.goal:159*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
+		/*line zeroread.goal:160*/ switch v1 := n.(type) {
 		case *ast.AssignStmt:
 			{
-				/*line zeroread.goal:152*/ for _, l := range v1.Lhs {
-					/*line zeroread.goal:153*/ z.markLHS(l)
+				/*line zeroread.goal:162*/ for _, l := range v1.Lhs {
+					/*line zeroread.goal:163*/ z.markLHS(l)
 				}
 			}
 		case *ast.UnaryExpr:
 			{
-				/*line zeroread.goal:157*/ if v1.Op == token.AND {
-					/*line zeroread.goal:158*/ if id, ok := v1.X.(*ast.Ident); ok {
-						/*line zeroread.goal:159*/ z.assigned[id] = true
+				/*line zeroread.goal:167*/ if v1.Op == token.AND {
+					/*line zeroread.goal:168*/ if id, ok := v1.X.(*ast.Ident); ok {
+						/*line zeroread.goal:169*/ z.assigned[id] = true
 					}
 				}
 			}
 		case *ast.RangeStmt:
 			{
-				/*line zeroread.goal:166*/ if v1.Tok == token.DEFINE {
-					/*line zeroread.goal:167*/ declared := []ast.Expr{v1.Key, v1.Value}
-					/*line zeroread.goal:168*/ for _, x := range declared {
-						/*line zeroread.goal:169*/ if id, ok := x.(*ast.Ident); ok {
-							/*line zeroread.goal:170*/ z.assigned[id] = true
+				/*line zeroread.goal:176*/ if v1.Tok == token.DEFINE {
+					/*line zeroread.goal:177*/ declared := []ast.Expr{v1.Key, v1.Value}
+					/*line zeroread.goal:178*/ for _, x := range declared {
+						/*line zeroread.goal:179*/ if id, ok := x.(*ast.Ident); ok {
+							/*line zeroread.goal:180*/ z.assigned[id] = true
 						}
 					}
 				}
 			}
 		case *ast.ValueSpec:
 			{
-				/*line zeroread.goal:176*/ for _, id := range v1.Names {
-					/*line zeroread.goal:177*/ z.decls[id] = true
+				/*line zeroread.goal:186*/ for _, id := range v1.Names {
+					/*line zeroread.goal:187*/ z.decls[id] = true
 				}
 			}
 		case *ast.KeyValueExpr:
 			{
-				/*line zeroread.goal:183*/ if id, ok := v1.Key.(*ast.Ident); ok {
-					/*line zeroread.goal:184*/ z.decls[id] = true
+				/*line zeroread.goal:193*/ if id, ok := v1.Key.(*ast.Ident); ok {
+					/*line zeroread.goal:194*/ z.decls[id] = true
 				}
 			}
 		case *ast.LabeledArg:
 			{
-				/*line zeroread.goal:188*/ if v1.Label != nil {
-					/*line zeroread.goal:189*/ z.decls[v1.Label] = true
+				/*line zeroread.goal:198*/ if v1.Label != nil {
+					/*line zeroread.goal:199*/ z.decls[v1.Label] = true
 				}
 			}
 		default:
 			{
 			}
 		}
-		/*line zeroread.goal:194*/ return true
+		/*line zeroread.goal:204*/ return true
 	}), body)
 }
 
-//line zeroread.goal:198
+//line zeroread.goal:208
 func (z *zeroReads) markLHS(l ast.Expr) {
-	/*line zeroread.goal:199*/ switch v1 := l.(type) {
+	/*line zeroread.goal:209*/ switch v1 := l.(type) {
 	case *ast.Ident:
 		{
-			/*line zeroread.goal:201*/ z.assigned[v1] = true
+			/*line zeroread.goal:211*/ z.assigned[v1] = true
 		}
 	case *ast.SelectorExpr:
 		{
-			/*line zeroread.goal:204*/ if id, ok := v1.X.(*ast.Ident); ok && v1.Sel != nil {
-				/*line zeroread.goal:205*/ z.fields[id] = v1.Sel.Name
+			/*line zeroread.goal:214*/ if id, ok := v1.X.(*ast.Ident); ok && v1.Sel != nil {
+				/*line zeroread.goal:215*/ z.fields[id] = v1.Sel.Name
 			}
 		}
 	default:
@@ -202,73 +209,73 @@ func (z *zeroReads) markLHS(l ast.Expr) {
 	}
 }
 
-//line zeroread.goal:214
+//line zeroread.goal:224
 func (z *zeroReads) walk(n ast.Node) {
-	/*line zeroread.goal:215*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
-		/*line zeroread.goal:216*/ switch v1 := n.(type) {
+	/*line zeroread.goal:225*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
+		/*line zeroread.goal:226*/ switch v1 := n.(type) {
 		case *ast.AssignStmt:
 			{
-				/*line zeroread.goal:218*/ for _, r := range v1.Rhs {
-					/*line zeroread.goal:219*/ z.walk(r)
+				/*line zeroread.goal:228*/ for _, r := range v1.Rhs {
+					/*line zeroread.goal:229*/ z.walk(r)
 				}
-				/*line zeroread.goal:221*/ z.declareNew(v1)
-				/*line zeroread.goal:222*/ for _, l := range v1.Lhs {
-					/*line zeroread.goal:223*/ z.walk(l)
+				/*line zeroread.goal:231*/ z.declareNew(v1)
+				/*line zeroread.goal:232*/ for _, l := range v1.Lhs {
+					/*line zeroread.goal:233*/ z.walk(l)
 				}
-				/*line zeroread.goal:225*/ return false
+				/*line zeroread.goal:235*/ return false
 			}
 		case *ast.DeclStmt:
 			{
-				/*line zeroread.goal:228*/ z.declareVars(v1)
+				/*line zeroread.goal:238*/ z.declareVars(v1)
 			}
 		case *ast.ReturnStmt:
 			{
-				/*line zeroread.goal:231*/ z.visitReturn(v1)
-				/*line zeroread.goal:232*/ return false
+				/*line zeroread.goal:241*/ z.visitReturn(v1)
+				/*line zeroread.goal:242*/ return false
 			}
 		case *ast.FuncLit:
 			{
-				/*line zeroread.goal:236*/ z.inLit++
-				/*line zeroread.goal:237*/ z.walk(v1.Body)
-				/*line zeroread.goal:238*/ z.inLit--
-				/*line zeroread.goal:239*/ return false
+				/*line zeroread.goal:246*/ z.inLit++
+				/*line zeroread.goal:247*/ z.walk(v1.Body)
+				/*line zeroread.goal:248*/ z.inLit--
+				/*line zeroread.goal:249*/ return false
 			}
 		case *ast.SelectorExpr:
 			{
-				/*line zeroread.goal:244*/ if id, ok := v1.X.(*ast.Ident); ok && v1.Sel != nil {
-					/*line zeroread.goal:245*/ z.useField(id, v1.Sel.Name)
+				/*line zeroread.goal:254*/ if id, ok := v1.X.(*ast.Ident); ok && v1.Sel != nil {
+					/*line zeroread.goal:255*/ z.useField(id, v1.Sel.Name)
 				} else {
-					/*line zeroread.goal:247*/ z.walk(v1.X)
+					/*line zeroread.goal:257*/ z.walk(v1.X)
 				}
-				/*line zeroread.goal:249*/ return false
+				/*line zeroread.goal:259*/ return false
 			}
 		case *ast.Ident:
 			{
-				/*line zeroread.goal:252*/ z.use(v1)
+				/*line zeroread.goal:262*/ z.use(v1)
 			}
 		default:
 			{
 			}
 		}
-		/*line zeroread.goal:256*/ return true
+		/*line zeroread.goal:266*/ return true
 	}), n)
 }
 
-//line zeroread.goal:261
+//line zeroread.goal:271
 func (z *zeroReads) declareVars(d *ast.DeclStmt) {
-	/*line zeroread.goal:262*/ gd, ok := d.Decl.(*ast.GenDecl)
-	/*line zeroread.goal:263*/ if !ok || gd.Tok != token.VAR {
-		/*line zeroread.goal:264*/ return
+	/*line zeroread.goal:272*/ gd, ok := d.Decl.(*ast.GenDecl)
+	/*line zeroread.goal:273*/ if !ok || gd.Tok != token.VAR {
+		/*line zeroread.goal:274*/ return
 	}
-	/*line zeroread.goal:266*/ for _, sp := range gd.Specs {
-		/*line zeroread.goal:267*/ vs, ok := sp.(*ast.ValueSpec)
-		/*line zeroread.goal:268*/ if !ok || vs.Type == nil || len(vs.Values) > 0 {
-			/*line zeroread.goal:269*/ continue
+	/*line zeroread.goal:276*/ for _, sp := range gd.Specs {
+		/*line zeroread.goal:277*/ vs, ok := sp.(*ast.ValueSpec)
+		/*line zeroread.goal:278*/ if !ok || vs.Type == nil || len(vs.Values) > 0 {
+			/*line zeroread.goal:279*/ continue
 		}
-		/*line zeroread.goal:271*/ for _, id := range vs.Names {
-			/*line zeroread.goal:272*/ if o := zeroVarOf(typeString(vs.Type), id.Pos(), z.info); o != nil {
+		/*line zeroread.goal:281*/ for _, id := range vs.Names {
+			/*line zeroread.goal:282*/ if o := zeroVarOf(typeString(vs.Type), id.Pos(), z.info); o != nil {
 				v := *o
-				/*line zeroread.goal:274*/ z.vars[id.Name] = v
+				/*line zeroread.goal:284*/ z.vars[id.Name] = v
 
 			} else {
 
@@ -277,109 +284,109 @@ func (z *zeroReads) declareVars(d *ast.DeclStmt) {
 	}
 }
 
-//line zeroread.goal:283
+//line zeroread.goal:293
 func (z *zeroReads) declareNew(a *ast.AssignStmt) {
-	/*line zeroread.goal:284*/ if a.Tok != token.DEFINE || len(a.Lhs) != 1 || len(a.Rhs) != 1 {
-		/*line zeroread.goal:285*/ return
+	/*line zeroread.goal:294*/ if a.Tok != token.DEFINE || len(a.Lhs) != 1 || len(a.Rhs) != 1 {
+		/*line zeroread.goal:295*/ return
 	}
-	/*line zeroread.goal:287*/ call, ok := a.Rhs[0].(*ast.CallExpr)
-	/*line zeroread.goal:288*/ if !ok || len(call.Args) != 1 || exprName(call.Fun) != "new" {
-		/*line zeroread.goal:289*/ return
+	/*line zeroread.goal:297*/ call, ok := a.Rhs[0].(*ast.CallExpr)
+	/*line zeroread.goal:298*/ if !ok || len(call.Args) != 1 || exprName(call.Fun) != "new" {
+		/*line zeroread.goal:299*/ return
 	}
-	/*line zeroread.goal:291*/ id, ok := a.Lhs[0].(*ast.Ident)
-	/*line zeroread.goal:292*/ if !ok {
-		/*line zeroread.goal:293*/ return
+	/*line zeroread.goal:301*/ id, ok := a.Lhs[0].(*ast.Ident)
+	/*line zeroread.goal:302*/ if !ok {
+		/*line zeroread.goal:303*/ return
 	}
-	/*line zeroread.goal:295*/ if o := zeroVarOf(typeString(call.Args[0]), id.Pos(), z.info); o != nil {
+	/*line zeroread.goal:305*/ if o := zeroVarOf(typeString(call.Args[0]), id.Pos(), z.info); o != nil {
 		v := *o
-		/*line zeroread.goal:297*/ z.vars[id.Name] = v
-		/*line zeroread.goal:298*/ z.decls[id] = true
+		/*line zeroread.goal:307*/ z.vars[id.Name] = v
+		/*line zeroread.goal:308*/ z.decls[id] = true
 
 	} else {
 
 	}
 }
 
-//line zeroread.goal:305
+//line zeroread.goal:315
 func (z *zeroReads) use(id *ast.Ident) {
-	/*line zeroread.goal:306*/ v, ok := z.vars[id.Name]
-	/*line zeroread.goal:307*/ if !ok || z.decls[id] {
-		/*line zeroread.goal:308*/ return
+	/*line zeroread.goal:316*/ v, ok := z.vars[id.Name]
+	/*line zeroread.goal:317*/ if !ok || z.decls[id] {
+		/*line zeroread.goal:318*/ return
 	}
-	/*line zeroread.goal:310*/ if z.assigned[id] {
-		/*line zeroread.goal:311*/ delete(z.vars, id.Name)
-		/*line zeroread.goal:312*/ return
-	}
-	/*line zeroread.goal:314*/ z.report(id, v)
-}
-
-//line zeroread.goal:319
-func (z *zeroReads) useField(id *ast.Ident, field string) {
-	/*line zeroread.goal:320*/ v, ok := z.vars[id.Name]
-	/*line zeroread.goal:321*/ if !ok {
+	/*line zeroread.goal:320*/ if z.assigned[id] {
+		/*line zeroread.goal:321*/ delete(z.vars, id.Name)
 		/*line zeroread.goal:322*/ return
 	}
-	/*line zeroread.goal:324*/ if z.fields[id] == field {
-		/*line zeroread.goal:325*/ delete(v.pending, field)
-		/*line zeroread.goal:326*/ if len(v.pending) == 0 && v.ofEnum == "" {
-			/*line zeroread.goal:327*/ delete(z.vars, id.Name)
-		}
-		/*line zeroread.goal:329*/ return
+	/*line zeroread.goal:324*/ z.report(id, v)
+}
+
+//line zeroread.goal:329
+func (z *zeroReads) useField(id *ast.Ident, field string) {
+	/*line zeroread.goal:330*/ v, ok := z.vars[id.Name]
+	/*line zeroread.goal:331*/ if !ok {
+		/*line zeroread.goal:332*/ return
 	}
-	/*line zeroread.goal:331*/ if _, pending := v.pending[field]; pending || v.ofEnum != "" {
-		/*line zeroread.goal:332*/ z.report(id, v)
+	/*line zeroread.goal:334*/ if z.fields[id] == field {
+		/*line zeroread.goal:335*/ delete(v.pending, field)
+		/*line zeroread.goal:336*/ if len(v.pending) == 0 && v.ofEnum == "" {
+			/*line zeroread.goal:337*/ delete(z.vars, id.Name)
+		}
+		/*line zeroread.goal:339*/ return
+	}
+	/*line zeroread.goal:341*/ if _, pending := v.pending[field]; pending || v.ofEnum != "" {
+		/*line zeroread.goal:342*/ z.report(id, v)
 	}
 }
 
-//line zeroread.goal:338
+//line zeroread.goal:348
 func (z *zeroReads) visitReturn(r *ast.ReturnStmt) {
-	/*line zeroread.goal:339*/ if z.inLit > 0 {
-		/*line zeroread.goal:340*/ for _, x := range r.Results {
-			/*line zeroread.goal:341*/ z.walk(x)
+	/*line zeroread.goal:349*/ if z.inLit > 0 {
+		/*line zeroread.goal:350*/ for _, x := range r.Results {
+			/*line zeroread.goal:351*/ z.walk(x)
 		}
-		/*line zeroread.goal:343*/ return
+		/*line zeroread.goal:353*/ return
 	}
-	/*line zeroread.goal:345*/ if len(r.Results) == 0 {
-		/*line zeroread.goal:346*/ if z.errLast {
-			/*line zeroread.goal:347*/ return
+	/*line zeroread.goal:355*/ if len(r.Results) == 0 {
+		/*line zeroread.goal:356*/ if z.errLast {
+			/*line zeroread.goal:357*/ return
 		}
-		/*line zeroread.goal:349*/ for _, name := range z.named {
-			/*line zeroread.goal:350*/ if v, ok := z.vars[name]; ok {
-				/*line zeroread.goal:351*/ z.reportAt(r.Pos(), name, v)
+		/*line zeroread.goal:359*/ for _, name := range z.named {
+			/*line zeroread.goal:360*/ if v, ok := z.vars[name]; ok {
+				/*line zeroread.goal:361*/ z.reportAt(r.Pos(), name, v)
 			}
 		}
-		/*line zeroread.goal:354*/ return
+		/*line zeroread.goal:364*/ return
 	}
-	/*line zeroread.goal:356*/ if z.errLast && len(r.Results) > 1 && !isNilIdent(r.Results[len(r.Results)-1]) {
-		/*line zeroread.goal:357*/ z.walk(r.Results[len(r.Results)-1])
-		/*line zeroread.goal:358*/ return
+	/*line zeroread.goal:366*/ if z.errLast && len(r.Results) > 1 && !isNilIdent(r.Results[len(r.Results)-1]) {
+		/*line zeroread.goal:367*/ z.walk(r.Results[len(r.Results)-1])
+		/*line zeroread.goal:368*/ return
 	}
-	/*line zeroread.goal:360*/ for _, x := range r.Results {
-		/*line zeroread.goal:361*/ z.walk(x)
+	/*line zeroread.goal:370*/ for _, x := range r.Results {
+		/*line zeroread.goal:371*/ z.walk(x)
 	}
 }
 
-//line zeroread.goal:365
+//line zeroread.goal:375
 func (z *zeroReads) report(id *ast.Ident, v *zeroVar) {
-	/*line zeroread.goal:366*/ z.reportAt(id.Pos(), id.Name, v)
+	/*line zeroread.goal:376*/ z.reportAt(id.Pos(), id.Name, v)
 }
 
-//line zeroread.goal:370
+//line zeroread.goal:380
 func (z *zeroReads) reportAt(read token.Pos, name string, v *zeroVar) {
-	/*line zeroread.goal:371*/ delete(z.vars, name)
-	/*line zeroread.goal:372*/ what := fmt.Sprintf("enum `%s`", v.ofEnum)
-	/*line zeroread.goal:373*/ if v.ofEnum == "" {
-		/*line zeroread.goal:374*/ var parts []string
-		/*line zeroread.goal:375*/ for f, en := range v.pending {
-			/*line zeroread.goal:376*/ parts = append(parts, fmt.Sprintf("`%s` (enum `%s`)", f, en))
+	/*line zeroread.goal:381*/ delete(z.vars, name)
+	/*line zeroread.goal:382*/ what := fmt.Sprintf("enum `%s`", v.ofEnum)
+	/*line zeroread.goal:383*/ if v.ofEnum == "" {
+		/*line zeroread.goal:384*/ var parts []string
+		/*line zeroread.goal:385*/ for f, en := range v.pending {
+			/*line zeroread.goal:386*/ parts = append(parts, fmt.Sprintf("`%s` (enum `%s`)", f, en))
 		}
-		/*line zeroread.goal:378*/ what = strings.Join(sortedStrings(parts), ", ")
+		/*line zeroread.goal:388*/ what = strings.Join(sortedStrings(parts), ", ")
 	}
-	/*line zeroread.goal:380*/ z.diags = append(z.diags, Diagnostic{Pos: v.pos, Severity: Severity{Variant: Severity_Error{}}, Feature: "08-no-zero-value", Code: "unsafe-zero", Message: fmt.Sprintf("`%s` of type `%s` leaves %s without a variant and is read at line %d before it is assigned — assign it first", name, v.typ, what, read.Line), Fix: nil})
+	/*line zeroread.goal:390*/ z.diags = append(z.diags, Diagnostic{Pos: v.pos, Severity: Severity{Variant: Severity_Error{}}, Feature: "08-no-zero-value", Code: "unsafe-zero", Message: fmt.Sprintf("`%s` of type `%s` leaves %s without a variant and is read at line %d before it is assigned — assign it first", name, v.typ, what, read.Line), Fix: nil})
 }
 
-//line zeroread.goal:392
+//line zeroread.goal:402
 func sortedStrings(ss []string) []string {
-	/*line zeroread.goal:393*/ sort.Strings(ss)
-	/*line zeroread.goal:394*/ return ss
+	/*line zeroread.goal:403*/ sort.Strings(ss)
+	/*line zeroread.goal:404*/ return ss
 }

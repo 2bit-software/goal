@@ -1,0 +1,2 @@
+go test fuzz v1
+string("package g\nimport\"\"type g struct{w g}func e(s g)(t g){match e(t){t.k(g)=>e()t.r(e)=>t(e)}f")

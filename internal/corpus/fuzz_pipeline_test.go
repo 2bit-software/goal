@@ -57,12 +57,13 @@ func checkPipeline(t *testing.T, src string, shared *typecheck.Importers, dir st
 	if err != nil || file.Name == nil {
 		return
 	}
-	if len(lexErrs) == 0 {
-		checkFormat(t, src)
+	if len(lexErrs) == 0 && !checkFormat(t, src) {
+		return
 	}
 	diags, err := sema.Analyze(src)
 	if err != nil {
-		t.Fatalf("source that parses failed the checker's own parse: %v", err)
+		fail(t, src, "source that parses failed the checker's own parse: %v", err)
+		return
 	}
 	if len(diags) == 0 {
 		checkLowers(t, src, file)
@@ -70,22 +71,27 @@ func checkPipeline(t *testing.T, src string, shared *typecheck.Importers, dir st
 	checkNoInternalLowering(t, src, file, shared, dir)
 }
 
-// checkFormat is oracle (b).
-func checkFormat(t *testing.T, src string) {
+// checkFormat is oracle (b). It reports whether src kept goalfmt's promise.
+func checkFormat(t *testing.T, src string) bool {
 	once, err := goalfmt.Source(src)
 	if err != nil {
-		t.Fatalf("goalfmt rejected source the parser accepts: %v", err)
+		fail(t, src, "goalfmt rejected source the parser accepts: %v", err)
+		return false
 	}
 	twice, err := goalfmt.Source(once)
 	if err != nil {
-		t.Fatalf("goalfmt output does not parse: %v\n--- formatted ---\n%s", err, once)
+		fail(t, src, "goalfmt output does not parse: %v\n--- formatted ---\n%s", err, once)
+		return false
 	}
 	if twice != once {
-		t.Fatalf("goalfmt is not idempotent\n--- once ---\n%s\n--- twice ---\n%s", once, twice)
+		fail(t, src, "goalfmt is not idempotent\n--- once ---\n%s\n--- twice ---\n%s", once, twice)
+		return false
 	}
 	if diff := tokenDiff(src, once); diff != "" {
-		t.Fatalf("goalfmt changed the token stream: %s\n--- formatted ---\n%s", diff, once)
+		fail(t, src, "goalfmt changed the token stream: %s\n--- formatted ---\n%s", diff, once)
+		return false
 	}
+	return true
 }
 
 // tokenDiff describes the first token where a and b lex differently, or "" when their
@@ -125,21 +131,23 @@ func checkLowers(t *testing.T, src string, file *goalast.File) {
 			t.Logf("known gap: %s", note)
 			return
 		}
-		t.Fatalf("checker-clean source does not lower (an ICE): %v", err)
+		fail(t, src, "checker-clean source does not lower (an ICE): %v", err)
+		return
 	}
-	checkGoSource(t, "lowered Go", out.Go)
+	checkGoSource(t, src, "lowered Go", out.Go)
 	if out.Test != "" {
-		checkGoSource(t, "doctest sidecar", out.Test)
+		checkGoSource(t, src, "doctest sidecar", out.Test)
 	}
 }
 
-// checkGoSource is oracle (d).
-func checkGoSource(t *testing.T, what, src string) {
-	if _, err := goparser.ParseFile(gotoken.NewFileSet(), "out.go", src, goparser.ParseComments); err != nil {
-		t.Fatalf("%s does not parse: %v\n--- %s ---\n%s", what, err, what, src)
+// checkGoSource is oracle (d) for goSrc, what src lowered to.
+func checkGoSource(t *testing.T, src, what, goSrc string) {
+	if _, err := goparser.ParseFile(gotoken.NewFileSet(), "out.go", goSrc, goparser.ParseComments); err != nil {
+		fail(t, src, "%s does not parse: %v\n--- %s ---\n%s", what, err, what, goSrc)
+		return
 	}
-	if _, err := format.Source([]byte(src)); err != nil {
-		t.Fatalf("%s does not survive go/format: %v\n--- %s ---\n%s", what, err, what, src)
+	if _, err := format.Source([]byte(goSrc)); err != nil {
+		fail(t, src, "%s does not survive go/format: %v\n--- %s ---\n%s", what, err, what, goSrc)
 	}
 }
 
@@ -164,8 +172,29 @@ func checkNoInternalLowering(t *testing.T, src string, file *goalast.File, share
 			t.Logf("known gap: %s", note)
 			return
 		}
-		t.Fatal(failure)
+		fail(t, src, "%s", failure)
+		return
 	}
+}
+
+// fail reports a broken promise about src. It fails t, unless GOAL_FUZZ_SURVEY names a
+// directory: then it appends the failure's first line and src to a file there (one per
+// fuzz worker process) and the run goes on, so one run lists every failing class rather
+// than stopping at the first (`GOAL_FUZZ_SURVEY=/tmp/survey task fuzz`).
+func fail(t *testing.T, src, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	dir := os.Getenv("GOAL_FUZZ_SURVEY")
+	if dir == "" {
+		t.Fatal(msg)
+	}
+	first, _, _ := strings.Cut(msg, "\n")
+	name := filepath.Join(dir, fmt.Sprintf("survey-%d.txt", os.Getpid()))
+	out, err := os.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatalf("survey: %v", err)
+	}
+	defer out.Close()
+	fmt.Fprintf(out, "%s\n\t%q\n", first, src)
 }
 
 // stdlibOnly is the fuzz run's importer: it loads standard-library packages and refuses

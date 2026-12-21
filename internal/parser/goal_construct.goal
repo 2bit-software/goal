@@ -39,6 +39,12 @@ func (p *parser) parseCallArg() ast.Expr {
 // (docs/DECISIONS.md, "Construction syntax").
 func (p *parser) makeVariantLit(fun ast.Expr, lparen token.Pos, args []ast.Expr, rparen token.Pos) *ast.VariantLit {
 	vl := &ast.VariantLit{Enum: nil, Variant: nil, Lparen: lparen, Args: args, Rparen: rparen}
+	for _, a := range args {
+		if _, labeled := a.(*ast.LabeledArg); !labeled {
+			p.errorf(a.Pos(), "variant construction labels every argument: write `field: value`")
+			break
+		}
+	}
 	match fun {
 		*ast.SelectorExpr(f) => {
 			vl.Enum = f.X

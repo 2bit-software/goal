@@ -1,0 +1,2 @@
+go test fuzz v1
+string("package A enum Kind{}func()A([]A){return 0,match 0{Kind.A=>A0}}")

@@ -1383,26 +1383,46 @@ func (p *parser) parseCompositeLit(typ ast.Expr) ast.Expr {
 	/*line parser.goal:1595*/ p.exprLev = prev
 	/*line parser.goal:1596*/ rb := p.expect(token.RBRACE)
 	/*line parser.goal:1597*/ cl.Rbrace = rb.Pos
-	/*line parser.goal:1598*/ return cl
+	/*line parser.goal:1598*/ p.checkSpreadKeyed(cl)
+	/*line parser.goal:1599*/ return cl
 }
 
-//line parser.goal:1603
+//line parser.goal:1605
+func (p *parser) checkSpreadKeyed(cl *ast.CompositeLit) {
+	/*line parser.goal:1606*/ spread := false
+	/*line parser.goal:1607*/ for _, el := range cl.Elts {
+		/*line parser.goal:1608*/ _, isSpread := el.(*ast.SpreadElement)
+		/*line parser.goal:1609*/ spread = spread || isSpread
+	}
+	/*line parser.goal:1611*/ if !spread {
+		/*line parser.goal:1612*/ return
+	}
+	/*line parser.goal:1614*/ for _, el := range cl.Elts {
+		/*line parser.goal:1615*/ _, isSpread := el.(*ast.SpreadElement)
+		/*line parser.goal:1616*/ if _, keyed := el.(*ast.KeyValueExpr); !keyed && !isSpread {
+			/*line parser.goal:1617*/ p.errorf(el.Pos(), "a literal with a `...` spread names its other fields: write `Field: value`")
+			/*line parser.goal:1618*/ return
+		}
+	}
+}
+
+//line parser.goal:1625
 func (p *parser) parseElement() ast.Expr {
-	/*line parser.goal:1604*/ if p.at(token.ELLIPSIS) {
-		/*line parser.goal:1605*/ return p.parseSpreadElement()
+	/*line parser.goal:1626*/ if p.at(token.ELLIPSIS) {
+		/*line parser.goal:1627*/ return p.parseSpreadElement()
 	}
-	/*line parser.goal:1607*/ x := p.parseElementValue()
-	/*line parser.goal:1608*/ if p.at(token.COLON) {
-		/*line parser.goal:1609*/ colon := p.advance()
-		/*line parser.goal:1610*/ return &ast.KeyValueExpr{Key: x, Colon: colon.Pos, Value: p.parseElementValue()}
+	/*line parser.goal:1629*/ x := p.parseElementValue()
+	/*line parser.goal:1630*/ if p.at(token.COLON) {
+		/*line parser.goal:1631*/ colon := p.advance()
+		/*line parser.goal:1632*/ return &ast.KeyValueExpr{Key: x, Colon: colon.Pos, Value: p.parseElementValue()}
 	}
-	/*line parser.goal:1612*/ return x
+	/*line parser.goal:1634*/ return x
 }
 
-//line parser.goal:1617
+//line parser.goal:1639
 func (p *parser) parseElementValue() ast.Expr {
-	/*line parser.goal:1618*/ if p.at(token.LBRACE) {
-		/*line parser.goal:1619*/ return p.parseCompositeLit(nil)
+	/*line parser.goal:1640*/ if p.at(token.LBRACE) {
+		/*line parser.goal:1641*/ return p.parseCompositeLit(nil)
 	}
-	/*line parser.goal:1621*/ return p.parseExpr()
+	/*line parser.goal:1643*/ return p.parseExpr()
 }

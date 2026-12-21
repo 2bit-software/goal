@@ -71,11 +71,21 @@ func zeroVarOf(typ string, pos token.Pos, info *Info) Option[*zeroVar] {
 // enumFields maps each field of struct typ whose zero holds an unset enum — an enum
 // field, or a nested struct holding one — to that enum's name.
 func enumFields(typ string, info *Info) map[string]string {
+	return enumFieldsOnPath(typ, info, map[string]bool{})
+}
+
+// enumFieldsOnPath is enumFields for a struct reached through the structs in path. A
+// struct already on the path holds itself (`type g struct{ w g }`, directly or through
+// another struct) — an invalid recursive type go/types reports — so the walk stops there
+// instead of recursing until the stack overflows.
+func enumFieldsOnPath(typ string, info *Info, path map[string]bool) map[string]string {
 	out := map[string]string{}
 	key := NamedTypeKey(typ)
-	if info.TypeDecls[key] != "struct" || strings.HasPrefix(strings.TrimSpace(typ), "*") {
+	if path[key] || info.TypeDecls[key] != "struct" || strings.HasPrefix(strings.TrimSpace(typ), "*") {
 		return out
 	}
+	path[key] = true
+	defer delete(path, key)
 	fields, ok := info.Structs[key]
 	if !ok {
 		fields = info.GoalStructs[key]
@@ -85,7 +95,7 @@ func enumFields(typ string, info *Info) map[string]string {
 			out[f.Name] = en.Name
 			continue
 		}
-		if inner := enumFields(f.Type, info); len(inner) > 0 && NamedTypeKey(f.Type) != key {
+		if inner := enumFieldsOnPath(f.Type, info, path); len(inner) > 0 {
 			for _, en := range inner {
 				out[f.Name] = en
 				break

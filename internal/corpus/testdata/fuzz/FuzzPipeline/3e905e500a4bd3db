@@ -1,0 +1,2 @@
+go test fuzz v1
+string("package A type User struct{A *A000000000000000000}func A(){User{0,A000,...defaults}}")

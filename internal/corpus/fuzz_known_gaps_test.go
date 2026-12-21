@@ -8,21 +8,23 @@ import (
 
 // knownGap is an oracle failure FuzzPipeline found and that is recorded but not yet
 // fixed: each is a compiler bug with a saved input under testdata/fuzz/FuzzPipeline. A
-// failure falls in it when its message holds substr (when set) and its source has shape
-// (when set). Recording it keeps the fuzzer from rediscovering a known bug while every
-// other failure still fails the target; fixing it means deleting the entry.
+// failure falls in it when its message holds every one of symptoms and, when shape is
+// set, its source has that shape. Recording it keeps the fuzzer from rediscovering a
+// known bug while every other failure still fails the target; fixing it means deleting
+// the entry.
 type knownGap struct {
-	substr string
-	shape  func(*goalast.File) bool
-	note   string
+	symptoms []string
+	shape    func(*goalast.File) bool
+	note     string
 }
 
-// knownGaps are the open gaps, each a checker that accepts source the backend cannot
-// lower (or lowers to broken Go). Fixing one belongs in the checker, which must report
-// or defer the construct with a located diagnostic.
+// knownGaps are the open gaps. Most are the checker accepting source the backend cannot
+// lower: closing one belongs in the checker, which must report or defer the construct
+// with a located diagnostic. A few are the backend emitting Go that does not parse where
+// it should refuse.
 var knownGaps = []knownGap{
 	{
-		substr: "is not sourced from",
+		symptoms: []string{"is not sourced from"},
 		note: "a `derive func` overriding a field in only some of its returns: sema unions " +
 			"overrides across every return (2d36163) while the backend lowers each `...derive` " +
 			"return on its own and refuses the one lacking it, so " +
@@ -30,7 +32,22 @@ var knownGaps = []knownGap{
 			"does not lower; which side is right is a language decision",
 	},
 	{
-		substr: "unsupported variant construction (enum not resolved)",
+		symptoms: []string{"`...derive` at"},
+		note: "sema checks a `derive func` declaration but not an inline `...derive(src)` " +
+			"spread, so a spread outside a return, onto an undeclared target struct, from a " +
+			"source that is not a parameter, or leaving a field unsourced or unconvertible is " +
+			"checker-clean and the backend refuses it",
+	},
+	{
+		symptoms: []string{"needs a single named source parameter"},
+		note:     derivePlanGap,
+	},
+	{
+		symptoms: []string{"cannot determine target type from result list"},
+		note:     derivePlanGap,
+	},
+	{
+		symptoms: []string{"unsupported variant construction (enum not resolved)"},
 		note: "a payload variant construction whose enum the file does not declare " +
 			"(`Foo.V(a: 0)` with no enum Foo: an undeclared name, or a sibling-file or foreign " +
 			"enum) is checker-clean, since sema skips unknown qualifiers on purpose, but the " +
@@ -38,35 +55,53 @@ var knownGaps = []knownGap{
 			"an unlocated [depth-transpile]",
 	},
 	{
-		substr: "`...defaults` for unknown struct type",
-		note: "a `...defaults` literal of a type the package does not declare as a struct " +
-			"(`A{...defaults}` with no `type A struct`) is checker-clean, since the " +
-			"unsafe-default check skips a type it cannot resolve, but the backend refuses it",
+		symptoms: []string{"`...defaults` for unknown struct type"},
+		note:     defaultsGap,
 	},
 	{
-		substr: "is only supported in a return",
-		note: "an inline `...derive(src)` spread outside a return statement (`x := T{...derive(s)}`) " +
-			"is checker-clean, but the backend lowers the inline spread only in a return",
+		symptoms: []string{"the fields of a struct from a plain-Go package"},
+		note:     defaultsGap,
 	},
 	{
-		substr: "unsupported statement-position match on",
+		symptoms: []string{"unsupported statement-position match on"},
 		note: "a statement-position `match` whose arms name no enum, Result or Option " +
 			"(`match x {}`, or `_` arms only): sema's exhaustiveness check returns early when no " +
 			"arm is enum-qualified, so it is checker-clean, but the backend lowers only " +
 			"Result/Option and enum matches",
 	},
 	{
-		substr: "is not hoistable",
+		symptoms: []string{"is not hoistable"},
 		note: "a `match` used as an operand inside a larger expression (`!match x {…}`) is " +
 			"checker-clean, but the backend lowers a value-position match only where it can " +
 			"hoist it to a statement of its own, and asks the author to bind it to a variable " +
 			"first; the checker should report that position with a located Error",
 	},
-	{substr: "doctest sidecar parse", note: doctestGap},
-	{substr: "generated test did not parse", note: doctestGap},
 	{
-		substr: "`?`",
-		shape:  hasNestedQuestion,
+		symptoms: []string{"needs an inferable result type"},
+		note: "a value-position `match` whose arms are not all one enum, string or bool has no " +
+			"result type the backend can infer, and the backend asks for an annotation; the " +
+			"checker accepts it silently",
+	},
+	{
+		symptoms: []string{"did not parse"},
+		shape:    hasStatementArmInValueMatch,
+		note: "a value-position `match` (`return match …`, `x := match …`) whose arm body is a " +
+			"statement or block (`=> return`, `=> { … }`) is checker-clean, and the backend, " +
+			"rather than refusing, lowers it to Go that does not parse (`return return`)",
+	},
+	{
+		symptoms: []string{"did not parse"},
+		shape:    hasVariantAsType,
+		note: "an enum variant written where a type belongs (`x.(Enum.V)`, a field or var of " +
+			"type `Enum.V`) is the author's error, but the emitter rewrites the variant reference " +
+			"into its construction even in type position, so the lowered Go does not parse " +
+			"instead of reporting a located type error",
+	},
+	{symptoms: []string{"doctest sidecar parse"}, note: doctestGap},
+	{symptoms: []string{"generated test did not parse"}, note: doctestGap},
+	{
+		symptoms: []string{"`?`"},
+		shape:    hasNestedQuestion,
 		note: "sema's `?` checks walk only statement-level `?` sites (collectQuestionSites: an " +
 			"expression statement or an assignment's right-hand side), so a `?` nested in an " +
 			"expression (`show(strconv.Atoi(s)?)`, `return f()?`) gets no located Error or " +
@@ -74,23 +109,29 @@ var knownGaps = []knownGap{
 			"is checker-clean, and the backend refuses it",
 	},
 	{
-		substr: "`?`",
-		shape:  hasQuestionInFuncLit,
+		symptoms: []string{"`?`"},
+		shape:    hasQuestionInFuncLit,
 		note: "sema judges a `?` inside a func literal against the enclosing function's " +
 			"signature rather than the literal's own (`func g() Result[…] { func() { f()? } }`), " +
 			"so a `?` in a closure that returns neither Result nor Option is checker-clean, and " +
 			"the backend, which scopes it correctly, refuses it",
 	},
 	{
-		substr: "[internal-lowering]",
-		shape:  hasDuplicateEnumName,
+		symptoms: []string{"`?`"},
+		shape:    hasQuestionInModFunc,
+		note: "sema's `?` checks skip `from func` and `derive func` bodies, so a `?` there that " +
+			"the function cannot propagate is checker-clean, and the backend refuses it",
+	},
+	{
+		symptoms: []string{"[internal-lowering]", "redeclared"},
+		shape:    hasDuplicateEnumName,
 		note: "sema does not reject an enum that repeats a variant name (`enum A { d d }`) or a " +
 			"variant that repeats a payload field name, so it is checker-clean and lowers to Go " +
 			"declaring the variant type or field twice, which [internal-lowering] then reports",
 	},
 	{
-		substr: "did not parse",
-		shape:  hasBadConstructorArity,
+		symptoms: []string{"did not parse"},
+		shape:    hasBadConstructorArity,
 		note: "sema does not check the arity of `Result.Ok`, `Result.Err` or `Option.Some`, so " +
 			"`Result.Ok()` is checker-clean and the backend lowers it, unchecked, to Go that " +
 			"does not parse (`Ok[T, E]{Value: }`)",
@@ -103,19 +144,123 @@ const doctestGap = "a doctest whose `>>>` expression or expected value is not a 
 	"parses doctest comments, but the backend cannot render its test sidecar, so the whole " +
 	"file fails to lower"
 
+// derivePlanGap is the note of the gap the backend's two derive-signature refusals report.
+const derivePlanGap = "sema does not check a `derive func`'s signature, so one without a " +
+	"single named source parameter (a bodyless `derive func f()`) or without a resolvable " +
+	"target result type is checker-clean, and the backend refuses it"
+
+// defaultsGap is the note of the gap the backend's two unresolvable-`...defaults` refusals
+// report.
+const defaultsGap = "a `...defaults` literal of a type the package does not declare as a " +
+	"struct (`A{...defaults}` with no `type A struct`, or a selector into a plain-Go or " +
+	"unknown package) is checker-clean, since the unsafe-default check skips a type it " +
+	"cannot resolve, but the backend refuses it"
+
 // knownGapNote returns the note of the known gap failure, an oracle's message about
 // file, falls in, or "".
 func knownGapNote(failure string, file *goalast.File) string {
 	for _, g := range knownGaps {
-		if g.substr != "" && !strings.Contains(failure, g.substr) {
-			continue
+		if hasAll(failure, g.symptoms) && (g.shape == nil || g.shape(file)) {
+			return g.note
 		}
-		if g.shape != nil && !g.shape(file) {
-			continue
-		}
-		return g.note
 	}
 	return ""
+}
+
+// hasAll reports whether s contains every one of subs.
+func hasAll(s string, subs []string) bool {
+	for _, sub := range subs {
+		if !strings.Contains(s, sub) {
+			return false
+		}
+	}
+	return true
+}
+
+// hasStatementArmInValueMatch reports whether file returns or assigns a `match` with an
+// arm whose body is a statement or block rather than an expression.
+func hasStatementArmInValueMatch(file *goalast.File) bool {
+	found := false
+	goalast.Walk(visitFunc(func(n goalast.Node) {
+		var values []goalast.Expr
+		switch s := n.(type) {
+		case *goalast.ReturnStmt:
+			values = s.Results
+		case *goalast.AssignStmt:
+			values = s.Rhs
+		}
+		for _, v := range values {
+			if m, ok := v.(*goalast.MatchExpr); ok && hasStatementArm(m) {
+				found = true
+			}
+		}
+	}), file)
+	return found
+}
+
+// hasStatementArm reports whether one of m's arms has a statement or block body.
+func hasStatementArm(m *goalast.MatchExpr) bool {
+	for _, arm := range m.Arms {
+		if _, isExpr := arm.Body.(goalast.Expr); !isExpr && arm.Body != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// hasVariantAsType reports whether file writes `Enum.V`, Enum one of its enums, as a
+// type assertion's type or a field's or var's type.
+func hasVariantAsType(file *goalast.File) bool {
+	enums := map[string]bool{}
+	for _, d := range file.Decls {
+		if ed, ok := d.(*goalast.EnumDecl); ok && ed.Name != nil {
+			enums[ed.Name.Name] = true
+		}
+	}
+	isVariant := func(t goalast.Expr) bool {
+		sel, ok := t.(*goalast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		id, ok := sel.X.(*goalast.Ident)
+		return ok && enums[id.Name]
+	}
+	found := false
+	goalast.Walk(visitFunc(func(n goalast.Node) {
+		switch x := n.(type) {
+		case *goalast.TypeAssertExpr:
+			found = found || isVariant(x.Type)
+		case *goalast.Field:
+			found = found || isVariant(x.Type)
+		case *goalast.ValueSpec:
+			found = found || isVariant(x.Type)
+		}
+	}), file)
+	return found
+}
+
+// hasQuestionInModFunc reports whether a `from func` or `derive func` body in file holds
+// a `?`.
+func hasQuestionInModFunc(file *goalast.File) bool {
+	for _, d := range file.Decls {
+		fd, ok := d.(*goalast.FuncDecl)
+		if !ok || fd.Body == nil {
+			continue
+		}
+		if _, plain := fd.Mod.Variant.(goalast.FuncMod_FuncPlain); plain {
+			continue
+		}
+		found := false
+		goalast.Walk(visitFunc(func(n goalast.Node) {
+			if _, ok := n.(*goalast.UnwrapExpr); ok {
+				found = true
+			}
+		}), fd.Body)
+		if found {
+			return true
+		}
+	}
+	return false
 }
 
 // hasDuplicateEnumName reports whether an enum in file repeats a variant name, or a

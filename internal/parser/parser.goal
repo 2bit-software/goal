@@ -1595,7 +1595,29 @@ func (p *parser) parseCompositeLit(typ ast.Expr) ast.Expr {
 	p.exprLev = prev
 	rb := p.expect(token.RBRACE)
 	cl.Rbrace = rb.Pos
+	p.checkSpreadKeyed(cl)
 	return cl
+}
+
+// checkSpreadKeyed rejects a literal that pairs a `...` spread with a positional element
+// (`T{1, ...defaults}`): a spread fills the fields a keyed literal leaves unnamed, so
+// every other element must name its field.
+func (p *parser) checkSpreadKeyed(cl *ast.CompositeLit) {
+	spread := false
+	for _, el := range cl.Elts {
+		_, isSpread := el.(*ast.SpreadElement)
+		spread = spread || isSpread
+	}
+	if !spread {
+		return
+	}
+	for _, el := range cl.Elts {
+		_, isSpread := el.(*ast.SpreadElement)
+		if _, keyed := el.(*ast.KeyValueExpr); !keyed && !isSpread {
+			p.errorf(el.Pos(), "a literal with a `...` spread names its other fields: write `Field: value`")
+			return
+		}
+	}
 }
 
 // parseElement parses one composite-literal element: a spread (`...X`), a value,

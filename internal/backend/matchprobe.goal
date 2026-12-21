@@ -70,8 +70,14 @@ func captureVarTypes(info *types.Info, typesPkg *types.Package) map[string]strin
 		if obj == nil || !strings.HasPrefix(id.Name, "__goalmatch_") {
 			continue
 		}
-		if v, ok := obj.(*types.Var); ok {
-			out[id.Name] = types.TypeString(v.Type(), qualifier)
+		v, ok := obj.(*types.Var)
+		if !ok {
+			continue
+		}
+		// An arm whose type did not check renders as "invalid type", which is no Go type:
+		// leaving it out keeps the match deferred instead of emitting `var m invalid type`.
+		if typ := types.TypeString(v.Type(), qualifier); !strings.Contains(typ, "invalid type") {
+			out[id.Name] = typ
 		}
 	}
 	return out

@@ -1746,7 +1746,15 @@ func (e *emitter) selectorExpr(x *ast.SelectorExpr) {
 			return
 		}
 	}
-	e.expr(x.X)
+	// An integer literal directly before the `.` would lex as a float (`9.Ok`), so it is
+	// parenthesized: `(9).Ok`.
+	if lit, ok := x.X.(*ast.BasicLit); ok && lit.Kind == token.INT {
+		e.p("(")
+		e.expr(x.X)
+		e.p(")")
+	} else {
+		e.expr(x.X)
+	}
 	e.p(".")
 	if x.Sel != nil {
 		// A field access on any active enum match arm's payload binding (`a.since`)

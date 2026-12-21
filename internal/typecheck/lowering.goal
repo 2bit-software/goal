@@ -90,6 +90,98 @@ func loweringFault(p *Package, te types.Error, names, impls map[string]bool) boo
 	return !isBlankDecl(decl)
 }
 
+// authoredPos locates an error at pos in code the author wrote but //line cannot anchor —
+// an enum payload field's type, or a source file's package clause — at its .goal
+// position. It reports false for an error anywhere else.
+func authoredPos(p *Package, pos token.Pos) (token.Position, bool) {
+	if at, ok := packageClausePos(p, pos); ok {
+		return at, true
+	}
+	return payloadTypePos(p, pos)
+}
+
+// packageClausePos locates an error at pos in the package clause of a goal file's
+// generated Go (`package _`), which carries the author's clause verbatim but precedes
+// every //line directive, at that goal file's own clause. A shared generated file's
+// clause (the prelude's) is not the author's, so it reports false there.
+func packageClausePos(p *Package, pos token.Pos) (token.Position, bool) {
+	f := fileAt(p, pos)
+	if f == nil || f.Name == nil || pos >= f.Name.End() || p.Src == nil {
+		return token.Position{}, false
+	}
+	phys := p.Fset.File(pos).Name()
+	for i, sf := range p.Src.Files {
+		if strings.TrimSuffix(sf.Name, ".goal")+".go" != phys || i >= len(p.goalFiles) || p.goalFiles[i] == nil {
+			continue
+		}
+		at := token.Position{Filename: sf.Name, Line: 1, Column: 1}
+		if name := p.goalFiles[i].Name; name != nil {
+			at.Line, at.Column = name.Pos().Line, name.Pos().Col
+		}
+		return at, true
+	}
+	return token.Position{}, false
+}
+
+// payloadTypePos locates an error at pos inside an enum payload field's type, which the
+// author wrote but which the lowering declares in the variant's generated struct
+// (`type Status_Active struct{ Since Time }`): it returns the variant's .goal position.
+// It reports false for an error anywhere else.
+func payloadTypePos(p *Package, pos token.Pos) (token.Position, bool) {
+	f := fileAt(p, pos)
+	if f == nil {
+		return token.Position{}, false
+	}
+	gd, ok := declAt(f, pos).(*ast.GenDecl)
+	if !ok || gd.Tok != token.TYPE {
+		return token.Position{}, false
+	}
+	for _, s := range gd.Specs {
+		ts, ok := s.(*ast.TypeSpec)
+		if ok && ts.Pos() <= pos && pos < ts.End() && inFieldType(ts, pos) {
+			return variantPos(p, ts.Name.Name)
+		}
+	}
+	return token.Position{}, false
+}
+
+// inFieldType reports whether pos lies in the type of one of struct type ts's fields.
+func inFieldType(ts *ast.TypeSpec, pos token.Pos) bool {
+	st, ok := ts.Type.(*ast.StructType)
+	if !ok || st.Fields == nil {
+		return false
+	}
+	for _, fld := range st.Fields.List {
+		if fld.Type.Pos() <= pos && pos < fld.Type.End() {
+			return true
+		}
+	}
+	return false
+}
+
+// variantPos returns the .goal position of the enum variant whose generated struct is
+// named typeName (`<Enum>_<Variant>`), or false when no variant lowers to that name.
+func variantPos(p *Package, typeName string) (token.Position, bool) {
+	for i, gf := range p.goalFiles {
+		if gf == nil || p.Src == nil || i >= len(p.Src.Files) {
+			continue
+		}
+		for _, d := range gf.Decls {
+			ed, ok := d.(*goalast.EnumDecl)
+			if !ok || ed.Name == nil {
+				continue
+			}
+			for _, v := range ed.Variants {
+				if v.Name != nil && ed.Name.Name+"_"+v.Name.Name == typeName {
+					vp := v.Name.Pos()
+					return token.Position{Filename: p.Src.Files[i].Name, Line: vp.Line, Column: vp.Col}, true
+				}
+			}
+		}
+	}
+	return token.Position{}, false
+}
+
 // authoredNames is the set of identifier spellings in the package's goal source.
 func authoredNames(p *Package) map[string]bool {
 	out := map[string]bool{}

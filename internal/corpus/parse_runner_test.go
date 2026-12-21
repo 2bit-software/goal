@@ -77,6 +77,9 @@ func TestParseRejectsUnqualifiedVariantConstruction(t *testing.T) {
 	if _, err := parser.ParseFile("package p\n\nfunc f() {\n\t_ = Status.Active(since: 1)\n}\n"); err != nil {
 		t.Fatalf("qualified construction rejected: %v", err)
 	}
+	if _, err := parser.ParseFile("package p\n\nfunc f() {\n\t_ = Status.Active(s, at: 1)\n}\n"); err == nil {
+		t.Fatal("a construction mixing positional and labeled arguments parsed")
+	}
 }
 
 // A type argument in type position must be a type, so `Result[0, 0]` is a syntax error
@@ -116,6 +119,9 @@ func TestParseRejectsMixedParameterNaming(t *testing.T) {
 func TestParseRejectsUnknownSpread(t *testing.T) {
 	if _, err := parser.ParseFile("package p\n\nvar x = T{...(0)}\n"); err == nil {
 		t.Fatal("a spread of neither defaults nor derive(…) parsed")
+	}
+	if _, err := parser.ParseFile("package p\n\nvar x = T{1, ...defaults}\n"); err == nil {
+		t.Fatal("a spread beside a positional element parsed")
 	}
 	for _, src := range []string{
 		"package p\n\nvar x = T{A: 1, ...defaults}\n",
