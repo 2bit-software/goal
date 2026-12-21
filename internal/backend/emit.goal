@@ -682,11 +682,11 @@ func (e *emitter) funcDecl(d *ast.FuncDecl) {
 
 // closedResultTE reports the T and E type texts of a closed-E Result[T, E] return
 // (E a named type, not error). It prefers the resolved signature for a plain
-// function and falls back to the declaration's own result-type AST for a method —
-// sema keys methods by receiver, not in FuncSignatures, so the name lookup alone
-// would miss them and leave the body's Result.Ok/Err constructors unlowered.
+// function and reads a method's from the declaration's own result-type AST — sema
+// keys methods by receiver, not in FuncSignatures, so a method's name could only find
+// a plain function's signature there (one that happens to share the name).
 func (e *emitter) closedResultTE(d *ast.FuncDecl) (t, eType string, ok bool) {
-	if d.Name != nil && e.info != nil && e.info.FuncSignatures != nil {
+	if d.Recv == nil && d.Name != nil && e.info != nil && e.info.FuncSignatures != nil {
 		if sig, found := e.info.FuncSignatures[d.Name.Name]; found {
 			isClosed := match sig.Mode {
 				sema.Mode.ModeResultClosed => true

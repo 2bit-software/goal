@@ -491,7 +491,7 @@ func (e *emitter) funcDecl(d *ast.FuncDecl) {
 
 //line emit.goal:688
 func (e *emitter) closedResultTE(d *ast.FuncDecl) (t, eType string, ok bool) {
-	/*line emit.goal:689*/ if d.Name != nil && e.info != nil && e.info.FuncSignatures != nil {
+	/*line emit.goal:689*/ if d.Recv == nil && d.Name != nil && e.info != nil && e.info.FuncSignatures != nil {
 		/*line emit.goal:690*/ if sig, found := e.info.FuncSignatures[d.Name.Name]; found {
 			/*line emit.goal:691*/ var isClosed bool
 			switch sig.Mode.Variant.(type) {

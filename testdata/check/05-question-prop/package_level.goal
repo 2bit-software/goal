@@ -7,3 +7,6 @@ func provide() Result[int, error] {
 
 // A `?` in a package-level initializer has no function to return from.
 var initial = provide()? // want "outside a function body"
+
+// A `?` in a signature stands outside the function's body.
+func sized(xs [provide()?]int) {} // want "outside a function body"

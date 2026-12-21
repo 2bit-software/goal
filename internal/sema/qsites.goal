@@ -125,9 +125,18 @@ func walkPositions(file *ast.File) *qwalker {
 	return w
 }
 
-// funcDecl walks a function declaration's body in a scope of its own.
+// funcDecl walks a function declaration's body in a scope of its own. Its receiver and
+// signature stand outside that body, where no `?` lowers (an array length in a
+// parameter type, say).
 func (w *qwalker) funcDecl(fd *ast.FuncDecl) {
-	if fd.Body == nil || fd.Type == nil {
+	if fd.Recv != nil {
+		w.noHoist(fd.Recv, misplacedOutsideFunc)
+	}
+	if fd.Type == nil {
+		return
+	}
+	w.noHoist(fd.Type, misplacedOutsideFunc)
+	if fd.Body == nil {
 		return
 	}
 	name := ""
@@ -142,9 +151,14 @@ func (w *qwalker) funcDecl(fd *ast.FuncDecl) {
 }
 
 // funcLit walks a function literal's body in a scope of its own: the backend lowers a
-// literal against its own signature.
+// literal against its own signature. The signature itself is part of the enclosing
+// expression, where no `?` lowers.
 func (w *qwalker) funcLit(fl *ast.FuncLit) {
-	if fl.Body == nil || fl.Type == nil {
+	if fl.Type == nil {
+		return
+	}
+	w.noHoist(fl.Type, misplacedExpr)
+	if fl.Body == nil {
 		return
 	}
 	w.enter(&qscope{ftype: fl.Type, body: fl.Body, lit: true}, fl.Body)
@@ -412,12 +426,14 @@ func (w *qwalker) hoist(x ast.Expr) {
 }
 
 // compositeLit walks a composite literal's elements as hoist paths, except in a
-// `...derive(src)` literal, whose overrides the derive lowering emits on their own.
+// `...derive(src)` literal, whose overrides the derive lowering emits on their own. The
+// literal's type is emitted as written, so nothing in it is hoisted.
 func (w *qwalker) compositeLit(cl *ast.CompositeLit) {
 	if hasDeriveSpread(cl) {
 		w.noHoist(cl, misplacedExpr)
 		return
 	}
+	w.noHoist(cl.Type, misplacedExpr)
 	for _, el := range cl.Elts {
 		w.hoist(el)
 	}

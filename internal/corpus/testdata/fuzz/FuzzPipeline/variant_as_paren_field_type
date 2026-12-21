@@ -1,0 +1,2 @@
+go test fuzz v1
+string("package A enum Fault { Bad } type A00 struct{(Fault.Bad)A}")

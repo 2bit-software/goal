@@ -1,0 +1,2 @@
+go test fuzz v1
+string("package A\nimport \"os\"\nfunc h(n int) int { return n }\nfunc f() Result[int, error] {\n\th(os.Remove(\"a\")?)\n\treturn Result.Ok(1)\n}")

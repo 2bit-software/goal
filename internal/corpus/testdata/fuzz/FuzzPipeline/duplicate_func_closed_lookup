@@ -1,0 +1,2 @@
+go test fuzz v1
+string("package g\ntype Config struct{}func e(p g)Result[[]e,error]{return t.k(w)?r}func e([]e)Result[g,r]{return Result.Ok(Config{w:string()})}func g()Result[g,error]{w:=readFile()cfg([](p))n t.k(f)}")

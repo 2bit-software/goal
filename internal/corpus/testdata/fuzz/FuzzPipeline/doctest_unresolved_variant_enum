@@ -1,0 +1,2 @@
+go test fuzz v1
+string("package s\nenum Rejection{d{h g}}enum Decision{t{n n}}///>>>(n.d(h:\"\"))\n///\"\"\nfunc e()")

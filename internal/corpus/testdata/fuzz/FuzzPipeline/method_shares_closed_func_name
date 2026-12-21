@@ -1,0 +1,2 @@
+go test fuzz v1
+string("package A\nenum Fault { Bad }\ntype Box struct{}\nfunc h() Result[int, error] { return Result.Ok(1) }\nfunc load() Result[int, Fault] { return Result.Err(Fault.Bad) }\nfunc (b Box) load() Result[int, error] {\n\tx := h()?\n\treturn Result.Ok(x)\n}")
