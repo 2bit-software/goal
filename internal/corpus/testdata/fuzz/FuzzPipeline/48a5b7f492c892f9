@@ -1,0 +1,2 @@
+go test fuzz v1
+string("package A type A000 int const(A A=00A)type B struct{}")

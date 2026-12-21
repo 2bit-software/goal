@@ -32,10 +32,12 @@ import (
 // A surviving error becomes a [go-type-error] diagnostic located at its .goal
 // position (line-accurate via //line; column is generated-file best-effort).
 //
-// An enum payload field's type and a file's package clause are the author's, but //line
-// cannot anchor them (the type is declared in the variant's generated struct; the clause
-// precedes every directive), so an error in either is located at its .goal position
-// instead (authoredPos) and is the author's [go-type-error] like any other.
+// An enum payload field's type, a file's package clause and a grouped or multi-name
+// const, var or type declaration are the author's, but //line cannot anchor them (the
+// type is declared in the variant's generated struct; the clause precedes every
+// directive; a declaration is anchored only by its single name), so an error in one is
+// located at its .goal position instead (authoredPos) and is the author's
+// [go-type-error] like any other.
 //
 // Any other error whose //line-resolved filename is not a .goal file sits in code the author
 // never wrote — the injected prelude (goal_prelude.go), the enum codecs, or a

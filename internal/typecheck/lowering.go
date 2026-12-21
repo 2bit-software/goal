@@ -65,267 +65,331 @@ func loweringFault(p *Package, te types.Error, names, impls map[string]bool) boo
 	/*line lowering.goal:90*/ return !isBlankDecl(decl)
 }
 
-//line lowering.goal:96
+//line lowering.goal:97
 func authoredPos(p *Package, pos token.Pos) (token.Position, bool) {
-	/*line lowering.goal:97*/ if at, ok := packageClausePos(p, pos); ok {
-		/*line lowering.goal:98*/ return at, true
+	/*line lowering.goal:98*/ if at, ok := packageClausePos(p, pos); ok {
+		/*line lowering.goal:99*/ return at, true
 	}
-	/*line lowering.goal:100*/ return payloadTypePos(p, pos)
+	/*line lowering.goal:101*/ if at, ok := unanchoredSpecPos(p, pos); ok {
+		/*line lowering.goal:102*/ return at, true
+	}
+	/*line lowering.goal:104*/ return payloadTypePos(p, pos)
 }
 
-//line lowering.goal:107
+//line lowering.goal:109
+func sourceIndex(p *Package, pos token.Pos) (int, bool) {
+	/*line lowering.goal:110*/ if p.Src == nil || p.Fset.File(pos) == nil {
+		/*line lowering.goal:111*/ return 0, false
+	}
+	/*line lowering.goal:113*/ phys := p.Fset.File(pos).Name()
+	/*line lowering.goal:114*/ for i, sf := range p.Src.Files {
+		/*line lowering.goal:115*/ if strings.TrimSuffix(sf.Name, ".goal")+".go" == phys && i < len(p.goalFiles) && p.goalFiles[i] != nil {
+			/*line lowering.goal:116*/ return i, true
+		}
+	}
+	/*line lowering.goal:119*/ return 0, false
+}
+
+//line lowering.goal:127
+func unanchoredSpecPos(p *Package, pos token.Pos) (token.Position, bool) {
+	/*line lowering.goal:128*/ f := fileAt(p, pos)
+	/*line lowering.goal:129*/ i, ok := sourceIndex(p, pos)
+	/*line lowering.goal:130*/ if f == nil || !ok {
+		/*line lowering.goal:131*/ return token.Position{}, false
+	}
+	/*line lowering.goal:133*/ gd, ok := declAt(f, pos).(*ast.GenDecl)
+	/*line lowering.goal:134*/ if !ok || gd.Tok == token.IMPORT || len(gd.Specs) == 0 {
+		/*line lowering.goal:135*/ return token.Position{}, false
+	}
+	/*line lowering.goal:137*/ idx := 0
+	/*line lowering.goal:138*/ for j, s := range gd.Specs {
+		/*line lowering.goal:139*/ if s.Pos() <= pos && pos < s.End() {
+			/*line lowering.goal:140*/ idx = j
+		}
+	}
+	/*line lowering.goal:143*/ first := goSpecName(gd.Specs[0])
+	/*line lowering.goal:144*/ if first == "" || first == "_" {
+		/*line lowering.goal:145*/ return token.Position{}, false
+	}
+	/*line lowering.goal:147*/ for _, d := range p.goalFiles[i].Decls {
+		/*line lowering.goal:148*/ src, ok := d.(*goalast.GenDecl)
+		/*line lowering.goal:149*/ if ok && len(src.Specs) > idx && goalSpecName(src.Specs[0]) == first {
+			/*line lowering.goal:150*/ sp := src.Specs[idx].Pos()
+			/*line lowering.goal:151*/ return token.Position{Filename: p.Src.Files[i].Name, Line: sp.Line, Column: sp.Col}, true
+		}
+	}
+	/*line lowering.goal:154*/ return token.Position{}, false
+}
+
+//line lowering.goal:158
+func goSpecName(s ast.Spec) string {
+	/*line lowering.goal:159*/ if ts, ok := s.(*ast.TypeSpec); ok {
+		/*line lowering.goal:160*/ return ts.Name.Name
+	}
+	/*line lowering.goal:162*/ if vs, ok := s.(*ast.ValueSpec); ok && len(vs.Names) > 0 {
+		/*line lowering.goal:163*/ return vs.Names[0].Name
+	}
+	/*line lowering.goal:165*/ return ""
+}
+
+//line lowering.goal:169
+func goalSpecName(s goalast.Spec) string {
+	/*line lowering.goal:170*/ if ts, ok := s.(*goalast.TypeSpec); ok && ts.Name != nil {
+		/*line lowering.goal:171*/ return ts.Name.Name
+	}
+	/*line lowering.goal:173*/ if vs, ok := s.(*goalast.ValueSpec); ok && len(vs.Names) > 0 && vs.Names[0] != nil {
+		/*line lowering.goal:174*/ return vs.Names[0].Name
+	}
+	/*line lowering.goal:176*/ return ""
+}
+
+//line lowering.goal:183
 func packageClausePos(p *Package, pos token.Pos) (token.Position, bool) {
-	/*line lowering.goal:108*/ f := fileAt(p, pos)
-	/*line lowering.goal:109*/ if f == nil || f.Name == nil || pos >= f.Name.End() || p.Src == nil {
-		/*line lowering.goal:110*/ return token.Position{}, false
+	/*line lowering.goal:184*/ f := fileAt(p, pos)
+	/*line lowering.goal:185*/ i, ok := sourceIndex(p, pos)
+	/*line lowering.goal:186*/ if f == nil || !ok || f.Name == nil || pos >= f.Name.End() {
+		/*line lowering.goal:187*/ return token.Position{}, false
 	}
-	/*line lowering.goal:112*/ phys := p.Fset.File(pos).Name()
-	/*line lowering.goal:113*/ for i, sf := range p.Src.Files {
-		/*line lowering.goal:114*/ if strings.TrimSuffix(sf.Name, ".goal")+".go" != phys || i >= len(p.goalFiles) || p.goalFiles[i] == nil {
-			/*line lowering.goal:115*/ continue
-		}
-		/*line lowering.goal:117*/ at := token.Position{Filename: sf.Name, Line: 1, Column: 1}
-		/*line lowering.goal:118*/ if name := p.goalFiles[i].Name; name != nil {
-			/*line lowering.goal:119*/ at.Line, at.Column = name.Pos().Line, name.Pos().Col
-		}
-		/*line lowering.goal:121*/ return at, true
+	/*line lowering.goal:189*/ at := token.Position{Filename: p.Src.Files[i].Name, Line: 1, Column: 1}
+	/*line lowering.goal:190*/ if name := p.goalFiles[i].Name; name != nil {
+		/*line lowering.goal:191*/ at.Line, at.Column = name.Pos().Line, name.Pos().Col
 	}
-	/*line lowering.goal:123*/ return token.Position{}, false
+	/*line lowering.goal:193*/ return at, true
 }
 
-//line lowering.goal:130
+//line lowering.goal:200
 func payloadTypePos(p *Package, pos token.Pos) (token.Position, bool) {
-	/*line lowering.goal:131*/ f := fileAt(p, pos)
-	/*line lowering.goal:132*/ if f == nil {
-		/*line lowering.goal:133*/ return token.Position{}, false
+	/*line lowering.goal:201*/ f := fileAt(p, pos)
+	/*line lowering.goal:202*/ if f == nil {
+		/*line lowering.goal:203*/ return token.Position{}, false
 	}
-	/*line lowering.goal:135*/ gd, ok := declAt(f, pos).(*ast.GenDecl)
-	/*line lowering.goal:136*/ if !ok || gd.Tok != token.TYPE {
-		/*line lowering.goal:137*/ return token.Position{}, false
+	/*line lowering.goal:205*/ gd, ok := declAt(f, pos).(*ast.GenDecl)
+	/*line lowering.goal:206*/ if !ok || gd.Tok != token.TYPE {
+		/*line lowering.goal:207*/ return token.Position{}, false
 	}
-	/*line lowering.goal:139*/ for _, s := range gd.Specs {
-		/*line lowering.goal:140*/ ts, ok := s.(*ast.TypeSpec)
-		/*line lowering.goal:141*/ if ok && ts.Pos() <= pos && pos < ts.End() && inFieldType(ts, pos) {
-			/*line lowering.goal:142*/ return variantPos(p, ts.Name.Name)
+	/*line lowering.goal:209*/ for _, s := range gd.Specs {
+		/*line lowering.goal:210*/ ts, ok := s.(*ast.TypeSpec)
+		/*line lowering.goal:211*/ if ok && ts.Pos() <= pos && pos < ts.End() && inFieldType(ts, pos) {
+			/*line lowering.goal:212*/ return variantPos(p, ts.Name.Name)
 		}
 	}
-	/*line lowering.goal:145*/ return token.Position{}, false
+	/*line lowering.goal:215*/ return token.Position{}, false
 }
 
-//line lowering.goal:149
+//line lowering.goal:219
 func inFieldType(ts *ast.TypeSpec, pos token.Pos) bool {
-	/*line lowering.goal:150*/ st, ok := ts.Type.(*ast.StructType)
-	/*line lowering.goal:151*/ if !ok || st.Fields == nil {
-		/*line lowering.goal:152*/ return false
+	/*line lowering.goal:220*/ st, ok := ts.Type.(*ast.StructType)
+	/*line lowering.goal:221*/ if !ok || st.Fields == nil {
+		/*line lowering.goal:222*/ return false
 	}
-	/*line lowering.goal:154*/ for _, fld := range st.Fields.List {
-		/*line lowering.goal:155*/ if fld.Type.Pos() <= pos && pos < fld.Type.End() {
-			/*line lowering.goal:156*/ return true
+	/*line lowering.goal:224*/ for _, fld := range st.Fields.List {
+		/*line lowering.goal:225*/ if fld.Type.Pos() <= pos && pos < fld.Type.End() {
+			/*line lowering.goal:226*/ return true
 		}
 	}
-	/*line lowering.goal:159*/ return false
+	/*line lowering.goal:229*/ return false
 }
 
-//line lowering.goal:164
+//line lowering.goal:234
 func variantPos(p *Package, typeName string) (token.Position, bool) {
-	/*line lowering.goal:165*/ for i, gf := range p.goalFiles {
-		/*line lowering.goal:166*/ if gf == nil || p.Src == nil || i >= len(p.Src.Files) {
-			/*line lowering.goal:167*/ continue
+	/*line lowering.goal:235*/ for i, gf := range p.goalFiles {
+		/*line lowering.goal:236*/ if gf == nil || p.Src == nil || i >= len(p.Src.Files) {
+			/*line lowering.goal:237*/ continue
 		}
-		/*line lowering.goal:169*/ for _, d := range gf.Decls {
-			/*line lowering.goal:170*/ ed, ok := d.(*goalast.EnumDecl)
-			/*line lowering.goal:171*/ if !ok || ed.Name == nil {
-				/*line lowering.goal:172*/ continue
+		/*line lowering.goal:239*/ for _, d := range gf.Decls {
+			/*line lowering.goal:240*/ ed, ok := d.(*goalast.EnumDecl)
+			/*line lowering.goal:241*/ if !ok || ed.Name == nil {
+				/*line lowering.goal:242*/ continue
 			}
-			/*line lowering.goal:174*/ for _, v := range ed.Variants {
-				/*line lowering.goal:175*/ if v.Name != nil && ed.Name.Name+"_"+v.Name.Name == typeName {
-					/*line lowering.goal:176*/ vp := v.Name.Pos()
-					/*line lowering.goal:177*/ return token.Position{Filename: p.Src.Files[i].Name, Line: vp.Line, Column: vp.Col}, true
+			/*line lowering.goal:244*/ for _, v := range ed.Variants {
+				/*line lowering.goal:245*/ if v.Name != nil && ed.Name.Name+"_"+v.Name.Name == typeName {
+					/*line lowering.goal:246*/ vp := v.Name.Pos()
+					/*line lowering.goal:247*/ return token.Position{Filename: p.Src.Files[i].Name, Line: vp.Line, Column: vp.Col}, true
 				}
 			}
 		}
 	}
-	/*line lowering.goal:182*/ return token.Position{}, false
+	/*line lowering.goal:252*/ return token.Position{}, false
 }
 
-//line lowering.goal:186
+//line lowering.goal:256
 func authoredNames(p *Package) map[string]bool {
-	/*line lowering.goal:187*/ out := map[string]bool{}
-	/*line lowering.goal:188*/ if p.Src == nil {
-		/*line lowering.goal:189*/ return out
+	/*line lowering.goal:257*/ out := map[string]bool{}
+	/*line lowering.goal:258*/ if p.Src == nil {
+		/*line lowering.goal:259*/ return out
 	}
-	/*line lowering.goal:191*/ for _, f := range p.Src.Files {
-		/*line lowering.goal:192*/ for _, t := range lexer.Tokens(f.Src) {
-			/*line lowering.goal:193*/ if t.Kind == goaltoken.IDENT {
-				/*line lowering.goal:194*/ out[t.Lit] = true
+	/*line lowering.goal:261*/ for _, f := range p.Src.Files {
+		/*line lowering.goal:262*/ for _, t := range lexer.Tokens(f.Src) {
+			/*line lowering.goal:263*/ if t.Kind == goaltoken.IDENT {
+				/*line lowering.goal:264*/ out[t.Lit] = true
 			}
 		}
 	}
-	/*line lowering.goal:198*/ return out
-}
-
-//line lowering.goal:203
-func implementsTypes(p *Package) map[string]bool {
-	/*line lowering.goal:204*/ out := map[string]bool{}
-	/*line lowering.goal:205*/ for _, gf := range p.goalFiles {
-		/*line lowering.goal:206*/ if gf == nil {
-			/*line lowering.goal:207*/ continue
-		}
-		/*line lowering.goal:209*/ for _, d := range gf.Decls {
-			/*line lowering.goal:210*/ gd, ok := d.(*goalast.GenDecl)
-			/*line lowering.goal:211*/ if !ok {
-				/*line lowering.goal:212*/ continue
-			}
-			/*line lowering.goal:214*/ for _, s := range gd.Specs {
-				/*line lowering.goal:215*/ ts, ok := s.(*goalast.TypeSpec)
-				/*line lowering.goal:216*/ if !ok || ts.Name == nil {
-					/*line lowering.goal:217*/ continue
-				}
-				/*line lowering.goal:219*/ if st, ok := ts.Type.(*goalast.StructType); ok && st.Implements != nil {
-					/*line lowering.goal:220*/ out[ts.Name.Name] = true
-				}
-			}
-		}
-	}
-	/*line lowering.goal:225*/ return out
-}
-
-//line lowering.goal:229
-func fileAt(p *Package, pos token.Pos) *ast.File {
-	/*line lowering.goal:230*/ for _, f := range p.Files {
-		/*line lowering.goal:231*/ if f.FileStart <= pos && pos <= f.FileEnd {
-			/*line lowering.goal:232*/ return f
-		}
-	}
-	/*line lowering.goal:235*/ return nil
-}
-
-//line lowering.goal:239
-func declAt(f *ast.File, pos token.Pos) ast.Decl {
-	/*line lowering.goal:240*/ for _, d := range f.Decls {
-		/*line lowering.goal:241*/ if d.Pos() <= pos && pos < d.End() {
-			/*line lowering.goal:242*/ return d
-		}
-	}
-	/*line lowering.goal:245*/ return nil
-}
-
-//line lowering.goal:249
-func identAt(f *ast.File, pos token.Pos) *ast.Ident {
-	/*line lowering.goal:250*/ var found *ast.Ident
-	/*line lowering.goal:251*/ ast.Inspect(f, func(n ast.Node) bool {
-		/*line lowering.goal:252*/ if found != nil || n == nil || pos < n.Pos() || pos >= n.End() {
-			/*line lowering.goal:253*/ return false
-		}
-		/*line lowering.goal:255*/ if id, ok := n.(*ast.Ident); ok && id.Pos() == pos {
-			/*line lowering.goal:256*/ found = id
-		}
-		/*line lowering.goal:258*/ return true
-	})
-	/*line lowering.goal:260*/ return found
-}
-
-//line lowering.goal:265
-func undefinedIdent(p *Package, id *ast.Ident) bool {
-	/*line lowering.goal:266*/ _, used := p.Info.Uses[id]
-	/*line lowering.goal:267*/ _, defined := p.Info.Defs[id]
-	/*line lowering.goal:268*/ return !used && !defined
+	/*line lowering.goal:268*/ return out
 }
 
 //line lowering.goal:273
+func implementsTypes(p *Package) map[string]bool {
+	/*line lowering.goal:274*/ out := map[string]bool{}
+	/*line lowering.goal:275*/ for _, gf := range p.goalFiles {
+		/*line lowering.goal:276*/ if gf == nil {
+			/*line lowering.goal:277*/ continue
+		}
+		/*line lowering.goal:279*/ for _, d := range gf.Decls {
+			/*line lowering.goal:280*/ gd, ok := d.(*goalast.GenDecl)
+			/*line lowering.goal:281*/ if !ok {
+				/*line lowering.goal:282*/ continue
+			}
+			/*line lowering.goal:284*/ for _, s := range gd.Specs {
+				/*line lowering.goal:285*/ ts, ok := s.(*goalast.TypeSpec)
+				/*line lowering.goal:286*/ if !ok || ts.Name == nil {
+					/*line lowering.goal:287*/ continue
+				}
+				/*line lowering.goal:289*/ if st, ok := ts.Type.(*goalast.StructType); ok && st.Implements != nil {
+					/*line lowering.goal:290*/ out[ts.Name.Name] = true
+				}
+			}
+		}
+	}
+	/*line lowering.goal:295*/ return out
+}
+
+//line lowering.goal:299
+func fileAt(p *Package, pos token.Pos) *ast.File {
+	/*line lowering.goal:300*/ for _, f := range p.Files {
+		/*line lowering.goal:301*/ if f.FileStart <= pos && pos <= f.FileEnd {
+			/*line lowering.goal:302*/ return f
+		}
+	}
+	/*line lowering.goal:305*/ return nil
+}
+
+//line lowering.goal:309
+func declAt(f *ast.File, pos token.Pos) ast.Decl {
+	/*line lowering.goal:310*/ for _, d := range f.Decls {
+		/*line lowering.goal:311*/ if d.Pos() <= pos && pos < d.End() {
+			/*line lowering.goal:312*/ return d
+		}
+	}
+	/*line lowering.goal:315*/ return nil
+}
+
+//line lowering.goal:319
+func identAt(f *ast.File, pos token.Pos) *ast.Ident {
+	/*line lowering.goal:320*/ var found *ast.Ident
+	/*line lowering.goal:321*/ ast.Inspect(f, func(n ast.Node) bool {
+		/*line lowering.goal:322*/ if found != nil || n == nil || pos < n.Pos() || pos >= n.End() {
+			/*line lowering.goal:323*/ return false
+		}
+		/*line lowering.goal:325*/ if id, ok := n.(*ast.Ident); ok && id.Pos() == pos {
+			/*line lowering.goal:326*/ found = id
+		}
+		/*line lowering.goal:328*/ return true
+	})
+	/*line lowering.goal:330*/ return found
+}
+
+//line lowering.goal:335
+func undefinedIdent(p *Package, id *ast.Ident) bool {
+	/*line lowering.goal:336*/ _, used := p.Info.Uses[id]
+	/*line lowering.goal:337*/ _, defined := p.Info.Defs[id]
+	/*line lowering.goal:338*/ return !used && !defined
+}
+
+//line lowering.goal:343
 func declaresName(decl ast.Decl, id *ast.Ident) bool {
-	/*line lowering.goal:274*/ switch d := decl.(type) {
+	/*line lowering.goal:344*/ switch d := decl.(type) {
 	case *ast.FuncDecl:
 		return d.Name == id
 	case *ast.GenDecl:
 		for _, s := range d.Specs {
-			/*line lowering.goal:279*/ if specDeclares(s, id) {
-				/*line lowering.goal:280*/ return true
+			/*line lowering.goal:349*/ if specDeclares(s, id) {
+				/*line lowering.goal:350*/ return true
 			}
 		}
 	}
-	/*line lowering.goal:284*/ return false
+	/*line lowering.goal:354*/ return false
 }
 
-//line lowering.goal:288
+//line lowering.goal:358
 func specDeclares(s ast.Spec, id *ast.Ident) bool {
-	/*line lowering.goal:289*/ if ts, ok := s.(*ast.TypeSpec); ok {
-		/*line lowering.goal:290*/ return ts.Name == id
+	/*line lowering.goal:359*/ if ts, ok := s.(*ast.TypeSpec); ok {
+		/*line lowering.goal:360*/ return ts.Name == id
 	}
-	/*line lowering.goal:292*/ if vs, ok := s.(*ast.ValueSpec); ok {
-		/*line lowering.goal:293*/ for _, n := range vs.Names {
-			/*line lowering.goal:294*/ if n == id {
-				/*line lowering.goal:295*/ return true
+	/*line lowering.goal:362*/ if vs, ok := s.(*ast.ValueSpec); ok {
+		/*line lowering.goal:363*/ for _, n := range vs.Names {
+			/*line lowering.goal:364*/ if n == id {
+				/*line lowering.goal:365*/ return true
 			}
 		}
 	}
-	/*line lowering.goal:299*/ return false
+	/*line lowering.goal:369*/ return false
 }
 
-//line lowering.goal:303
+//line lowering.goal:373
 func isImportDecl(decl ast.Decl) bool {
-	/*line lowering.goal:304*/ gd, ok := decl.(*ast.GenDecl)
-	/*line lowering.goal:305*/ return ok && gd.Tok == token.IMPORT
+	/*line lowering.goal:374*/ gd, ok := decl.(*ast.GenDecl)
+	/*line lowering.goal:375*/ return ok && gd.Tok == token.IMPORT
 }
 
-//line lowering.goal:310
+//line lowering.goal:380
 func isBlankDecl(decl ast.Decl) bool {
-	/*line lowering.goal:311*/ switch d := decl.(type) {
+	/*line lowering.goal:381*/ switch d := decl.(type) {
 	case *ast.FuncDecl:
 		return d.Recv == nil && d.Name.Name == "_"
 	case *ast.GenDecl:
 		for _, s := range d.Specs {
-			/*line lowering.goal:316*/ if !blankSpec(s) {
-				/*line lowering.goal:317*/ return false
+			/*line lowering.goal:386*/ if !blankSpec(s) {
+				/*line lowering.goal:387*/ return false
 			}
 		}
 		return len(d.Specs) > 0
 	}
-	/*line lowering.goal:322*/ return false
+	/*line lowering.goal:392*/ return false
 }
 
-//line lowering.goal:326
+//line lowering.goal:396
 func blankSpec(s ast.Spec) bool {
-	/*line lowering.goal:327*/ if ts, ok := s.(*ast.TypeSpec); ok {
-		/*line lowering.goal:328*/ return ts.Name.Name == "_"
+	/*line lowering.goal:397*/ if ts, ok := s.(*ast.TypeSpec); ok {
+		/*line lowering.goal:398*/ return ts.Name.Name == "_"
 	}
-	/*line lowering.goal:330*/ vs, ok := s.(*ast.ValueSpec)
-	/*line lowering.goal:331*/ if !ok {
-		/*line lowering.goal:332*/ return false
+	/*line lowering.goal:400*/ vs, ok := s.(*ast.ValueSpec)
+	/*line lowering.goal:401*/ if !ok {
+		/*line lowering.goal:402*/ return false
 	}
-	/*line lowering.goal:334*/ for _, n := range vs.Names {
-		/*line lowering.goal:335*/ if n.Name != "_" {
-			/*line lowering.goal:336*/ return false
+	/*line lowering.goal:404*/ for _, n := range vs.Names {
+		/*line lowering.goal:405*/ if n.Name != "_" {
+			/*line lowering.goal:406*/ return false
 		}
 	}
-	/*line lowering.goal:339*/ return true
+	/*line lowering.goal:409*/ return true
 }
 
-//line lowering.goal:346
+//line lowering.goal:416
 func blankAssertion(decl ast.Decl, impls map[string]bool) **ast.ValueSpec {
-	/*line lowering.goal:347*/ gd, ok := decl.(*ast.GenDecl)
-	/*line lowering.goal:348*/ if fd, isFunc := decl.(*ast.FuncDecl); isFunc && isBlankDecl(fd) && fd.Body != nil && len(fd.Body.List) == 1 {
-		/*line lowering.goal:349*/ if ds, isDecl := fd.Body.List[0].(*ast.DeclStmt); isDecl {
-			/*line lowering.goal:350*/ gd, ok = ds.Decl.(*ast.GenDecl)
+	/*line lowering.goal:417*/ gd, ok := decl.(*ast.GenDecl)
+	/*line lowering.goal:418*/ if fd, isFunc := decl.(*ast.FuncDecl); isFunc && isBlankDecl(fd) && fd.Body != nil && len(fd.Body.List) == 1 {
+		/*line lowering.goal:419*/ if ds, isDecl := fd.Body.List[0].(*ast.DeclStmt); isDecl {
+			/*line lowering.goal:420*/ gd, ok = ds.Decl.(*ast.GenDecl)
 		}
 	}
-	/*line lowering.goal:353*/ if !ok || gd.Tok != token.VAR || len(gd.Specs) != 1 {
-		/*line lowering.goal:354*/ return nil
+	/*line lowering.goal:423*/ if !ok || gd.Tok != token.VAR || len(gd.Specs) != 1 {
+		/*line lowering.goal:424*/ return nil
 	}
-	/*line lowering.goal:356*/ vs, ok := gd.Specs[0].(*ast.ValueSpec)
-	/*line lowering.goal:357*/ if !ok || vs.Type == nil || len(vs.Names) != 1 || vs.Names[0].Name != "_" || len(vs.Values) != 1 {
-		/*line lowering.goal:358*/ return nil
+	/*line lowering.goal:426*/ vs, ok := gd.Specs[0].(*ast.ValueSpec)
+	/*line lowering.goal:427*/ if !ok || vs.Type == nil || len(vs.Names) != 1 || vs.Names[0].Name != "_" || len(vs.Values) != 1 {
+		/*line lowering.goal:428*/ return nil
 	}
-	/*line lowering.goal:360*/ if !impls[assertedTypeName(vs.Values[0])] {
-		/*line lowering.goal:361*/ return nil
+	/*line lowering.goal:430*/ if !impls[assertedTypeName(vs.Values[0])] {
+		/*line lowering.goal:431*/ return nil
 	}
-	/*line lowering.goal:363*/ some := vs
+	/*line lowering.goal:433*/ some := vs
 	return &some
 }
 
-//line lowering.goal:368
+//line lowering.goal:438
 func assertedTypeName(v ast.Expr) string {
-	/*line lowering.goal:369*/ switch x := v.(type) {
+	/*line lowering.goal:439*/ switch x := v.(type) {
 	case *ast.CompositeLit:
 		return assertedTypeName(x.Type)
 	case *ast.CallExpr:
@@ -341,34 +405,34 @@ func assertedTypeName(v ast.Expr) string {
 	case *ast.Ident:
 		return x.Name
 	}
-	/*line lowering.goal:385*/ return ""
+	/*line lowering.goal:455*/ return ""
 }
 
-//line lowering.goal:392
+//line lowering.goal:462
 func goalAnchor(p *Package, pos token.Pos) token.Position {
-	/*line lowering.goal:393*/ anchor := token.Position{Filename: "", Line: 1, Column: 1}
-	/*line lowering.goal:394*/ if p.Src != nil && len(p.Src.Files) > 0 {
-		/*line lowering.goal:395*/ anchor.Filename = p.Src.Files[0].Name
+	/*line lowering.goal:463*/ anchor := token.Position{Filename: "", Line: 1, Column: 1}
+	/*line lowering.goal:464*/ if p.Src != nil && len(p.Src.Files) > 0 {
+		/*line lowering.goal:465*/ anchor.Filename = p.Src.Files[0].Name
 	}
-	/*line lowering.goal:397*/ f := fileAt(p, pos)
-	/*line lowering.goal:398*/ if f == nil {
-		/*line lowering.goal:399*/ return anchor
+	/*line lowering.goal:467*/ f := fileAt(p, pos)
+	/*line lowering.goal:468*/ if f == nil {
+		/*line lowering.goal:469*/ return anchor
 	}
-	/*line lowering.goal:401*/ phys := p.Fset.File(pos).Name()
-	/*line lowering.goal:402*/ if p.Src != nil {
-		/*line lowering.goal:403*/ for _, sf := range p.Src.Files {
-			/*line lowering.goal:404*/ if strings.TrimSuffix(sf.Name, ".goal")+".go" == phys {
-				/*line lowering.goal:405*/ anchor.Filename = sf.Name
+	/*line lowering.goal:471*/ phys := p.Fset.File(pos).Name()
+	/*line lowering.goal:472*/ if p.Src != nil {
+		/*line lowering.goal:473*/ for _, sf := range p.Src.Files {
+			/*line lowering.goal:474*/ if strings.TrimSuffix(sf.Name, ".goal")+".go" == phys {
+				/*line lowering.goal:475*/ anchor.Filename = sf.Name
 			}
 		}
 	}
-	/*line lowering.goal:409*/ for _, d := range f.Decls {
-		/*line lowering.goal:410*/ if d.Pos() > pos {
-			/*line lowering.goal:411*/ break
+	/*line lowering.goal:479*/ for _, d := range f.Decls {
+		/*line lowering.goal:480*/ if d.Pos() > pos {
+			/*line lowering.goal:481*/ break
 		}
-		/*line lowering.goal:413*/ if dp := p.Fset.Position(d.Pos()); strings.HasSuffix(dp.Filename, ".goal") {
-			/*line lowering.goal:414*/ anchor = token.Position{Filename: dp.Filename, Line: dp.Line, Column: 1}
+		/*line lowering.goal:483*/ if dp := p.Fset.Position(d.Pos()); strings.HasSuffix(dp.Filename, ".goal") {
+			/*line lowering.goal:484*/ anchor = token.Position{Filename: dp.Filename, Line: dp.Line, Column: 1}
 		}
 	}
-	/*line lowering.goal:417*/ return anchor
+	/*line lowering.goal:487*/ return anchor
 }

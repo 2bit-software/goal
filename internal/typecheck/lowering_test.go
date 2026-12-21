@@ -175,3 +175,32 @@ func TestPackageClauseErrorIsTheAuthors(t *testing.T) {
 	}
 	t.Errorf("no [go-type-error] at the clause x.goal:1; got %v", diags)
 }
+
+// //line anchors a const, var or type declaration only by a single name, so an error in
+// a grouped or multi-name one sits in generated Go; it is still the author's
+// [go-type-error], located at the spec it falls in.
+func TestUnanchoredDeclarationErrorIsTheAuthors(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		line int
+	}{
+		{"grouped var", "package p\n\nvar (\n\ta int\n\tb int = \"s\"\n)\n", 5},
+		{"multi-name var", "package p\n\nvar a, b int = 1, \"s\"\n", 3},
+		{"const typed as itself", "package p\n\nconst (\n\tA A = 0\n\tB\n)\n", 4},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			diags := lowerAndCheck(t, tc.src, nil)
+			if got := lowering(diags); len(got) != 0 {
+				t.Fatalf("declaration error reported as a compiler bug: %v", got)
+			}
+			for _, d := range diags {
+				if d.Code == "go-type-error" && d.Pos.Filename == "x.goal" && d.Pos.Line == tc.line {
+					return
+				}
+			}
+			t.Errorf("no [go-type-error] at x.goal:%d; got %v", tc.line, diags)
+		})
+	}
+}

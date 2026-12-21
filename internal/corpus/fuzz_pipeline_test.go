@@ -41,12 +41,28 @@ func FuzzPipeline(f *testing.F) {
 	for _, src := range corpusSeeds(f) {
 		f.Add(src)
 	}
-	shared := typecheck.NewImporters()
-	shared.Imp = stdlibOnly{next: shared.Imp}
 	dir := f.TempDir()
+	var shared *typecheck.Importers
+	runs := 0
 	f.Fuzz(func(t *testing.T, src string) {
+		if runs%importerReuse == 0 {
+			shared = fuzzImporters()
+		}
+		runs++
 		checkPipeline(t, src, shared, dir)
 	})
+}
+
+// importerReuse is how many inputs one importer serves. Sharing it caches the standard
+// library across inputs, but its FileSet keeps every file it loads (about 700 bytes an
+// input), so a worker rebuilds it this often to keep a long run's memory flat.
+const importerReuse = 10000
+
+// fuzzImporters is a fresh depth-stage importer that loads only the standard library.
+func fuzzImporters() *typecheck.Importers {
+	imps := typecheck.NewImporters()
+	imps.Imp = stdlibOnly{next: imps.Imp}
+	return imps
 }
 
 // checkPipeline runs src through every stage, failing t on the first broken promise.

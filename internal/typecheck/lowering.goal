@@ -91,13 +91,89 @@ func loweringFault(p *Package, te types.Error, names, impls map[string]bool) boo
 }
 
 // authoredPos locates an error at pos in code the author wrote but //line cannot anchor —
-// an enum payload field's type, or a source file's package clause — at its .goal
-// position. It reports false for an error anywhere else.
+// an enum payload field's type, a source file's package clause, or a const, var or type
+// declaration with no single name — at its .goal position. It reports false for an error
+// anywhere else.
 func authoredPos(p *Package, pos token.Pos) (token.Position, bool) {
 	if at, ok := packageClausePos(p, pos); ok {
 		return at, true
 	}
+	if at, ok := unanchoredSpecPos(p, pos); ok {
+		return at, true
+	}
 	return payloadTypePos(p, pos)
+}
+
+// sourceIndex returns the index in p.Src.Files of the goal file the generated file
+// holding pos was lowered from, or false for a shared generated file (the prelude).
+func sourceIndex(p *Package, pos token.Pos) (int, bool) {
+	if p.Src == nil || p.Fset.File(pos) == nil {
+		return 0, false
+	}
+	phys := p.Fset.File(pos).Name()
+	for i, sf := range p.Src.Files {
+		if strings.TrimSuffix(sf.Name, ".goal")+".go" == phys && i < len(p.goalFiles) && p.goalFiles[i] != nil {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// unanchoredSpecPos locates an error at pos inside a const, var or type declaration that
+// //line anchors only when it declares one name — a grouped `var ( … )` or a `var a, b`
+// is left at its generated position — at the .goal position of the spec it falls in.
+// The lowering copies such a declaration from the author's source, so it is found there
+// by its first name; a synthesized declaration has no such source and reports false.
+func unanchoredSpecPos(p *Package, pos token.Pos) (token.Position, bool) {
+	f := fileAt(p, pos)
+	i, ok := sourceIndex(p, pos)
+	if f == nil || !ok {
+		return token.Position{}, false
+	}
+	gd, ok := declAt(f, pos).(*ast.GenDecl)
+	if !ok || gd.Tok == token.IMPORT || len(gd.Specs) == 0 {
+		return token.Position{}, false
+	}
+	idx := 0
+	for j, s := range gd.Specs {
+		if s.Pos() <= pos && pos < s.End() {
+			idx = j
+		}
+	}
+	first := goSpecName(gd.Specs[0])
+	if first == "" || first == "_" {
+		return token.Position{}, false
+	}
+	for _, d := range p.goalFiles[i].Decls {
+		src, ok := d.(*goalast.GenDecl)
+		if ok && len(src.Specs) > idx && goalSpecName(src.Specs[0]) == first {
+			sp := src.Specs[idx].Pos()
+			return token.Position{Filename: p.Src.Files[i].Name, Line: sp.Line, Column: sp.Col}, true
+		}
+	}
+	return token.Position{}, false
+}
+
+// goSpecName is the first name a lowered const, var or type spec declares, or "".
+func goSpecName(s ast.Spec) string {
+	if ts, ok := s.(*ast.TypeSpec); ok {
+		return ts.Name.Name
+	}
+	if vs, ok := s.(*ast.ValueSpec); ok && len(vs.Names) > 0 {
+		return vs.Names[0].Name
+	}
+	return ""
+}
+
+// goalSpecName is the first name a goal const, var or type spec declares, or "".
+func goalSpecName(s goalast.Spec) string {
+	if ts, ok := s.(*goalast.TypeSpec); ok && ts.Name != nil {
+		return ts.Name.Name
+	}
+	if vs, ok := s.(*goalast.ValueSpec); ok && len(vs.Names) > 0 && vs.Names[0] != nil {
+		return vs.Names[0].Name
+	}
+	return ""
 }
 
 // packageClausePos locates an error at pos in the package clause of a goal file's
@@ -106,21 +182,15 @@ func authoredPos(p *Package, pos token.Pos) (token.Position, bool) {
 // clause (the prelude's) is not the author's, so it reports false there.
 func packageClausePos(p *Package, pos token.Pos) (token.Position, bool) {
 	f := fileAt(p, pos)
-	if f == nil || f.Name == nil || pos >= f.Name.End() || p.Src == nil {
+	i, ok := sourceIndex(p, pos)
+	if f == nil || !ok || f.Name == nil || pos >= f.Name.End() {
 		return token.Position{}, false
 	}
-	phys := p.Fset.File(pos).Name()
-	for i, sf := range p.Src.Files {
-		if strings.TrimSuffix(sf.Name, ".goal")+".go" != phys || i >= len(p.goalFiles) || p.goalFiles[i] == nil {
-			continue
-		}
-		at := token.Position{Filename: sf.Name, Line: 1, Column: 1}
-		if name := p.goalFiles[i].Name; name != nil {
-			at.Line, at.Column = name.Pos().Line, name.Pos().Col
-		}
-		return at, true
+	at := token.Position{Filename: p.Src.Files[i].Name, Line: 1, Column: 1}
+	if name := p.goalFiles[i].Name; name != nil {
+		at.Line, at.Column = name.Pos().Line, name.Pos().Col
 	}
-	return token.Position{}, false
+	return at, true
 }
 
 // payloadTypePos locates an error at pos inside an enum payload field's type, which the

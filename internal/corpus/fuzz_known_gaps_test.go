@@ -8,8 +8,9 @@ import (
 
 // knownGap is an oracle failure FuzzPipeline found and that is recorded but not yet
 // fixed: each is a compiler bug with a saved input under testdata/fuzz/FuzzPipeline. A
-// failure falls in it when its message holds every one of symptoms and, when shape is
-// set, its source has that shape. Recording it keeps the fuzzer from rediscovering a
+// failure falls in it when its message holds one of symptoms — each the specific
+// refusal or parse error the gap causes — and, when shape is set, its source has that
+// shape. Recording it keeps the fuzzer from rediscovering a
 // known bug while every other failure still fails the target; fixing it means deleting
 // the entry.
 type knownGap struct {
@@ -83,14 +84,14 @@ var knownGaps = []knownGap{
 			"checker accepts it silently",
 	},
 	{
-		symptoms: []string{"did not parse"},
+		symptoms: []string{"expected operand, found 'return'", "expected operand, found '{'"},
 		shape:    hasStatementArmInValueMatch,
 		note: "a value-position `match` (`return match …`, `x := match …`) whose arm body is a " +
 			"statement or block (`=> return`, `=> { … }`) is checker-clean, and the backend, " +
 			"rather than refusing, lowers it to Go that does not parse (`return return`)",
 	},
 	{
-		symptoms: []string{"did not parse"},
+		symptoms: []string{"expected ')', found '{'"},
 		shape:    hasVariantAsType,
 		note: "an enum variant written where a type belongs (`x.(Enum.V)`, a field or var of " +
 			"type `Enum.V`) is the author's error, but the emitter rewrites the variant reference " +
@@ -100,7 +101,7 @@ var knownGaps = []knownGap{
 	{symptoms: []string{"doctest sidecar parse"}, note: doctestGap},
 	{symptoms: []string{"generated test did not parse"}, note: doctestGap},
 	{
-		symptoms: []string{"`?`"},
+		symptoms: questionRefusals,
 		shape:    hasNestedQuestion,
 		note: "sema's `?` checks walk only statement-level `?` sites (collectQuestionSites: an " +
 			"expression statement or an assignment's right-hand side), so a `?` nested in an " +
@@ -109,33 +110,44 @@ var knownGaps = []knownGap{
 			"is checker-clean, and the backend refuses it",
 	},
 	{
-		symptoms: []string{"`?`"},
+		symptoms: questionRefusals,
 		shape:    hasQuestionInFuncLit,
 		note: "sema judges a `?` inside a func literal against the enclosing function's " +
 			"signature rather than the literal's own (`func g() Result[…] { func() { f()? } }`), " +
-			"so a `?` in a closure that returns neither Result nor Option is checker-clean, and " +
-			"the backend, which scopes it correctly, refuses it",
+			"so a `?` in a closure that returns neither Result nor Option, or a different " +
+			"closed error type, is checker-clean, and the backend, which scopes it correctly, " +
+			"refuses it",
 	},
 	{
-		symptoms: []string{"`?`"},
+		symptoms: questionRefusals,
 		shape:    hasQuestionInModFunc,
 		note: "sema's `?` checks skip `from func` and `derive func` bodies, so a `?` there that " +
 			"the function cannot propagate is checker-clean, and the backend refuses it",
 	},
 	{
-		symptoms: []string{"[internal-lowering]", "redeclared"},
+		symptoms: []string{"redeclared in this block"},
 		shape:    hasDuplicateEnumName,
 		note: "sema does not reject an enum that repeats a variant name (`enum A { d d }`) or a " +
 			"variant that repeats a payload field name, so it is checker-clean and lowers to Go " +
 			"declaring the variant type or field twice, which [internal-lowering] then reports",
 	},
 	{
-		symptoms: []string{"did not parse"},
+		symptoms: []string{"expected operand, found '}'", "expected operand, found ','"},
 		shape:    hasBadConstructorArity,
 		note: "sema does not check the arity of `Result.Ok`, `Result.Err` or `Option.Some`, so " +
 			"`Result.Ok()` is checker-clean and the backend lowers it, unchecked, to Go that " +
-			"does not parse (`Ok[T, E]{Value: }`)",
+			"does not parse (`Ok[T, E]{Value: }`, or `return , nil` for an open-E Result)",
 	},
+}
+
+// questionRefusals are the backend's refusals of a `?` the checker should have judged:
+// the gaps whose `?` sites sema does not walk (nested, in a closure, in a from or derive
+// func) surface as any of them.
+var questionRefusals = []string{
+	"`?` outside a Result- or Option-returning function",
+	"closed-E `?` needs a closed-E Result-returning callee",
+	"`?` binds a value but the callee returns",
+	"no `from func` conversion declared for",
 }
 
 // doctestGap is the note of the gap two backend messages report, one per transpile path.
@@ -160,21 +172,21 @@ const defaultsGap = "a `...defaults` literal of a type the package does not decl
 // file, falls in, or "".
 func knownGapNote(failure string, file *goalast.File) string {
 	for _, g := range knownGaps {
-		if hasAll(failure, g.symptoms) && (g.shape == nil || g.shape(file)) {
+		if hasAny(failure, g.symptoms) && (g.shape == nil || g.shape(file)) {
 			return g.note
 		}
 	}
 	return ""
 }
 
-// hasAll reports whether s contains every one of subs.
-func hasAll(s string, subs []string) bool {
+// hasAny reports whether s contains one of subs.
+func hasAny(s string, subs []string) bool {
 	for _, sub := range subs {
-		if !strings.Contains(s, sub) {
-			return false
+		if strings.Contains(s, sub) {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // hasStatementArmInValueMatch reports whether file returns or assigns a `match` with an
