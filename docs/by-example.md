@@ -687,7 +687,7 @@ func use(cond bool) Result[int, error] {
 Rejected with:
 
 ```error
-backend: a `?` on the short-circuit side of && / || is not supported; bind it to a variable on its own line first
+qprop_shortcircuit.goal:8:20: error: [question-position] `?` is not supported on the short-circuit side of `&&` or `||`; bind it to a variable on its own line first
 ```
 
 **Why:** `?` unconditionally early-returns a failure, but the right side of `&&` (and `||`)
