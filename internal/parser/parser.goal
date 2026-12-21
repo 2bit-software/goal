@@ -1450,8 +1450,10 @@ func (p *parser) parsePostfix(x ast.Expr) ast.Expr {
 			x = &ast.UnwrapExpr{X: x, Question: q.Pos}
 		case token.LBRACE:
 			// In a control-clause header (exprLev < 0), a "{" begins the body
-			// block, not a composite literal.
-			if p.exprLev < 0 || !compositeOK(x) {
+			// block, not a composite literal. Nor does a "{" that starts a new line:
+			// Go ends the statement at a line-final identifier, `]`, `)` or `}`, so
+			// `x := y` followed by a bare block on the next line is two statements.
+			if p.exprLev < 0 || !compositeOK(x) || p.onNewLine() {
 				return x
 			}
 			x = p.parseCompositeLit(x)

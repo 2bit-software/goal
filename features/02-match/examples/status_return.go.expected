@@ -29,7 +29,8 @@ func label(s Status) string {
 	case Status_Active:
 		return "active"
 	case Status_Cancelled:
-		return v.Reason
+		c := v
+		return c.Reason
 	default:
 		panic("goal: a Status with no variant (a zero value) reached the match at line 12")
 	}

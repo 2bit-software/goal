@@ -302,7 +302,8 @@ func (v Value) asInt() int64 {
 	/*line value.goal:279*/ var n int64
 	switch v1 := v.Variant.(type) {
 	case Value_Int:
-		n = v1.N
+		x := v1
+		/*line value.goal:280*/ n = x.N
 	default:
 		n = 0
 	}
@@ -314,7 +315,8 @@ func (v Value) asFloat() float64 {
 	/*line value.goal:288*/ var f float64
 	switch v1 := v.Variant.(type) {
 	case Value_Float:
-		f = v1.F
+		x := v1
+		/*line value.goal:289*/ f = x.F
 	default:
 		f = 0
 	}
@@ -326,7 +328,8 @@ func (v Value) asStr() string {
 	/*line value.goal:297*/ var s string
 	switch v1 := v.Variant.(type) {
 	case Value_Str:
-		s = v1.S
+		x := v1
+		/*line value.goal:298*/ s = x.S
 	default:
 		s = ""
 	}
@@ -338,7 +341,8 @@ func (v Value) asBool() bool {
 	/*line value.goal:306*/ var b bool
 	switch v1 := v.Variant.(type) {
 	case Value_Bool:
-		b = v1.B
+		x := v1
+		/*line value.goal:307*/ b = x.B
 	default:
 		b = false
 	}
@@ -350,7 +354,8 @@ func (v Value) asStruct() *StructValue {
 	/*line value.goal:315*/ var s *StructValue
 	switch v1 := v.Variant.(type) {
 	case Value_Struct:
-		s = v1.Sv
+		x := v1
+		/*line value.goal:316*/ s = x.Sv
 	default:
 		s = nil
 	}
@@ -362,7 +367,8 @@ func (v Value) asSlice() []Value {
 	/*line value.goal:324*/ var xs []Value
 	switch v1 := v.Variant.(type) {
 	case Value_Slice:
-		xs = v1.Xs
+		x := v1
+		/*line value.goal:325*/ xs = x.Xs
 	default:
 		xs = nil
 	}
@@ -374,7 +380,8 @@ func (v Value) asMap() *MapValue {
 	/*line value.goal:333*/ var m *MapValue
 	switch v1 := v.Variant.(type) {
 	case Value_Map:
-		m = v1.Mv
+		x := v1
+		/*line value.goal:334*/ m = x.Mv
 	default:
 		m = nil
 	}
@@ -386,7 +393,8 @@ func (v Value) asFunc() *FuncValue {
 	/*line value.goal:342*/ var f *FuncValue
 	switch v1 := v.Variant.(type) {
 	case Value_Func:
-		f = v1.Fv
+		x := v1
+		/*line value.goal:343*/ f = x.Fv
 	default:
 		f = nil
 	}
@@ -398,7 +406,8 @@ func (v Value) asVariant() *Variant {
 	/*line value.goal:351*/ var vr *Variant
 	switch v1 := v.Variant.(type) {
 	case Value_Variant:
-		vr = v1.Vr
+		x := v1
+		/*line value.goal:352*/ vr = x.Vr
 	default:
 		vr = nil
 	}
@@ -470,7 +479,8 @@ func (v Value) isStruct() bool {
 	/*line value.goal:405*/ var ok bool
 	switch v1 := v.Variant.(type) {
 	case Value_Struct:
-		ok = v1.Sv != nil
+		x := v1
+		/*line value.goal:406*/ ok = x.Sv != nil
 	default:
 		ok = false
 	}
@@ -494,7 +504,8 @@ func (v Value) isMap() bool {
 	/*line value.goal:423*/ var ok bool
 	switch v1 := v.Variant.(type) {
 	case Value_Map:
-		ok = v1.Mv != nil
+		x := v1
+		/*line value.goal:424*/ ok = x.Mv != nil
 	default:
 		ok = false
 	}
@@ -518,7 +529,8 @@ func (v Value) isVariant() bool {
 	/*line value.goal:441*/ var ok bool
 	switch v1 := v.Variant.(type) {
 	case Value_Variant:
-		ok = v1.Vr != nil
+		x := v1
+		/*line value.goal:442*/ ok = x.Vr != nil
 	default:
 		ok = false
 	}
@@ -561,23 +573,32 @@ func (v Value) Equal(other Value) bool {
 	case Value_Nil:
 		eq = true
 	case Value_Int:
-		eq = v1.N == other.asInt()
+		x := v1
+		/*line value.goal:489*/ eq = x.N == other.asInt()
 	case Value_Float:
-		eq = v1.F == other.asFloat()
+		x := v1
+		/*line value.goal:490*/ eq = x.F == other.asFloat()
 	case Value_Str:
-		eq = v1.S == other.asStr()
+		x := v1
+		/*line value.goal:491*/ eq = x.S == other.asStr()
 	case Value_Bool:
-		eq = v1.B == other.asBool()
+		x := v1
+		/*line value.goal:492*/ eq = x.B == other.asBool()
 	case Value_Struct:
-		eq = structEqual(v1.Sv, other.asStruct())
+		x := v1
+		/*line value.goal:493*/ eq = structEqual(x.Sv, other.asStruct())
 	case Value_Slice:
-		eq = sliceEqual(v1.Xs, other.asSlice())
+		x := v1
+		/*line value.goal:494*/ eq = sliceEqual(x.Xs, other.asSlice())
 	case Value_Map:
-		eq = mapEqual(v1.Mv, other.asMap())
+		x := v1
+		/*line value.goal:495*/ eq = mapEqual(x.Mv, other.asMap())
 	case Value_Func:
-		eq = v1.Fv == other.asFunc()
+		x := v1
+		/*line value.goal:496*/ eq = x.Fv == other.asFunc()
 	case Value_Variant:
-		eq = variantEqual(v1.Vr, other.asVariant())
+		x := v1
+		/*line value.goal:497*/ eq = variantEqual(x.Vr, other.asVariant())
 	default:
 		/*line value.goal:487*/ panic("goal: a Value with no variant (a zero value) reached the match at value.goal:487")
 	}
@@ -642,23 +663,32 @@ func (v Value) String() string {
 	case Value_Nil:
 		s = "nil"
 	case Value_Int:
-		s = strconv.FormatInt(v1.N, 10)
+		x := v1
+		/*line value.goal:552*/ s = strconv.FormatInt(x.N, 10)
 	case Value_Float:
-		s = strconv.FormatFloat(v1.F, 'g', -1, 64)
+		x := v1
+		/*line value.goal:553*/ s = strconv.FormatFloat(x.F, 'g', -1, 64)
 	case Value_Str:
-		s = strconv.Quote(v1.S)
+		x := v1
+		/*line value.goal:554*/ s = strconv.Quote(x.S)
 	case Value_Bool:
-		s = strconv.FormatBool(v1.B)
+		x := v1
+		/*line value.goal:555*/ s = strconv.FormatBool(x.B)
 	case Value_Struct:
-		s = renderStruct(v1.Sv)
+		x := v1
+		/*line value.goal:556*/ s = renderStruct(x.Sv)
 	case Value_Slice:
-		s = renderSlice(v1.Xs)
+		x := v1
+		/*line value.goal:557*/ s = renderSlice(x.Xs)
 	case Value_Map:
-		s = renderMap(v1.Mv)
+		x := v1
+		/*line value.goal:558*/ s = renderMap(x.Mv)
 	case Value_Func:
-		s = renderFunc(v1.Fv)
+		x := v1
+		/*line value.goal:559*/ s = renderFunc(x.Fv)
 	case Value_Variant:
-		s = renderVariant(v1.Vr)
+		x := v1
+		/*line value.goal:560*/ s = renderVariant(x.Vr)
 	default:
 		/*line value.goal:550*/ panic("goal: a Value with no variant (a zero value) reached the match at value.goal:550")
 	}

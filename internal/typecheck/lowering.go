@@ -57,10 +57,12 @@ func loweringFault(p *Package, te types.Error, names, impls map[string]bool) boo
 	}
 	/*line lowering.goal:84*/ if o := blankAssertion(decl, impls); o != nil {
 		spec := *o
-		/*line lowering.goal:86*/ return invalidType(p.Info.Types[spec.Values[0]].Type)
-
+		{
+			/*line lowering.goal:86*/ return invalidType(p.Info.Types[spec.Values[0]].Type)
+		}
 	} else {
-
+		{
+		}
 	}
 	/*line lowering.goal:90*/ return !isBlankDecl(decl)
 }

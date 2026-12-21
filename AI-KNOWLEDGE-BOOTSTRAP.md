@@ -240,7 +240,8 @@ func (Status_Cancelled) isStatus() {}
 func handle2(s Status) {
 	switch v := s.Variant.(type) {
 	case Status_Active:
-		render(v.Since)
+		a := v
+		render(a.Since)
 	default:
 		showPlaceholder()
 	}

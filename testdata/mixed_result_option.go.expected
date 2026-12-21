@@ -43,9 +43,11 @@ func firstName(id string) *string {
 func handle(id string) {
 	v, err := lookup(id)
 	if err != nil {
-		fail(err)
+		e := err
+		fail(e)
 	} else {
-		report(v.Name)
+		u := v
+		report(u.Name)
 	}
 	if o := cache(id); o != nil {
 		u := *o

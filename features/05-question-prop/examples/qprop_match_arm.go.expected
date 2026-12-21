@@ -24,16 +24,18 @@ func lookup(s Shape) (ok int, err error) {
 func area(s Shape) (ok int, err error) {
 	switch v1 := s.Variant.(type) {
 	case Shape_Circle:
+		c := v1
 		{
 			v, err := lookup(s)
 			if err != nil {
 				return ok, err
 			}
-			return v + v1.Radius, nil
+			return v + c.Radius, nil
 		}
 	case Shape_Square:
+		q := v1
 		{
-			return v1.Side, nil
+			return q.Side, nil
 		}
 	default:
 		panic("goal: a Shape with no variant (a zero value) reached the match at line 13")
