@@ -7,12 +7,14 @@ func mkRes() (ok int, err error) {
 func passthrough() (ok int, err error) {
 	v, err1 := mkRes()
 	if err1 != nil {
+		e := err1
 		{
-			return ok, err1
+			return ok, e
 		}
 	} else {
+		n := v
 		{
-			return v, nil
+			return n, nil
 		}
 	}
 }

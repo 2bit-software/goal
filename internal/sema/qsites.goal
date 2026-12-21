@@ -74,7 +74,9 @@ var (
 
 // The reasons a `?` cannot lower where it stands.
 const (
-	misplacedHeader       = "`?` is not supported in an `if`, `for`, `switch` or `select` header; bind it to a variable on its own line before the statement"
+	misplacedHeader       = "`?` is not supported here in an `if`, `for`, `switch` or `select` header — only an `if` or `switch` init, or a `for` init assigning each variable from its own expression, may hold one; bind it to a variable on its own line before the statement"
+	misplacedForInit      = "a `?` in a `for` init lowers only when the init assigns each variable from its own expression (`i, n := start()?, size()`)"
+	misplacedForPost      = "`?` is not supported in a `for` post statement; propagate it inside the loop body"
 	misplacedShortCircuit = "`?` is not supported on the short-circuit side of `&&` or `||`; bind it to a variable on its own line first"
 	misplacedArm          = "`?` is not supported in a `match` arm expression; give the arm a block body (`=> { … }`) and use the `?` in a statement there"
 	misplacedExpr         = "`?` is not supported in this position: it lowers as a whole statement (`x := f()?`, `f()?`), or nested in the expression of a plain statement, `return` or `if` condition that sits directly in a block; bind it to a variable on its own line first"
@@ -279,13 +281,23 @@ func (w *qwalker) wholeSite(s ast.Stmt, u *ast.UnwrapExpr, discard bool, ctx stm
 	w.root(u.X, ctx)
 }
 
-// ifStmt walks an if statement standing at ctx: its condition is a hoist root where the
-// statement stands directly in a block, and an `else if` stands in no block.
+// ifStmt walks an if statement standing at ctx. When its init holds a `?`, or its
+// condition a `?` or value `match` beside an init, the backend moves the init into a
+// wrapping block as an ordinary statement and hoists the condition after it (emit.goal
+// headerPrelude), wherever the statement stands. Otherwise the condition is a hoist
+// root only where the statement stands directly in a block, and an `else if` stands in
+// no block.
 func (w *qwalker) ifStmt(x *ast.IfStmt, ctx stmtCtx) {
-	if x.Init != nil {
+	switch {
+	case x.Init != nil && (initUnwraps(x.Init) || reachesHoistable(x.Cond)):
+		w.stmt(x.Init, inBlock)
+		w.hoist(x.Cond)
+	case x.Init != nil:
 		w.stmt(x.Init, inHeader)
+		w.noHoist(x.Cond, misplacedHeader)
+	default:
+		w.root(x.Cond, ctx)
 	}
-	w.root(x.Cond, ctx)
 	w.block(x.Body)
 	if x.Else != nil {
 		w.stmt(x.Else, inList)
@@ -297,9 +309,11 @@ func (w *qwalker) ifStmt(x *ast.IfStmt, ctx stmtCtx) {
 func (w *qwalker) compoundStmt(s ast.Stmt) {
 	match s {
 		*ast.ForStmt(x) => {
-			w.header(x.Init)
+			w.forInit(x.Init)
 			w.noHoist(x.Cond, misplacedHeader)
-			w.header(x.Post)
+			if x.Post != nil {
+				w.noHoist(x.Post, misplacedForPost)
+			}
 			w.block(x.Body)
 		}
 		*ast.RangeStmt(x) => {
@@ -309,12 +323,12 @@ func (w *qwalker) compoundStmt(s ast.Stmt) {
 			w.block(x.Body)
 		}
 		*ast.SwitchStmt(x) => {
-			w.header(x.Init)
+			w.switchInit(x.Init)
 			w.noHoist(x.Tag, misplacedHeader)
 			w.clauses(x.Body)
 		}
 		*ast.TypeSwitchStmt(x) => {
-			w.header(x.Init)
+			w.switchInit(x.Init)
 			w.header(x.Assign)
 			w.clauses(x.Body)
 		}
@@ -324,6 +338,40 @@ func (w *qwalker) compoundStmt(s ast.Stmt) {
 		_ => {
 			w.noHoist(s, misplacedExpr)
 		}
+	}
+}
+
+// switchInit walks a switch or type switch's init, if any: one holding a `?` moves into
+// a wrapping block as an ordinary statement (emit.goal headerPrelude); any other stays
+// in the header.
+func (w *qwalker) switchInit(init ast.Stmt) {
+	if init != nil && initUnwraps(init) {
+		w.stmt(init, inBlock)
+		return
+	}
+	w.header(init)
+}
+
+// forInit walks a for loop's init, if any. One holding a `?` stays in the header with
+// each right-hand operand hoisted to a temp ahead of the loop, which the backend does
+// only for an assignment of one operand per variable; any other init stays in the
+// header as written.
+func (w *qwalker) forInit(init ast.Stmt) {
+	if init == nil {
+		return
+	}
+	if !initUnwraps(init) {
+		w.header(init)
+		return
+	}
+	a, ok := init.(*ast.AssignStmt)
+	if !ok || len(a.Lhs) != len(a.Rhs) {
+		w.noHoist(init, misplacedForInit)
+		return
+	}
+	w.exprs(a.Lhs, misplacedHeader)
+	for _, r := range a.Rhs {
+		w.hoist(r)
 	}
 }
 
@@ -408,7 +456,7 @@ func (w *qwalker) hoist(x ast.Expr) {
 			w.hoist(s.X)
 		}
 		*ast.KeyValueExpr(kv) => {
-			w.noHoist(kv.Key, misplacedExpr)
+			w.hoist(kv.Key)
 			w.hoist(kv.Value)
 		}
 		*ast.CompositeLit(cl) => {
@@ -499,6 +547,91 @@ func (w *qwalker) arms(m *ast.MatchExpr) {
 			w.noHoist(b, misplacedArm)
 		}
 	}
+}
+
+// initUnwraps reports whether a header's init statement carries a `?` the backend can
+// hoist: one on a path reachesHoistable follows, in an assignment's right-hand side or
+// an expression statement (emit.goal stmtUnwraps).
+func initUnwraps(s ast.Stmt) bool {
+	match s {
+		*ast.AssignStmt(a) => {
+			for _, r := range a.Rhs {
+				if reaches(r, false) {
+					return true
+				}
+			}
+			return false
+		}
+		*ast.ExprStmt(x) => {
+			return reaches(x.X, false)
+		}
+		_ => {
+			return false
+		}
+	}
+}
+
+// reachesHoistable reports whether x carries a `?` or value `match` on a path the
+// backend's hoister lifts out of an expression (emit.goal hoistable).
+func reachesHoistable(x ast.Expr) bool {
+	return reaches(x, true)
+}
+
+// reaches reports whether x carries a `?` — or, when matches is set, a `match` — along
+// the paths the backend's containsUnwrap and containsMatch follow: not into a function
+// literal, a match's arms, or any expression the hoister does not descend.
+func reaches(x ast.Expr, matches bool) bool {
+	if x == nil {
+		return false
+	}
+	match x {
+		*ast.UnwrapExpr => {
+			return true
+		}
+		*ast.MatchExpr => {
+			return matches
+		}
+		*ast.CallExpr(c) => {
+			return reaches(c.Fun, matches) || reachesAny(c.Args, matches)
+		}
+		*ast.BinaryExpr(b) => {
+			return reaches(b.X, matches) || reaches(b.Y, matches)
+		}
+		*ast.ParenExpr(p) => {
+			return reaches(p.X, matches)
+		}
+		*ast.UnaryExpr(u) => {
+			return reaches(u.X, matches)
+		}
+		*ast.StarExpr(st) => {
+			return reaches(st.X, matches)
+		}
+		*ast.IndexExpr(i) => {
+			return reaches(i.X, matches) || reaches(i.Index, matches)
+		}
+		*ast.SelectorExpr(sel) => {
+			return reaches(sel.X, matches)
+		}
+		*ast.KeyValueExpr(kv) => {
+			return reaches(kv.Key, matches) || reaches(kv.Value, matches)
+		}
+		*ast.CompositeLit(cl) => {
+			return reachesAny(cl.Elts, matches)
+		}
+		_ => {
+			return false
+		}
+	}
+}
+
+// reachesAny reports whether any of xs reaches a `?` (or a `match`, with matches).
+func reachesAny(xs []ast.Expr, matches bool) bool {
+	for _, x := range xs {
+		if reaches(x, matches) {
+			return true
+		}
+	}
+	return false
 }
 
 // hasDeriveSpread reports whether cl holds a `...derive(…)` spread element.

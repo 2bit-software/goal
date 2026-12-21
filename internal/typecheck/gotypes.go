@@ -28,10 +28,12 @@ func goTypeDiags(p *Package) []Diagnostic {
 			/*line gotypes.goal:62*/ clean = false
 			/*line gotypes.goal:63*/ if o := depthImportDiag(p, te); o != nil {
 				d := *o
-				/*line gotypes.goal:65*/ diags = append(diags, d)
-
+				{
+					/*line gotypes.goal:65*/ diags = append(diags, d)
+				}
 			} else {
-
+				{
+				}
 			}
 			/*line gotypes.goal:69*/ continue
 		}
@@ -58,10 +60,12 @@ func goTypeDiags(p *Package) []Diagnostic {
 	}
 	/*line gotypes.goal:98*/ if o1 := loweringDiag(p, generated); o1 != nil {
 		d := *o1
-		/*line gotypes.goal:100*/ diags = append(diags, d)
-
+		{
+			/*line gotypes.goal:100*/ diags = append(diags, d)
+		}
 	} else {
-
+		{
+		}
 	}
 	/*line gotypes.goal:104*/ return diags
 }

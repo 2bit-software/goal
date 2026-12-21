@@ -26,102 +26,107 @@ const (
 
 //line msites.goal:35
 func matchReason(reason string) string {
-	/*line msites.goal:36*/ if reason == misplacedHeader {
-		/*line msites.goal:37*/ return misplacedMatchHeader
+	/*line msites.goal:36*/ switch reason {
+	case misplacedHeader, misplacedForInit, misplacedForPost:
+		return misplacedMatchHeader
 	}
-	/*line msites.goal:39*/ return misplacedMatch
+	/*line msites.goal:40*/ return misplacedMatch
 }
 
-//line msites.goal:45
+//line msites.goal:46
 func (w *qwalker) matchStmt(s ast.Stmt, ctx stmtCtx) bool {
-	/*line msites.goal:46*/ header := ""
-	/*line msites.goal:47*/ if !ctx.whole {
-		/*line msites.goal:48*/ header = misplacedMatchHeader
+	/*line msites.goal:47*/ header := ""
+	/*line msites.goal:48*/ if !ctx.whole {
+		/*line msites.goal:49*/ header = misplacedMatchHeader
 	}
-	/*line msites.goal:50*/ switch v := s.(type) {
+	/*line msites.goal:51*/ switch v := s.(type) {
 	case *ast.ExprStmt:
+		x := v
 		{
-			/*line msites.goal:52*/ m, ok := v.X.(*ast.MatchExpr)
-			/*line msites.goal:53*/ if !ok {
-				/*line msites.goal:54*/ return false
+			/*line msites.goal:53*/ m, ok := x.X.(*ast.MatchExpr)
+			/*line msites.goal:54*/ if !ok {
+				/*line msites.goal:55*/ return false
 			}
-			/*line msites.goal:56*/ w.matches = append(w.matches, msite{node: m, misplaced: header})
-			/*line msites.goal:57*/ w.root(m.Subject, ctx)
-			/*line msites.goal:58*/ w.arms(m)
-			/*line msites.goal:59*/ return true
+			/*line msites.goal:57*/ w.matches = append(w.matches, msite{node: m, misplaced: header})
+			/*line msites.goal:58*/ w.root(m.Subject, ctx)
+			/*line msites.goal:59*/ w.arms(m)
+			/*line msites.goal:60*/ return true
 		}
 	case *ast.AssignStmt:
+		x := v
 		{
-			/*line msites.goal:62*/ if len(v.Rhs) != 1 {
-				/*line msites.goal:63*/ return false
+			/*line msites.goal:63*/ if len(x.Rhs) != 1 {
+				/*line msites.goal:64*/ return false
 			}
-			/*line msites.goal:65*/ m, ok := v.Rhs[0].(*ast.MatchExpr)
-			/*line msites.goal:66*/ if !ok {
-				/*line msites.goal:67*/ return false
+			/*line msites.goal:66*/ m, ok := x.Rhs[0].(*ast.MatchExpr)
+			/*line msites.goal:67*/ if !ok {
+				/*line msites.goal:68*/ return false
 			}
-			/*line msites.goal:69*/ reason := header
-			/*line msites.goal:70*/ if _, isIdent := v.Lhs[0].(*ast.Ident); reason == "" && (len(v.Lhs) != 1 || !isIdent) {
-				/*line msites.goal:71*/ reason = misplacedMatchAssign
+			/*line msites.goal:70*/ reason := header
+			/*line msites.goal:71*/ if _, isIdent := x.Lhs[0].(*ast.Ident); reason == "" && (len(x.Lhs) != 1 || !isIdent) {
+				/*line msites.goal:72*/ reason = misplacedMatchAssign
 			}
-			/*line msites.goal:73*/ w.matches = append(w.matches, msite{node: m, value: true, misplaced: reason})
-			/*line msites.goal:74*/ w.exprs(v.Lhs, ctx.reason())
-			/*line msites.goal:75*/ w.root(m.Subject, ctx)
-			/*line msites.goal:76*/ w.valueArms(m)
-			/*line msites.goal:77*/ return true
+			/*line msites.goal:74*/ w.matches = append(w.matches, msite{node: m, value: true, misplaced: reason})
+			/*line msites.goal:75*/ w.exprs(x.Lhs, ctx.reason())
+			/*line msites.goal:76*/ w.root(m.Subject, ctx)
+			/*line msites.goal:77*/ w.valueArms(m)
+			/*line msites.goal:78*/ return true
 		}
 	case *ast.ReturnStmt:
+		x := v
 		{
-			/*line msites.goal:80*/ if len(v.Results) != 1 {
-				/*line msites.goal:81*/ return false
+			/*line msites.goal:81*/ if len(x.Results) != 1 {
+				/*line msites.goal:82*/ return false
 			}
-			/*line msites.goal:83*/ m, ok := v.Results[0].(*ast.MatchExpr)
-			/*line msites.goal:84*/ if !ok {
-				/*line msites.goal:85*/ return false
+			/*line msites.goal:84*/ m, ok := x.Results[0].(*ast.MatchExpr)
+			/*line msites.goal:85*/ if !ok {
+				/*line msites.goal:86*/ return false
 			}
-			/*line msites.goal:87*/ w.matches = append(w.matches, msite{node: m, value: true})
-			/*line msites.goal:88*/ w.root(m.Subject, ctx)
-			/*line msites.goal:89*/ w.valueArms(m)
-			/*line msites.goal:90*/ return true
+			/*line msites.goal:88*/ w.matches = append(w.matches, msite{node: m, value: true})
+			/*line msites.goal:89*/ w.root(m.Subject, ctx)
+			/*line msites.goal:90*/ w.valueArms(m)
+			/*line msites.goal:91*/ return true
 		}
 	case *ast.DeclStmt:
+		x := v
 		{
-			/*line msites.goal:93*/ m, ok := typedVarMatch(v)
-			/*line msites.goal:94*/ if !ok {
-				/*line msites.goal:95*/ return false
+			/*line msites.goal:94*/ m, ok := typedVarMatch(x)
+			/*line msites.goal:95*/ if !ok {
+				/*line msites.goal:96*/ return false
 			}
-			/*line msites.goal:97*/ w.matches = append(w.matches, msite{node: m, value: true})
-			/*line msites.goal:98*/ w.noHoist(m.Subject, misplacedExpr)
-			/*line msites.goal:99*/ w.valueArms(m)
-			/*line msites.goal:100*/ return true
+			/*line msites.goal:98*/ w.matches = append(w.matches, msite{node: m, value: true})
+			/*line msites.goal:99*/ w.noHoist(m.Subject, misplacedExpr)
+			/*line msites.goal:100*/ w.valueArms(m)
+			/*line msites.goal:101*/ return true
 		}
 	default:
 		{
-			/*line msites.goal:103*/ return false
+			/*line msites.goal:104*/ return false
 		}
 	}
 }
 
-//line msites.goal:110
+//line msites.goal:111
 func typedVarMatch(s *ast.DeclStmt) (*ast.MatchExpr, bool) {
-	/*line msites.goal:111*/ gd, ok := s.Decl.(*ast.GenDecl)
-	/*line msites.goal:112*/ if !ok || gd.Tok.String() != "var" || len(gd.Specs) != 1 {
-		/*line msites.goal:113*/ return nil, false
+	/*line msites.goal:112*/ gd, ok := s.Decl.(*ast.GenDecl)
+	/*line msites.goal:113*/ if !ok || gd.Tok.String() != "var" || len(gd.Specs) != 1 {
+		/*line msites.goal:114*/ return nil, false
 	}
-	/*line msites.goal:115*/ vs, ok := gd.Specs[0].(*ast.ValueSpec)
-	/*line msites.goal:116*/ if !ok || len(vs.Names) != 1 || vs.Type == nil || len(vs.Values) != 1 {
-		/*line msites.goal:117*/ return nil, false
+	/*line msites.goal:116*/ vs, ok := gd.Specs[0].(*ast.ValueSpec)
+	/*line msites.goal:117*/ if !ok || len(vs.Names) != 1 || vs.Type == nil || len(vs.Values) != 1 {
+		/*line msites.goal:118*/ return nil, false
 	}
-	/*line msites.goal:119*/ m, ok := vs.Values[0].(*ast.MatchExpr)
-	/*line msites.goal:120*/ return m, ok
+	/*line msites.goal:120*/ m, ok := vs.Values[0].(*ast.MatchExpr)
+	/*line msites.goal:121*/ return m, ok
 }
 
-//line msites.goal:126
+//line msites.goal:127
 func (w *qwalker) valueArms(m *ast.MatchExpr) {
-	/*line msites.goal:127*/ for _, arm := range m.Arms {
-		/*line msites.goal:128*/ if arm == nil {
-			/*line msites.goal:129*/ continue
+	/*line msites.goal:128*/ for _, arm := range m.Arms {
+		/*line msites.goal:129*/ if arm == nil {
+			/*line msites.goal:130*/ continue
 		}
-		/*line msites.goal:131*/ switch b := arm.Body.(type) {
+		/*line msites.goal:132*/ switch b := arm.Body.(type) {
 		case *ast.MatchExpr:
 			w.matches = append(w.matches, msite{node: b, value: true})
 			w.noHoist(b.Subject, misplacedExpr)
@@ -132,75 +137,77 @@ func (w *qwalker) valueArms(m *ast.MatchExpr) {
 	}
 }
 
-//line msites.goal:145
+//line msites.goal:146
 func CheckMatchShape(file *ast.File, info *Info) []Diagnostic {
-	/*line msites.goal:146*/ var diags []Diagnostic
-	/*line msites.goal:147*/ for _, ms := range walkPositions(file).matches {
-		/*line msites.goal:148*/ if ms.misplaced != "" {
-			/*line msites.goal:149*/ diags = append(diags, matchShapeDiag(ms.node.Match, "match-position", ms.misplaced))
+	/*line msites.goal:147*/ var diags []Diagnostic
+	/*line msites.goal:148*/ for _, ms := range walkPositions(file).matches {
+		/*line msites.goal:149*/ if ms.misplaced != "" {
+			/*line msites.goal:150*/ diags = append(diags, matchShapeDiag(ms.node.Match, "match-position", ms.misplaced))
 		}
-		/*line msites.goal:151*/ if !isTypePatternMatch(ms.node) && dispatchQualifier(ms.node) == "" {
-			/*line msites.goal:152*/ diags = append(diags, matchShapeDiag(ms.node.Match, "match-no-variant", "a `match` needs an arm that names a variant (`E.V`, `Result.Ok(v)`, `Option.Some(v)`) or a type to dispatch on; one with no such arm has nothing to switch over"))
+		/*line msites.goal:152*/ if !isTypePatternMatch(ms.node) && dispatchQualifier(ms.node) == "" {
+			/*line msites.goal:153*/ diags = append(diags, matchShapeDiag(ms.node.Match, "match-no-variant", "a `match` needs an arm that names a variant (`E.V`, `Result.Ok(v)`, `Option.Some(v)`) or a type to dispatch on; one with no such arm has nothing to switch over"))
 		}
-		/*line msites.goal:155*/ if ms.value {
-			/*line msites.goal:156*/ diags = append(diags, statementArmDiags(ms.node)...)
+		/*line msites.goal:156*/ if ms.value {
+			/*line msites.goal:157*/ diags = append(diags, statementArmDiags(ms.node)...)
 		}
 	}
-	/*line msites.goal:159*/ return diags
+	/*line msites.goal:160*/ return diags
 }
 
-//line msites.goal:163
+//line msites.goal:164
 func statementArmDiags(m *ast.MatchExpr) []Diagnostic {
-	/*line msites.goal:164*/ var diags []Diagnostic
-	/*line msites.goal:165*/ for _, arm := range m.Arms {
-		/*line msites.goal:166*/ if arm == nil {
-			/*line msites.goal:167*/ continue
+	/*line msites.goal:165*/ var diags []Diagnostic
+	/*line msites.goal:166*/ for _, arm := range m.Arms {
+		/*line msites.goal:167*/ if arm == nil {
+			/*line msites.goal:168*/ continue
 		}
-		/*line msites.goal:169*/ if _, isExpr := arm.Body.(ast.Expr); isExpr || arm.Body == nil {
-			/*line msites.goal:170*/ continue
+		/*line msites.goal:170*/ if _, isExpr := arm.Body.(ast.Expr); isExpr || arm.Body == nil {
+			/*line msites.goal:171*/ continue
 		}
-		/*line msites.goal:172*/ diags = append(diags, matchShapeDiag(arm.Body.Pos(), "match-arm-value", fmt.Sprintf("this `match` is used as a value, so each arm yields an expression; `%s` is a statement — use the `match` as a statement, or make the arm an expression", armBodyLabel(arm.Body))))
+		/*line msites.goal:173*/ diags = append(diags, matchShapeDiag(arm.Body.Pos(), "match-arm-value", fmt.Sprintf("this `match` is used as a value, so each arm yields an expression; `%s` is a statement — use the `match` as a statement, or make the arm an expression", armBodyLabel(arm.Body))))
 	}
-	/*line msites.goal:175*/ return diags
+	/*line msites.goal:176*/ return diags
 }
 
-//line msites.goal:179
+//line msites.goal:180
 func armBodyLabel(n ast.Node) string {
-	/*line msites.goal:180*/ switch n.(type) {
+	/*line msites.goal:181*/ switch n.(type) {
 	case *ast.BlockStmt:
 		{
-			/*line msites.goal:182*/ return "=> { … }"
+			/*line msites.goal:183*/ return "=> { … }"
 		}
 	case *ast.ReturnStmt:
 		{
-			/*line msites.goal:185*/ return "=> return …"
+			/*line msites.goal:186*/ return "=> return …"
 		}
 	default:
 		{
-			/*line msites.goal:188*/ return "the arm"
+			/*line msites.goal:189*/ return "the arm"
 		}
 	}
 }
 
-//line msites.goal:196
+//line msites.goal:197
 func dispatchQualifier(m *ast.MatchExpr) string {
-	/*line msites.goal:197*/ for _, arm := range m.Arms {
-		/*line msites.goal:198*/ if arm == nil {
-			/*line msites.goal:199*/ continue
+	/*line msites.goal:198*/ for _, arm := range m.Arms {
+		/*line msites.goal:199*/ if arm == nil {
+			/*line msites.goal:200*/ continue
 		}
-		/*line msites.goal:201*/ vp, ok := arm.Pattern.(*ast.VariantPattern)
-		/*line msites.goal:202*/ if !ok {
-			/*line msites.goal:203*/ continue
+		/*line msites.goal:202*/ vp, ok := arm.Pattern.(*ast.VariantPattern)
+		/*line msites.goal:203*/ if !ok {
+			/*line msites.goal:204*/ continue
 		}
-		/*line msites.goal:205*/ switch v := vp.Enum.(type) {
+		/*line msites.goal:206*/ switch v := vp.Enum.(type) {
 		case *ast.Ident:
+			e := v
 			{
-				/*line msites.goal:207*/ return v.Name
+				/*line msites.goal:208*/ return e.Name
 			}
 		case *ast.SelectorExpr:
+			e := v
 			{
-				/*line msites.goal:210*/ if pkg, ok := v.X.(*ast.Ident); ok && v.Sel != nil {
-					/*line msites.goal:211*/ return pkg.Name + "." + v.Sel.Name
+				/*line msites.goal:211*/ if pkg, ok := e.X.(*ast.Ident); ok && e.Sel != nil {
+					/*line msites.goal:212*/ return pkg.Name + "." + e.Sel.Name
 				}
 			}
 		default:
@@ -208,23 +215,23 @@ func dispatchQualifier(m *ast.MatchExpr) string {
 			}
 		}
 	}
-	/*line msites.goal:217*/ return ""
+	/*line msites.goal:218*/ return ""
 }
 
-//line msites.goal:222
+//line msites.goal:223
 func isTypePatternMatch(m *ast.MatchExpr) bool {
-	/*line msites.goal:223*/ for _, arm := range m.Arms {
-		/*line msites.goal:224*/ if arm == nil {
-			/*line msites.goal:225*/ continue
+	/*line msites.goal:224*/ for _, arm := range m.Arms {
+		/*line msites.goal:225*/ if arm == nil {
+			/*line msites.goal:226*/ continue
 		}
-		/*line msites.goal:227*/ if _, ok := arm.Pattern.(*ast.TypePattern); ok {
-			/*line msites.goal:228*/ return true
+		/*line msites.goal:228*/ if _, ok := arm.Pattern.(*ast.TypePattern); ok {
+			/*line msites.goal:229*/ return true
 		}
 	}
-	/*line msites.goal:231*/ return false
+	/*line msites.goal:232*/ return false
 }
 
-//line msites.goal:235
+//line msites.goal:236
 func matchShapeDiag(pos token.Pos, code, msg string) Diagnostic {
-	/*line msites.goal:236*/ return Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Error{}}, Feature: "02-match", Code: code, Message: msg}
+	/*line msites.goal:237*/ return Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Error{}}, Feature: "02-match", Code: code, Message: msg}
 }

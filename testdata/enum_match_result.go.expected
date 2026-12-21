@@ -41,11 +41,14 @@ func describe(code int) (ok string, err error) {
 	var label string
 	switch v := ev.Variant.(type) {
 	case Event_Login:
-		label = v.User
+		l := v
+		label = l.User
 	case Event_Logout:
-		label = v.User
+		o := v
+		label = o.User
 	case Event_Failure:
-		label = v.Reason
+		f := v
+		label = f.Reason
 	default:
 		panic("goal: a Event with no variant (a zero value) reached the match at line 22")
 	}

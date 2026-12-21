@@ -147,15 +147,16 @@ func questionAssignFormDiags(body *ast.BlockStmt, nativeMulti bool) []Diagnostic
 				/*line question.goal:186*/ return false
 			}
 		case *ast.AssignStmt:
+			s := v1
 			{
-				/*line question.goal:189*/ for i, rhs := range v1.Rhs {
+				/*line question.goal:189*/ for i, rhs := range s.Rhs {
 					/*line question.goal:190*/ u, ok := rhs.(*ast.UnwrapExpr)
 					/*line question.goal:191*/ if !ok {
 						/*line question.goal:192*/ continue
 					}
-					/*line question.goal:194*/ if len(v1.Lhs) != len(v1.Rhs) {
-						/*line question.goal:198*/ if nativeMulti && len(v1.Rhs) == 1 {
-							/*line question.goal:199*/ for _, lhs := range v1.Lhs {
+					/*line question.goal:194*/ if len(s.Lhs) != len(s.Rhs) {
+						/*line question.goal:198*/ if nativeMulti && len(s.Rhs) == 1 {
+							/*line question.goal:199*/ for _, lhs := range s.Lhs {
 								/*line question.goal:200*/ if !isSimpleAssignTarget(lhs) {
 									/*line question.goal:201*/ diags = append(diags, questionAssignUnsupported(u.Question, "`?` can only assign to a simple variable or `_`, not through a field, index, or other expression"))
 								}
@@ -165,7 +166,7 @@ func questionAssignFormDiags(body *ast.BlockStmt, nativeMulti bool) []Diagnostic
 						/*line question.goal:207*/ diags = append(diags, questionAssignUnsupported(u.Question, "the left-hand side has a different number of variables than the `?` results on the right"))
 						/*line question.goal:209*/ continue
 					}
-					/*line question.goal:211*/ if !isSimpleAssignTarget(v1.Lhs[i]) {
+					/*line question.goal:211*/ if !isSimpleAssignTarget(s.Lhs[i]) {
 						/*line question.goal:212*/ diags = append(diags, questionAssignUnsupported(u.Question, "`?` can only assign to a simple variable or `_`, not through a field, index, or other expression"))
 					}
 				}
@@ -271,14 +272,16 @@ func isFailureType(e ast.Expr) bool {
 func genericHead(e ast.Expr) string {
 	/*line question.goal:340*/ switch v1 := e.(type) {
 	case *ast.IndexExpr:
+		x := v1
 		{
-			/*line question.goal:342*/ if id, ok := v1.X.(*ast.Ident); ok {
+			/*line question.goal:342*/ if id, ok := x.X.(*ast.Ident); ok {
 				/*line question.goal:343*/ return id.Name
 			}
 		}
 	case *ast.IndexListExpr:
+		x := v1
 		{
-			/*line question.goal:347*/ if id, ok := v1.X.(*ast.Ident); ok {
+			/*line question.goal:347*/ if id, ok := x.X.(*ast.Ident); ok {
 				/*line question.goal:348*/ return id.Name
 			}
 		}
@@ -482,13 +485,15 @@ func resolveQuestionCallee(u *ast.UnwrapExpr, info *Info) (sig FuncSig, key stri
 	}
 	/*line question.goal:565*/ switch v1 := call.Fun.(type) {
 	case *ast.Ident:
+		f := v1
 		{
-			/*line question.goal:567*/ s, ok := info.FuncSignatures[v1.Name]
-			/*line question.goal:568*/ return s, v1.Name, ok
+			/*line question.goal:567*/ s, ok := info.FuncSignatures[f.Name]
+			/*line question.goal:568*/ return s, f.Name, ok
 		}
 	case *ast.SelectorExpr:
+		f := v1
 		{
-			/*line question.goal:577*/ key := exprName(v1)
+			/*line question.goal:577*/ key := exprName(f)
 			/*line question.goal:578*/ s, ok := info.FuncSignatures[key]
 			/*line question.goal:579*/ return s, key, ok
 		}
@@ -513,20 +518,22 @@ func isResultErr(fun ast.Expr) bool {
 func errVariantArg(arg ast.Expr) (qual, variant string, ok bool) {
 	/*line question.goal:602*/ switch v1 := arg.(type) {
 	case *ast.SelectorExpr:
+		a := v1
 		{
-			/*line question.goal:604*/ base := exprName(v1.X)
-			/*line question.goal:605*/ if base == "" || v1.Sel == nil {
+			/*line question.goal:604*/ base := exprName(a.X)
+			/*line question.goal:605*/ if base == "" || a.Sel == nil {
 				/*line question.goal:606*/ return "", "", false
 			}
-			/*line question.goal:608*/ return base, v1.Sel.Name, true
+			/*line question.goal:608*/ return base, a.Sel.Name, true
 		}
 	case *ast.VariantLit:
+		a := v1
 		{
-			/*line question.goal:611*/ base := exprName(v1.Enum)
-			/*line question.goal:612*/ if base == "" || v1.Variant == nil {
+			/*line question.goal:611*/ base := exprName(a.Enum)
+			/*line question.goal:612*/ if base == "" || a.Variant == nil {
 				/*line question.goal:613*/ return "", "", false
 			}
-			/*line question.goal:615*/ return base, v1.Variant.Name, true
+			/*line question.goal:615*/ return base, a.Variant.Name, true
 		}
 	default:
 		{

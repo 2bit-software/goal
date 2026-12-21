@@ -15,12 +15,14 @@ func CheckFields(file *ast.File, info *Info) []Diagnostic {
 	/*line fields.goal:39*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
 		/*line fields.goal:40*/ switch v1 := n.(type) {
 		case *ast.CompositeLit:
+			x := v1
 			{
-				/*line fields.goal:42*/ diags = append(diags, checkStructLit(v1, info)...)
+				/*line fields.goal:42*/ diags = append(diags, checkStructLit(x, info)...)
 			}
 		case *ast.VariantLit:
+			x := v1
 			{
-				/*line fields.goal:45*/ diags = append(diags, checkVariantLit(v1, info)...)
+				/*line fields.goal:45*/ diags = append(diags, checkVariantLit(x, info)...)
 			}
 		default:
 			{

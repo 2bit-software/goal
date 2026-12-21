@@ -1670,6 +1670,84 @@ func TestTestFailingDoctestReportsGoalPosition(t *testing.T) {
 	}
 }
 
+const handwrittenFailTestGoal = `package mathx
+
+import "testing"
+
+func TestHandwrittenFails(t *testing.T) {
+	t.Fatalf("handwritten test ran")
+}
+`
+
+// TestTestRunsHandwrittenTestsBesideDoctests proves a hand-written foo_test.goal and
+// foo.goal's doctests both run. Their generated files once shared the name
+// foo_test.go, so the sidecar replaced the hand-written tests and a failing test
+// passed silently.
+func TestTestRunsHandwrittenTestsBesideDoctests(t *testing.T) {
+	dir := goalModule(t, map[string]string{
+		"mathx.goal":      docFailGoal,
+		"mathx_test.goal": handwrittenFailTestGoal,
+	})
+
+	var out, errOut bytes.Buffer
+	if err := run([]string{"test", dir}, &out, &errOut); err == nil {
+		t.Fatal("expected goal test to fail: both the doctest and the hand-written test fail")
+	}
+	combined := out.String() + errOut.String()
+	for _, want := range []string{"TestHandwrittenFails", "doctest square"} {
+		if !strings.Contains(combined, want) {
+			t.Errorf("goal test output is missing %q, so that test did not run:\n%s", want, combined)
+		}
+	}
+}
+
+// TestBuildRefusesDuplicateGeneratedNames proves two .goal files that generate the
+// same Go file name fail the build instead of one silently replacing the other.
+func TestBuildRefusesDuplicateGeneratedNames(t *testing.T) {
+	dir := goalModule(t, map[string]string{
+		"mathx.goal":              docPassGoal,
+		"mathx_doctest_test.goal": handwrittenFailTestGoal,
+	})
+
+	var out, errOut bytes.Buffer
+	err := run([]string{"test", dir}, &out, &errOut)
+	if err == nil {
+		t.Fatal("expected goal test to refuse two files generating mathx_doctest_test.go")
+	}
+	combined := out.String() + errOut.String() + err.Error()
+	if !strings.Contains(combined, "both be named mathx_doctest_test.go") {
+		t.Errorf("error does not name the clashing file:\n%s", combined)
+	}
+}
+
+// TestAssertPanicMapsToAssertLine proves a failing assert's panic frame names the
+// assert's own .goal line. gofmt moves the lowered panic below its `if`, which once
+// made the frame name the line after the assert.
+func TestAssertPanicMapsToAssertLine(t *testing.T) {
+	const src = `package main
+
+import "fmt"
+
+func check(n int) {
+	assert n > 0
+	fmt.Println(n)
+}
+
+func main() {
+	check(0)
+}
+`
+	dir := goalModule(t, map[string]string{"guard.goal": src})
+
+	var out, errOut bytes.Buffer
+	if err := run([]string{"run", dir}, &out, &errOut); err == nil {
+		t.Fatal("expected the failing assert to panic and the run to fail")
+	}
+	if !strings.Contains(errOut.String(), "guard.goal:6 ") {
+		t.Errorf("assert panic not mapped to guard.goal:6 (the assert's line):\n%s", errOut.String())
+	}
+}
+
 // The depth (go/types) stage runs checkers the lexical stage cannot: the
 // must-use ones (discarded-result-error, dropped-stored-result) and the
 // safety-only feature-08 residual on generic/elided literals (emitting the

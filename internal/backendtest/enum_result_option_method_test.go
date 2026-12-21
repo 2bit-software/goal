@@ -89,8 +89,8 @@ func TestResultOptionMethodLowering(t *testing.T) {
 	}
 	// The Ok arm lowers to `return <value>, nil`; the None arm of the Option method
 	// lowers to `return nil`.
-	if !strings.Contains(goSrc, "return v1.Score, nil") {
-		t.Errorf("Result.Ok arm did not lower to `return v1.Score, nil`; got:\n%s", goSrc)
+	if !strings.Contains(goSrc, "p := v1") || !strings.Contains(goSrc, "return p.Score, nil") {
+		t.Errorf("Result.Ok arm did not lower to `p := v1` + `return p.Score, nil`; got:\n%s", goSrc)
 	}
 }
 

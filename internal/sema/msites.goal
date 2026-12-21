@@ -33,7 +33,8 @@ const (
 // matchReason is the reason a `match` cannot lower where a `?` would be misplaced for
 // reason.
 func matchReason(reason string) string {
-	if reason == misplacedHeader {
+	switch reason {
+	case misplacedHeader, misplacedForInit, misplacedForPost:
 		return misplacedMatchHeader
 	}
 	return misplacedMatch

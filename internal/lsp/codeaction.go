@@ -60,15 +60,17 @@ func (s *Server) quickfixActions(p CodeActionParams, text string, version int) [
 	/*line codeaction.goal:85*/ for _, d := range diags {
 		/*line codeaction.goal:86*/ if o1 := d.Fix; o1 != nil {
 			f := *o1
-			/*line codeaction.goal:91*/ if !rangesOverlap(toLSP(text, tokEnd, d).Range, p.Range) {
-				/*line codeaction.goal:92*/ continue
+			{
+				/*line codeaction.goal:91*/ if !rangesOverlap(toLSP(text, tokEnd, d).Range, p.Range) {
+					/*line codeaction.goal:92*/ continue
+				}
+				/*line codeaction.goal:94*/ at := Position{Line: f.Pos.Line - 1, Character: f.Pos.Col - 1}
+				/*line codeaction.goal:95*/ actions = append(actions, CodeAction{Title: quickfixTitle(d.Code), Kind: quickfixKind, Edit: &WorkspaceEdit{DocumentChanges: []TextDocumentEdit{{TextDocument: versionedTextDocumentIdentifier{URI: p.TextDocument.URI, Version: version}, Edits: []TextEdit{{Range: Range{Start: at, End: at}, NewText: f.NewText}}}}}})
 			}
-			/*line codeaction.goal:94*/ at := Position{Line: f.Pos.Line - 1, Character: f.Pos.Col - 1}
-			/*line codeaction.goal:95*/ actions = append(actions, CodeAction{Title: quickfixTitle(d.Code), Kind: quickfixKind, Edit: &WorkspaceEdit{DocumentChanges: []TextDocumentEdit{{TextDocument: versionedTextDocumentIdentifier{URI: p.TextDocument.URI, Version: version}, Edits: []TextEdit{{Range: Range{Start: at, End: at}, NewText: f.NewText}}}}}})
-
 		} else {
-			/*line codeaction.goal:88*/ continue
-
+			{
+				/*line codeaction.goal:88*/ continue
+			}
 		}
 	}
 	/*line codeaction.goal:109*/ return actions

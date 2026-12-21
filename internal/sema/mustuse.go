@@ -16,17 +16,19 @@ func CheckMustUse(file *ast.File, info *Info) []Diagnostic {
 	/*line mustuse.goal:40*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
 		/*line mustuse.goal:41*/ switch v := n.(type) {
 		case *ast.ExprStmt:
+			s := v
 			{
-				/*line mustuse.goal:43*/ if name, ok := resultCallName(v.X, info); ok {
-					/*line mustuse.goal:44*/ diags = append(diags, droppedResult(v.X.Pos(), name))
+				/*line mustuse.goal:43*/ if name, ok := resultCallName(s.X, info); ok {
+					/*line mustuse.goal:44*/ diags = append(diags, droppedResult(s.X.Pos(), name))
 				}
 			}
 		case *ast.AssignStmt:
+			s := v
 			{
-				/*line mustuse.goal:48*/ if d, ok := underscoreDiscard(v, info); ok {
+				/*line mustuse.goal:48*/ if d, ok := underscoreDiscard(s, info); ok {
 					/*line mustuse.goal:49*/ diags = append(diags, d)
 				}
-				/*line mustuse.goal:51*/ if d, ok := trailingErrorDiscard(v, info); ok {
+				/*line mustuse.goal:51*/ if d, ok := trailingErrorDiscard(s, info); ok {
 					/*line mustuse.goal:52*/ diags = append(diags, d)
 				}
 			}

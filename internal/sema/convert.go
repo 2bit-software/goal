@@ -181,15 +181,17 @@ func returnedLit(st ast.Stmt) *ast.CompositeLit {
 func deriveElementProblem(el ast.Expr, src string) string {
 	/*line convert.goal:241*/ switch v := el.(type) {
 	case *ast.KeyValueExpr:
+		kv := v
 		{
-			/*line convert.goal:243*/ if _, ok := v.Key.(*ast.Ident); ok {
+			/*line convert.goal:243*/ if _, ok := kv.Key.(*ast.Ident); ok {
 				/*line convert.goal:244*/ return ""
 			}
 			/*line convert.goal:246*/ return "a `...derive` literal overrides a field by name (`Field: expr` or `Field: _`)"
 		}
 	case *ast.SpreadElement:
+		sp := v
 		{
-			/*line convert.goal:249*/ if derivedFrom(v) == src {
+			/*line convert.goal:249*/ if derivedFrom(sp) == src {
 				/*line convert.goal:250*/ return ""
 			}
 			/*line convert.goal:252*/ return fmt.Sprintf("a `...derive` literal fills the remaining fields with `...derive(%s)`, from its source `%s`, and holds no other spread", src, src)

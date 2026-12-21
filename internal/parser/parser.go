@@ -947,16 +947,18 @@ func (p *parser) parseSwitchStmt() ast.Stmt {
 func isTypeSwitchGuard(s ast.Stmt) bool {
 	/*line parser.goal:1108*/ switch v := s.(type) {
 	case *ast.ExprStmt:
+		g := v
 		{
-			/*line parser.goal:1110*/ ta, ok := v.X.(*ast.TypeAssertExpr)
+			/*line parser.goal:1110*/ ta, ok := g.X.(*ast.TypeAssertExpr)
 			/*line parser.goal:1111*/ return ok && ta.Type == nil
 		}
 	case *ast.AssignStmt:
+		g := v
 		{
-			/*line parser.goal:1114*/ if v.Tok != token.DEFINE || len(v.Rhs) != 1 {
+			/*line parser.goal:1114*/ if g.Tok != token.DEFINE || len(g.Rhs) != 1 {
 				/*line parser.goal:1115*/ return false
 			}
-			/*line parser.goal:1117*/ ta, ok := v.Rhs[0].(*ast.TypeAssertExpr)
+			/*line parser.goal:1117*/ ta, ok := g.Rhs[0].(*ast.TypeAssertExpr)
 			/*line parser.goal:1118*/ return ok && ta.Type == nil
 		}
 	default:
@@ -1236,8 +1238,8 @@ func (p *parser) parsePostfix(x ast.Expr) ast.Expr {
 			q := p.advance()
 			x = &ast.UnwrapExpr{X: x, Question: q.Pos}
 		case token.LBRACE:
-			if p.exprLev < 0 || !compositeOK(x) {
-				/*line parser.goal:1455*/ return x
+			if p.exprLev < 0 || !compositeOK(x) || p.onNewLine() {
+				/*line parser.goal:1457*/ return x
 			}
 			x = p.parseCompositeLit(x)
 		default:
@@ -1246,183 +1248,183 @@ func (p *parser) parsePostfix(x ast.Expr) ast.Expr {
 	}
 }
 
-//line parser.goal:1466
+//line parser.goal:1468
 func compositeOK(x ast.Expr) bool {
-	/*line parser.goal:1469*/ switch x.(type) {
+	/*line parser.goal:1471*/ switch x.(type) {
 	case *ast.Ident:
-		{
-			/*line parser.goal:1470*/ return true
-		}
-	case *ast.SelectorExpr:
-		{
-			/*line parser.goal:1471*/ return true
-		}
-	case *ast.IndexExpr:
 		{
 			/*line parser.goal:1472*/ return true
 		}
-	case *ast.IndexListExpr:
+	case *ast.SelectorExpr:
 		{
 			/*line parser.goal:1473*/ return true
 		}
-	case *ast.ArrayType:
+	case *ast.IndexExpr:
 		{
 			/*line parser.goal:1474*/ return true
 		}
-	case *ast.MapType:
+	case *ast.IndexListExpr:
 		{
 			/*line parser.goal:1475*/ return true
 		}
-	case *ast.StructType:
+	case *ast.ArrayType:
 		{
 			/*line parser.goal:1476*/ return true
 		}
+	case *ast.MapType:
+		{
+			/*line parser.goal:1477*/ return true
+		}
+	case *ast.StructType:
+		{
+			/*line parser.goal:1478*/ return true
+		}
 	default:
 		{
-			/*line parser.goal:1477*/ return false
+			/*line parser.goal:1479*/ return false
 		}
 	}
 }
 
-//line parser.goal:1485
+//line parser.goal:1487
 func (p *parser) parseCallSuffix(fun ast.Expr) ast.Expr {
-	/*line parser.goal:1486*/ lp := p.expect(token.LPAREN)
-	/*line parser.goal:1487*/ prev := p.exprLev
-	/*line parser.goal:1488*/ p.exprLev++
-	/*line parser.goal:1489*/ var args []ast.Expr
-	/*line parser.goal:1490*/ var ellipsis token.Pos
-	/*line parser.goal:1491*/ labeled := false
-	/*line parser.goal:1492*/ for !p.at(token.RPAREN) && !p.at(token.EOF) {
-		/*line parser.goal:1493*/ arg := p.parseCallArg()
-		/*line parser.goal:1494*/ if _, ok := arg.(*ast.LabeledArg); ok {
-			/*line parser.goal:1495*/ labeled = true
+	/*line parser.goal:1488*/ lp := p.expect(token.LPAREN)
+	/*line parser.goal:1489*/ prev := p.exprLev
+	/*line parser.goal:1490*/ p.exprLev++
+	/*line parser.goal:1491*/ var args []ast.Expr
+	/*line parser.goal:1492*/ var ellipsis token.Pos
+	/*line parser.goal:1493*/ labeled := false
+	/*line parser.goal:1494*/ for !p.at(token.RPAREN) && !p.at(token.EOF) {
+		/*line parser.goal:1495*/ arg := p.parseCallArg()
+		/*line parser.goal:1496*/ if _, ok := arg.(*ast.LabeledArg); ok {
+			/*line parser.goal:1497*/ labeled = true
 		}
-		/*line parser.goal:1497*/ args = append(args, arg)
-		/*line parser.goal:1498*/ if p.at(token.ELLIPSIS) {
-			/*line parser.goal:1499*/ ellipsis = p.advance().Pos
-			/*line parser.goal:1500*/ if p.at(token.COMMA) {
-				/*line parser.goal:1501*/ p.advance()
+		/*line parser.goal:1499*/ args = append(args, arg)
+		/*line parser.goal:1500*/ if p.at(token.ELLIPSIS) {
+			/*line parser.goal:1501*/ ellipsis = p.advance().Pos
+			/*line parser.goal:1502*/ if p.at(token.COMMA) {
+				/*line parser.goal:1503*/ p.advance()
 			}
-			/*line parser.goal:1503*/ break
+			/*line parser.goal:1505*/ break
 		}
-		/*line parser.goal:1505*/ if p.at(token.COMMA) {
-			/*line parser.goal:1506*/ p.advance()
+		/*line parser.goal:1507*/ if p.at(token.COMMA) {
+			/*line parser.goal:1508*/ p.advance()
 		} else {
-			/*line parser.goal:1508*/ break
+			/*line parser.goal:1510*/ break
 		}
 	}
-	/*line parser.goal:1511*/ p.exprLev = prev
-	/*line parser.goal:1512*/ rp := p.expect(token.RPAREN)
-	/*line parser.goal:1513*/ if labeled {
-		/*line parser.goal:1514*/ return p.makeVariantLit(fun, lp.Pos, args, rp.Pos)
+	/*line parser.goal:1513*/ p.exprLev = prev
+	/*line parser.goal:1514*/ rp := p.expect(token.RPAREN)
+	/*line parser.goal:1515*/ if labeled {
+		/*line parser.goal:1516*/ return p.makeVariantLit(fun, lp.Pos, args, rp.Pos)
 	}
-	/*line parser.goal:1516*/ return &ast.CallExpr{Fun: fun, Lparen: lp.Pos, Args: args, Ellipsis: ellipsis, Rparen: rp.Pos}
+	/*line parser.goal:1518*/ return &ast.CallExpr{Fun: fun, Lparen: lp.Pos, Args: args, Ellipsis: ellipsis, Rparen: rp.Pos}
 }
 
-//line parser.goal:1527
+//line parser.goal:1529
 func (p *parser) parseIndexSuffix(x ast.Expr) ast.Expr {
-	/*line parser.goal:1528*/ lb := p.expect(token.LBRACK)
-	/*line parser.goal:1529*/ prev := p.exprLev
-	/*line parser.goal:1530*/ p.exprLev++
-	/*line parser.goal:1533*/ if p.at(token.COLON) {
-		/*line parser.goal:1534*/ return p.finishSlice(x, lb.Pos, prev, nil)
+	/*line parser.goal:1530*/ lb := p.expect(token.LBRACK)
+	/*line parser.goal:1531*/ prev := p.exprLev
+	/*line parser.goal:1532*/ p.exprLev++
+	/*line parser.goal:1535*/ if p.at(token.COLON) {
+		/*line parser.goal:1536*/ return p.finishSlice(x, lb.Pos, prev, nil)
 	}
-	/*line parser.goal:1536*/ first := p.parseExpr()
-	/*line parser.goal:1537*/ if p.at(token.COLON) {
-		/*line parser.goal:1538*/ return p.finishSlice(x, lb.Pos, prev, first)
+	/*line parser.goal:1538*/ first := p.parseExpr()
+	/*line parser.goal:1539*/ if p.at(token.COLON) {
+		/*line parser.goal:1540*/ return p.finishSlice(x, lb.Pos, prev, first)
 	}
-	/*line parser.goal:1541*/ indices := []ast.Expr{first}
-	/*line parser.goal:1542*/ for p.at(token.COMMA) {
-		/*line parser.goal:1543*/ p.advance()
-		/*line parser.goal:1544*/ if p.at(token.RBRACK) {
-			/*line parser.goal:1545*/ break
+	/*line parser.goal:1543*/ indices := []ast.Expr{first}
+	/*line parser.goal:1544*/ for p.at(token.COMMA) {
+		/*line parser.goal:1545*/ p.advance()
+		/*line parser.goal:1546*/ if p.at(token.RBRACK) {
+			/*line parser.goal:1547*/ break
 		}
-		/*line parser.goal:1547*/ indices = append(indices, p.parseExpr())
+		/*line parser.goal:1549*/ indices = append(indices, p.parseExpr())
 	}
-	/*line parser.goal:1549*/ p.exprLev = prev
-	/*line parser.goal:1550*/ rb := p.expect(token.RBRACK)
-	/*line parser.goal:1551*/ if len(indices) == 1 {
-		/*line parser.goal:1552*/ return &ast.IndexExpr{X: x, Lbrack: lb.Pos, Index: indices[0], Rbrack: rb.Pos}
+	/*line parser.goal:1551*/ p.exprLev = prev
+	/*line parser.goal:1552*/ rb := p.expect(token.RBRACK)
+	/*line parser.goal:1553*/ if len(indices) == 1 {
+		/*line parser.goal:1554*/ return &ast.IndexExpr{X: x, Lbrack: lb.Pos, Index: indices[0], Rbrack: rb.Pos}
 	}
-	/*line parser.goal:1554*/ return &ast.IndexListExpr{X: x, Lbrack: lb.Pos, Indices: indices, Rbrack: rb.Pos}
+	/*line parser.goal:1556*/ return &ast.IndexListExpr{X: x, Lbrack: lb.Pos, Indices: indices, Rbrack: rb.Pos}
 }
 
-//line parser.goal:1562
+//line parser.goal:1564
 func (p *parser) finishSlice(x ast.Expr, lbrack token.Pos, prevLev int, low ast.Expr) ast.Expr {
-	/*line parser.goal:1563*/ s := &ast.SliceExpr{High: nil, Max: nil, X: x, Lbrack: lbrack, Low: low}
-	/*line parser.goal:1564*/ p.expect(token.COLON)
-	/*line parser.goal:1565*/ if !p.at(token.RBRACK) && !p.at(token.COLON) {
-		/*line parser.goal:1566*/ s.High = p.parseExpr()
+	/*line parser.goal:1565*/ s := &ast.SliceExpr{High: nil, Max: nil, X: x, Lbrack: lbrack, Low: low}
+	/*line parser.goal:1566*/ p.expect(token.COLON)
+	/*line parser.goal:1567*/ if !p.at(token.RBRACK) && !p.at(token.COLON) {
+		/*line parser.goal:1568*/ s.High = p.parseExpr()
 	}
-	/*line parser.goal:1568*/ if p.at(token.COLON) {
-		/*line parser.goal:1569*/ p.advance()
-		/*line parser.goal:1570*/ if !p.at(token.RBRACK) {
-			/*line parser.goal:1571*/ s.Max = p.parseExpr()
+	/*line parser.goal:1570*/ if p.at(token.COLON) {
+		/*line parser.goal:1571*/ p.advance()
+		/*line parser.goal:1572*/ if !p.at(token.RBRACK) {
+			/*line parser.goal:1573*/ s.Max = p.parseExpr()
 		}
 	}
-	/*line parser.goal:1574*/ p.exprLev = prevLev
-	/*line parser.goal:1575*/ rb := p.expect(token.RBRACK)
-	/*line parser.goal:1576*/ s.Rbrack = rb.Pos
-	/*line parser.goal:1577*/ return s
+	/*line parser.goal:1576*/ p.exprLev = prevLev
+	/*line parser.goal:1577*/ rb := p.expect(token.RBRACK)
+	/*line parser.goal:1578*/ s.Rbrack = rb.Pos
+	/*line parser.goal:1579*/ return s
 }
 
-//line parser.goal:1582
+//line parser.goal:1584
 func (p *parser) parseCompositeLit(typ ast.Expr) ast.Expr {
-	/*line parser.goal:1583*/ lb := p.expect(token.LBRACE)
-	/*line parser.goal:1584*/ cl := &ast.CompositeLit{Type: typ, Lbrace: lb.Pos}
-	/*line parser.goal:1585*/ prev := p.exprLev
-	/*line parser.goal:1586*/ p.exprLev++
-	/*line parser.goal:1587*/ for !p.at(token.RBRACE) && !p.at(token.EOF) {
-		/*line parser.goal:1588*/ cl.Elts = append(cl.Elts, p.parseElement())
-		/*line parser.goal:1589*/ if p.at(token.COMMA) {
-			/*line parser.goal:1590*/ p.advance()
+	/*line parser.goal:1585*/ lb := p.expect(token.LBRACE)
+	/*line parser.goal:1586*/ cl := &ast.CompositeLit{Type: typ, Lbrace: lb.Pos}
+	/*line parser.goal:1587*/ prev := p.exprLev
+	/*line parser.goal:1588*/ p.exprLev++
+	/*line parser.goal:1589*/ for !p.at(token.RBRACE) && !p.at(token.EOF) {
+		/*line parser.goal:1590*/ cl.Elts = append(cl.Elts, p.parseElement())
+		/*line parser.goal:1591*/ if p.at(token.COMMA) {
+			/*line parser.goal:1592*/ p.advance()
 		} else {
-			/*line parser.goal:1592*/ break
+			/*line parser.goal:1594*/ break
 		}
 	}
-	/*line parser.goal:1595*/ p.exprLev = prev
-	/*line parser.goal:1596*/ rb := p.expect(token.RBRACE)
-	/*line parser.goal:1597*/ cl.Rbrace = rb.Pos
-	/*line parser.goal:1598*/ p.checkSpreadKeyed(cl)
-	/*line parser.goal:1599*/ return cl
+	/*line parser.goal:1597*/ p.exprLev = prev
+	/*line parser.goal:1598*/ rb := p.expect(token.RBRACE)
+	/*line parser.goal:1599*/ cl.Rbrace = rb.Pos
+	/*line parser.goal:1600*/ p.checkSpreadKeyed(cl)
+	/*line parser.goal:1601*/ return cl
 }
 
-//line parser.goal:1605
+//line parser.goal:1607
 func (p *parser) checkSpreadKeyed(cl *ast.CompositeLit) {
-	/*line parser.goal:1606*/ spread := false
-	/*line parser.goal:1607*/ for _, el := range cl.Elts {
-		/*line parser.goal:1608*/ _, isSpread := el.(*ast.SpreadElement)
-		/*line parser.goal:1609*/ spread = spread || isSpread
+	/*line parser.goal:1608*/ spread := false
+	/*line parser.goal:1609*/ for _, el := range cl.Elts {
+		/*line parser.goal:1610*/ _, isSpread := el.(*ast.SpreadElement)
+		/*line parser.goal:1611*/ spread = spread || isSpread
 	}
-	/*line parser.goal:1611*/ if !spread {
-		/*line parser.goal:1612*/ return
+	/*line parser.goal:1613*/ if !spread {
+		/*line parser.goal:1614*/ return
 	}
-	/*line parser.goal:1614*/ for _, el := range cl.Elts {
-		/*line parser.goal:1615*/ _, isSpread := el.(*ast.SpreadElement)
-		/*line parser.goal:1616*/ if _, keyed := el.(*ast.KeyValueExpr); !keyed && !isSpread {
-			/*line parser.goal:1617*/ p.errorf(el.Pos(), "a literal with a `...` spread names its other fields: write `Field: value`")
-			/*line parser.goal:1618*/ return
+	/*line parser.goal:1616*/ for _, el := range cl.Elts {
+		/*line parser.goal:1617*/ _, isSpread := el.(*ast.SpreadElement)
+		/*line parser.goal:1618*/ if _, keyed := el.(*ast.KeyValueExpr); !keyed && !isSpread {
+			/*line parser.goal:1619*/ p.errorf(el.Pos(), "a literal with a `...` spread names its other fields: write `Field: value`")
+			/*line parser.goal:1620*/ return
 		}
 	}
 }
 
-//line parser.goal:1625
+//line parser.goal:1627
 func (p *parser) parseElement() ast.Expr {
-	/*line parser.goal:1626*/ if p.at(token.ELLIPSIS) {
-		/*line parser.goal:1627*/ return p.parseSpreadElement()
+	/*line parser.goal:1628*/ if p.at(token.ELLIPSIS) {
+		/*line parser.goal:1629*/ return p.parseSpreadElement()
 	}
-	/*line parser.goal:1629*/ x := p.parseElementValue()
-	/*line parser.goal:1630*/ if p.at(token.COLON) {
-		/*line parser.goal:1631*/ colon := p.advance()
-		/*line parser.goal:1632*/ return &ast.KeyValueExpr{Key: x, Colon: colon.Pos, Value: p.parseElementValue()}
+	/*line parser.goal:1631*/ x := p.parseElementValue()
+	/*line parser.goal:1632*/ if p.at(token.COLON) {
+		/*line parser.goal:1633*/ colon := p.advance()
+		/*line parser.goal:1634*/ return &ast.KeyValueExpr{Key: x, Colon: colon.Pos, Value: p.parseElementValue()}
 	}
-	/*line parser.goal:1634*/ return x
+	/*line parser.goal:1636*/ return x
 }
 
-//line parser.goal:1639
+//line parser.goal:1641
 func (p *parser) parseElementValue() ast.Expr {
-	/*line parser.goal:1640*/ if p.at(token.LBRACE) {
-		/*line parser.goal:1641*/ return p.parseCompositeLit(nil)
+	/*line parser.goal:1642*/ if p.at(token.LBRACE) {
+		/*line parser.goal:1643*/ return p.parseCompositeLit(nil)
 	}
-	/*line parser.goal:1643*/ return p.parseExpr()
+	/*line parser.goal:1645*/ return p.parseExpr()
 }

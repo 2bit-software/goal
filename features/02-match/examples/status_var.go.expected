@@ -30,7 +30,8 @@ func describe(s Status) string {
 	case Status_Active:
 		d = "active"
 	case Status_Cancelled:
-		d = v.Reason
+		c := v
+		d = c.Reason
 	default:
 		panic("goal: a Status with no variant (a zero value) reached the match at line 12")
 	}

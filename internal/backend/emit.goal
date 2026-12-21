@@ -40,17 +40,27 @@ type emitter struct {
 	// Result.Ok/Err` / `return Option.Some/None` constructor lowers to the native
 	// (T, error) pair / pointer form. roNone outside a Result/Option function.
 	fnKind roKind
-	// renames maps an identifier to its replacement within the currently-emitting
-	// match arm body (e.g. an Ok binding `cfg` -> a gensym `v`). Empty outside a
-	// match arm; consulted by the Ident emission.
-	renames map[string]string
 	// bindingFields maps each active enum-match payload binding to its variant's
 	// field-name set, so a field access on the binding (`a.since`) exports to the
-	// generated Go field (`<guard>.Since`). It is keyed by source binding name and
-	// scoped per arm like renames — set on entry to emitEnumArm, restored on exit —
-	// so a nested match arm contributes its own binding while an OUTER binding
-	// referenced from within it still resolves. Empty outside an enum match arm.
+	// generated Go field (`a.Since`). It is keyed by source binding name and scoped
+	// per arm — set on entry to emitEnumArm, restored on exit — so a nested match arm
+	// contributes its own binding while an OUTER binding referenced from within it
+	// still resolves. A function literal that redeclares the name hides the entry for
+	// its body. Empty outside an enum match arm.
 	bindingFields map[string]map[string]bool
+	// breakFrames is the stack of source-level break targets (for, range, switch,
+	// type switch, select) around the statement being emitted, innermost last; a
+	// function body or literal starts a barrier frame. A match lowers to a Go switch
+	// for some scrutinees and to if/else for others, so an unlabeled `break` in an arm
+	// is emitted as `break <label>` naming its source target, keeping one meaning.
+	breakFrames []breakFrame
+	// pendingLabel is the author's label on the break target about to be emitted, so
+	// an arm `break` reuses it instead of minting a second label.
+	pendingLabel string
+	// preludeDone marks an if, for or switch whose header prelude (a `?` in its init,
+	// which Go cannot hold in a header) was already emitted ahead of it, so the header
+	// itself emits without that part.
+	preludeDone map[ast.Stmt]bool
 	// fileIdents is the set of identifiers used anywhere in the file; it seeds each
 	// function's gensym collision set so a generated name never clashes with source.
 	fileIdents map[string]bool
@@ -190,11 +200,11 @@ func emitFileProbe(f *ast.File, info *sema.Info, suppressPrelude bool, srcFile, 
 		probeMode:          probeMode,
 		resolvedMatchTypes: resolved,
 		// Map fields set explicitly at construction so the literal carries no
-		// unsafe nil map (a nil map panics on write). renames/armFields/taken/
+		// unsafe nil map (a nil map panics on write). bindingFields/taken/
 		// recvTypes/curParams start empty and are (re)seeded per funcDecl or per
 		// match arm.
-		renames:       map[string]string{},
 		bindingFields: map[string]map[string]bool{},
+		preludeDone:   map[ast.Stmt]bool{},
 		taken:         map[string]bool{},
 		hoisted:       map[ast.Expr]string{},
 		recvTypes: map[string]string{},
@@ -208,6 +218,32 @@ func emitFileProbe(f *ast.File, info *sema.Info, suppressPrelude bool, srcFile, 
 		return "", false, nil, nil, e.err
 	}
 	return e.b.String(), e.usedOptionHelper, e.warns, e.unresolvedMatches, nil
+}
+
+// hideShadowedBindings removes from bindingFields every enum-arm binding that a
+// function literal's signature redeclares, so `w.s` on the literal's own `w` keeps
+// its source field name; it returns the removed entries for the caller to restore.
+func (e *emitter) hideShadowedBindings(ft *ast.FuncType) map[string]map[string]bool {
+	hidden := map[string]map[string]bool{}
+	for nm, fs := range e.bindingFields {
+		if declaresName(ft, nm) {
+			hidden[nm] = fs
+		}
+	}
+	for nm := range hidden {
+		delete(e.bindingFields, nm)
+	}
+	return hidden
+}
+
+// breakFrame is one source-level break target. label names it once an unlabeled
+// `break` in a match arm inside it needs a target (the author's own label, or a
+// fresh one); armDepth counts the match arms open since the target was entered; a
+// barrier frame stands for a function boundary, which no `break` crosses.
+type breakFrame struct {
+	label    string
+	armDepth int
+	barrier  bool
 }
 
 // gensym returns a fresh identifier built from want that collides with no name in
@@ -609,6 +645,8 @@ func (e *emitter) funcDecl(d *ast.FuncDecl) {
 	prevRecvTypes := e.recvTypes
 	prevCurParams := e.curParams
 	prevNativeErr, prevLeadNames := e.nativeErr, e.leadNames
+	prevFrames := e.breakFrames
+	e.breakFrames = []breakFrame{breakFrame{barrier: true}}
 	e.fnKind, e.taken, e.okName, e.errName = kind, e.newScope(), "", ""
 	e.closedT, e.closedE = closedT, closedE
 	e.recvTypes = e.buildRecvTypes(d)
@@ -650,6 +688,7 @@ func (e *emitter) funcDecl(d *ast.FuncDecl) {
 		e.recvTypes = prevRecvTypes
 		e.curParams = prevCurParams
 		e.nativeErr, e.leadNames = prevNativeErr, prevLeadNames
+		e.breakFrames = prevFrames
 	}()
 
 	// A pointer receiver on an enum (`func (v *E) m()`) is not a supported form
@@ -867,8 +906,7 @@ func (e *emitter) block(b *ast.BlockStmt) {
 // error off-by-N; the per-statement directive re-anchors every statement (and its
 // lowered lines) to its own source line. Only in package mode (srcFile set); the gofmt
 // step keeps the comment on the statement's line and the goal parser strips it as trivia,
-// so declSites' re-parse is unaffected. block wraps this in `{…}`; optionMatch reuses it
-// to inline a statement-position arm body (see optionArm).
+// so declSites' re-parse is unaffected. block wraps this in `{…}`.
 func (e *emitter) blockInner(b *ast.BlockStmt) {
 	for _, s := range b.List {
 		if e.srcFile != "" && s.Pos().IsValid() {
@@ -980,9 +1018,21 @@ func (e *emitter) stmt(s ast.Stmt) {
 			e.expr(s.Value)
 		}
 		*ast.LabeledStmt(s) => {
+			// A header prelude goes ahead of the label: a label must sit directly on
+			// its for/switch/select for `break L` / `continue L` to name it.
+			opened := e.headerPrelude(s.Stmt)
+			if opened {
+				e.anchor(s)
+			}
 			e.p(s.Label.Name)
 			e.p(":\n")
+			if isBreakTarget(s.Stmt) {
+				e.pendingLabel = s.Label.Name
+			}
 			e.stmt(s.Stmt)
+			if opened {
+				e.p("\n}")
+			}
 		}
 		*ast.DeclStmt(s) => {
 			// `var name T = match …` over an enum lowers to a `var name T` declaration
@@ -1001,11 +1051,7 @@ func (e *emitter) stmt(s ast.Stmt) {
 			e.expr(s.Call)
 		}
 		*ast.BranchStmt(s) => {
-			e.p(s.Tok.String())
-			if s.Label != nil {
-				e.p(" ")
-				e.p(s.Label.Name)
-			}
+			e.branchStmt(s)
 		}
 		*ast.AssertStmt(s) => {
 			e.assertStmt(s)
@@ -1017,6 +1063,142 @@ func (e *emitter) stmt(s ast.Stmt) {
 			e.fail("unsupported statement %T", s)
 		}
 	}
+}
+
+// branchStmt emits a branch statement. An unlabeled `break` inside a match arm is
+// emitted as `break <label>` naming its source target — the innermost enclosing for,
+// switch or select, as if the match were not there — because the lowering puts some
+// arms inside a Go switch of its own and others inside if/else.
+func (e *emitter) branchStmt(s *ast.BranchStmt) {
+	e.p(s.Tok.String())
+	if s.Label != nil {
+		e.p(" " + s.Label.Name)
+		return
+	}
+	if s.Tok != token.BREAK || len(e.breakFrames) == 0 {
+		return
+	}
+	top := e.breakFrames[len(e.breakFrames)-1]
+	if top.armDepth == 0 {
+		return
+	}
+	if top.barrier {
+		e.fail("a `break` in a match arm at line %d has no enclosing for, switch or select to exit", s.TokPos.Line)
+		return
+	}
+	if top.label == "" {
+		e.fail("internal: the `break` in a match arm at line %d has no target label", s.TokPos.Line)
+		return
+	}
+	e.p(" " + top.label)
+}
+
+// enterArm and exitArm bracket a match arm body, so a `break` inside it knows it
+// must name its source target.
+func (e *emitter) enterArm() {
+	if n := len(e.breakFrames); n > 0 {
+		e.breakFrames[n-1].armDepth++
+	}
+}
+
+func (e *emitter) exitArm() {
+	if n := len(e.breakFrames); n > 0 {
+		e.breakFrames[n-1].armDepth--
+	}
+}
+
+// enterBreakable opens the source break target s, whose body is body. When an
+// unlabeled `break` in a match arm inside it targets s, s needs a label: the
+// author's own (handed over by the enclosing LabeledStmt) or a fresh one emitted
+// here, after which the statement's line is re-anchored. Go rejects an unused label,
+// so a fresh one is minted only when armBreaks finds such a `break`.
+func (e *emitter) enterBreakable(s ast.Stmt, body ast.Node) {
+	label := e.pendingLabel
+	e.pendingLabel = ""
+	if label == "" && armBreaks(body) {
+		label = e.gensym("arms")
+		e.p(label + ":\n")
+		e.anchor(s)
+	}
+	e.breakFrames = append(e.breakFrames, breakFrame{label: label})
+}
+
+func (e *emitter) exitBreakable() {
+	e.breakFrames = e.breakFrames[:len(e.breakFrames)-1]
+}
+
+// anchor re-anchors the next emitted line to n's source line (package mode only),
+// after the lowering inserted lines of its own ahead of n.
+func (e *emitter) anchor(n ast.Node) {
+	if e.srcFile != "" && n.Pos().IsValid() {
+		e.p(fmt.Sprintf("/*line %s:%d*/", e.srcFile, n.Pos().Line))
+	}
+}
+
+// isBreakTarget reports whether s is a statement an unlabeled `break` can exit.
+func isBreakTarget(s ast.Stmt) bool {
+	match s {
+		*ast.ForStmt(_) => {
+			return true
+		}
+		*ast.RangeStmt(_) => {
+			return true
+		}
+		*ast.SwitchStmt(_) => {
+			return true
+		}
+		*ast.TypeSwitchStmt(_) => {
+			return true
+		}
+		*ast.SelectStmt(_) => {
+			return true
+		}
+		_ => {
+			return false
+		}
+	}
+}
+
+// armBreaks reports whether body holds an unlabeled `break` inside a match arm that
+// exits the break target owning body. It looks through match arms, but not into a
+// nested break target or function literal, which own the breaks inside them.
+func armBreaks(body ast.Node) bool {
+	return scanArmBreaks(body, false)
+}
+
+func scanArmBreaks(n ast.Node, inArm bool) bool {
+	found := false
+	ast.Walk(identFinder(func(node ast.Node) bool {
+		if found {
+			return false
+		}
+		if s, ok := node.(ast.Stmt); ok && isBreakTarget(s) {
+			return false
+		}
+		match node {
+			*ast.BranchStmt(b) => {
+				if inArm && b.Tok == token.BREAK && b.Label == nil {
+					found = true
+				}
+				return false
+			}
+			*ast.MatchExpr(m) => {
+				for _, arm := range m.Arms {
+					if scanArmBreaks(arm.Body, true) {
+						found = true
+					}
+				}
+				return false
+			}
+			*ast.FuncLit(_) => {
+				return false
+			}
+			_ => {
+				return true
+			}
+		}
+	}), n)
+	return found
 }
 
 // assertStmt lowers a goal `assert` to a runtime guard `if !(<cond>) { panic(...) }`
@@ -1033,7 +1215,13 @@ func (e *emitter) assertStmt(s *ast.AssertStmt) {
 	condText := e.exprText(s.Cond)
 	e.p("if !(")
 	e.expr(s.Cond)
-	e.p(") { panic(")
+	e.p(") {\n")
+	if e.srcFile != "" && s.Pos().IsValid() {
+		// gofmt puts the panic on the line below the `if`, so the statement's own
+		// directive would name the assert's line + 1 in the panic frame.
+		e.p(fmt.Sprintf("/*line %s:%d*/", e.srcFile, s.Pos().Line))
+	}
+	e.p("panic(")
 	if s.Msg == nil {
 		e.p(strconv.Quote("assertion failed: " + condText))
 	} else {
@@ -1046,14 +1234,18 @@ func (e *emitter) assertStmt(s *ast.AssertStmt) {
 		}
 		e.p(")")
 	}
-	e.p(") }")
+	e.p(")\n}")
 }
 
 func (e *emitter) ifStmt(s *ast.IfStmt) {
+	opened := !e.preludeDone[s] && e.headerPrelude(s)
+	if opened {
+		e.anchor(s)
+	}
 	e.p("if ")
 	prevHeader := e.inHeader
 	e.inHeader = true
-	if s.Init != nil {
+	if s.Init != nil && !e.preludeDone[s] {
 		e.stmt(s.Init)
 		e.p("; ")
 	}
@@ -1065,14 +1257,113 @@ func (e *emitter) ifStmt(s *ast.IfStmt) {
 		e.p(" else ")
 		e.stmt(s.Else)
 	}
+	if opened {
+		e.p("\n}")
+	}
+}
+
+// headerPrelude lowers ahead of s the part of its header Go cannot hold: a `?` in an
+// if, for or switch init expands to an unwrap with an early return. It opens a block
+// that scopes the lowered init (the caller closes it when this reports true) and
+// marks s so its header emits without that part.
+//
+// An if or switch init runs once, so it moves into the block as an ordinary
+// statement, followed by any hoisted `?` of the if condition that may read it. A for
+// init stays in the header, which gives each iteration its own loop variable: only
+// its `?` operands are hoisted to temps ahead of the loop.
+func (e *emitter) headerPrelude(s ast.Stmt) bool {
+	if e.hoisted == nil {
+		e.hoisted = map[ast.Expr]string{}
+	}
+	match s {
+		*ast.IfStmt(x) => {
+			if x.Init == nil || (!stmtUnwraps(x.Init) && !e.hoistable(x.Cond)) {
+				return false
+			}
+			e.p("{\n")
+			e.hoistStmt(x.Init)
+			e.stmt(x.Init)
+			e.p("\n")
+			if e.hoistable(x.Cond) {
+				e.hoistExpr(x.Cond)
+			}
+		}
+		*ast.SwitchStmt(x) => {
+			if x.Init == nil || !stmtUnwraps(x.Init) {
+				return false
+			}
+			e.p("{\n")
+			e.hoistStmt(x.Init)
+			e.stmt(x.Init)
+			e.p("\n")
+		}
+		*ast.TypeSwitchStmt(x) => {
+			if x.Init == nil || !stmtUnwraps(x.Init) {
+				return false
+			}
+			e.p("{\n")
+			e.hoistStmt(x.Init)
+			e.stmt(x.Init)
+			e.p("\n")
+		}
+		*ast.ForStmt(x) => {
+			if x.Init == nil || !stmtUnwraps(x.Init) {
+				return false
+			}
+			a, ok := x.Init.(*ast.AssignStmt)
+			if !ok || len(a.Lhs) != len(a.Rhs) {
+				e.fail("a `?` in a for loop's init at line %d must initialize each variable from its own expression", x.For.Line)
+				return false
+			}
+			e.p("{\n")
+			e.hoistArgs(a.Rhs)
+		}
+		_ => {
+			return false
+		}
+	}
+	e.preludeDone[s] = true
+	return true
+}
+
+// stmtUnwraps reports whether a header's init statement carries a `?`.
+func stmtUnwraps(s ast.Stmt) bool {
+	match s {
+		*ast.AssignStmt(a) => {
+			for _, r := range a.Rhs {
+				if containsUnwrap(r) {
+					return true
+				}
+			}
+			return false
+		}
+		*ast.ExprStmt(x) => {
+			return containsUnwrap(x.X)
+		}
+		_ => {
+			return false
+		}
+	}
 }
 
 func (e *emitter) forStmt(s *ast.ForStmt) {
+	opened := !e.preludeDone[s] && e.headerPrelude(s)
+	if opened {
+		e.anchor(s)
+	}
+	if s.Post != nil && stmtUnwraps(s.Post) {
+		e.fail("a `?` in a for loop's post statement at line %d is not supported; propagate it inside the loop body", s.For.Line)
+		return
+	}
+	e.enterBreakable(s, s.Body)
+	defer e.exitBreakable()
 	e.p("for ")
 	prevHeader := e.inHeader
 	e.inHeader = true
 	if s.Init != nil || s.Post != nil {
-		if s.Init != nil {
+		if s.Init != nil && e.preludeDone[s] {
+			e.hoistedInit(s.Init)
+		} else if s.Init != nil {
 			e.stmt(s.Init)
 		}
 		e.p("; ")
@@ -1090,6 +1381,22 @@ func (e *emitter) forStmt(s *ast.ForStmt) {
 	}
 	e.inHeader = prevHeader
 	e.block(s.Body)
+	if opened {
+		e.p("\n}")
+	}
+}
+
+// hoistedInit emits a for init whose `?` operands were hoisted to temps by
+// headerPrelude: the assignment with each operand replaced by its temp.
+func (e *emitter) hoistedInit(init ast.Stmt) {
+	a, ok := init.(*ast.AssignStmt)
+	if !ok {
+		e.fail("unsupported for init %T after hoisting", init)
+		return
+	}
+	e.exprList(a.Lhs)
+	e.p(" " + a.Tok.String() + " ")
+	e.exprList(a.Rhs)
 }
 
 // switchStmt emits an expression switch: an optional init statement, an optional
@@ -1097,10 +1404,17 @@ func (e *emitter) forStmt(s *ast.ForStmt) {
 // headers, the tag is just an expression and the clauses carry their own
 // statement lists; gofmt normalizes the layout afterward.
 func (e *emitter) switchStmt(s *ast.SwitchStmt) {
+	opened := !e.preludeDone[s] && e.headerPrelude(s)
+	if opened {
+		e.anchor(s)
+		defer e.p("\n}")
+	}
+	e.enterBreakable(s, s.Body)
+	defer e.exitBreakable()
 	e.p("switch ")
 	prevHeader := e.inHeader
 	e.inHeader = true
-	if s.Init != nil {
+	if s.Init != nil && !e.preludeDone[s] {
 		e.stmt(s.Init)
 		e.p("; ")
 	}
@@ -1145,10 +1459,17 @@ func (e *emitter) caseClause(c *ast.CaseClause) {
 // AssignStmt "v := x.(type)"; the body reuses caseClause, whose case lists are
 // the asserted types.
 func (e *emitter) typeSwitchStmt(s *ast.TypeSwitchStmt) {
+	opened := !e.preludeDone[s] && e.headerPrelude(s)
+	if opened {
+		e.anchor(s)
+		defer e.p("\n}")
+	}
+	e.enterBreakable(s, s.Body)
+	defer e.exitBreakable()
 	e.p("switch ")
 	prevHeader := e.inHeader
 	e.inHeader = true
-	if s.Init != nil {
+	if s.Init != nil && !e.preludeDone[s] {
 		e.stmt(s.Init)
 		e.p("; ")
 	}
@@ -1170,6 +1491,8 @@ func (e *emitter) typeSwitchStmt(s *ast.TypeSwitchStmt) {
 
 // selectStmt emits a select statement and its comm clauses.
 func (e *emitter) selectStmt(s *ast.SelectStmt) {
+	e.enterBreakable(s, s.Body)
+	defer e.exitBreakable()
 	e.p("select {\n")
 	if s.Body != nil {
 		for _, c := range s.Body.List {
@@ -1201,6 +1524,8 @@ func (e *emitter) commClause(c *ast.CommClause) {
 }
 
 func (e *emitter) rangeStmt(s *ast.RangeStmt) {
+	e.enterBreakable(s, s.Body)
+	defer e.exitBreakable()
 	e.p("for ")
 	if s.Key != nil {
 		e.expr(s.Key)
@@ -1237,13 +1562,7 @@ func (e *emitter) expr(x ast.Expr) {
 	}
 	match x {
 		*ast.Ident(x) => {
-			// A match-arm binding rename (e.g. the Ok payload `cfg` -> a gensym `v`)
-			// applies here; outside a renaming arm, renames is empty.
-			if r, ok := e.renames[x.Name]; ok {
-				e.p(r)
-			} else {
-				e.p(x.Name)
-			}
+			e.p(x.Name)
 		}
 		*ast.BasicLit(x) => {
 			e.p(x.Value)
@@ -1341,10 +1660,17 @@ func (e *emitter) expr(x ast.Expr) {
 				e.okName = e.gensym("ok")
 				e.errName = e.gensym("err")
 			}
+			hidden := e.hideShadowedBindings(x.Type)
+			prevFrames := e.breakFrames
+			e.breakFrames = []breakFrame{breakFrame{barrier: true}}
 			e.p("func")
 			e.funcSig(x.Type)
 			e.p(" ")
 			e.block(x.Body)
+			e.breakFrames = prevFrames
+			for nm, fs := range hidden {
+				e.bindingFields[nm] = fs
+			}
 			e.fnKind, e.okName, e.errName, e.taken = prevKind, prevOk, prevErr, prevTaken
 			e.closedT, e.closedE = prevClosedT, prevClosedE
 			e.nativeErr, e.leadNames = prevNativeErr, prevLeadNames
@@ -1414,9 +1740,9 @@ func (e *emitter) hoistStmt(s ast.Stmt) {
 	if e.hoisted == nil {
 		e.hoisted = map[ast.Expr]string{}
 	}
-	for _, r := range hoistRoots(s) {
-		e.hoistExpr(r)
-	}
+	// The roots are one left-to-right operand list (`x, y := a(), g()?`, `return a(),
+	// g()?`), so an earlier side-effecting root is pinned before a later `?`.
+	e.hoistArgs(hoistRoots(s))
 }
 
 // hoistRoots returns the expressions of s that may carry a nested `?` or a nested
@@ -1456,6 +1782,11 @@ func hoistRoots(s ast.Stmt) []ast.Expr {
 			return x.Results
 		}
 		*ast.IfStmt(x) => {
+			// With an init, the condition may read the init's variables, so its `?`
+			// is hoisted after the init by headerPrelude instead.
+			if x.Init != nil {
+				return nil
+			}
 			return []ast.Expr{x.Cond}
 		}
 		_ => {
@@ -1482,7 +1813,13 @@ func (e *emitter) hoistExpr(x ast.Expr) {
 			e.hoisted[u] = t
 		}
 		*ast.CallExpr(c) => {
-			e.hoistExpr(c.Fun)
+			// Go evaluates the callee — a method receiver `obj().m`, a returned func
+			// `mk()(…)` — before the arguments, so its calls are pinned first.
+			if e.hoistable(c.Fun) {
+				e.hoistExpr(c.Fun)
+			} else if e.anyHoistable(c.Args) {
+				e.pinCallee(c.Fun)
+			}
 			e.hoistArgs(c.Args)
 		}
 		*ast.BinaryExpr(b) => {
@@ -1520,10 +1857,10 @@ func (e *emitter) hoistExpr(x ast.Expr) {
 			e.hoistExpr(s.X)
 		}
 		*ast.KeyValueExpr(kv) => {
-			e.hoistExpr(kv.Value)
+			e.hoistElts([]ast.Expr{kv})
 		}
 		*ast.CompositeLit(cl) => {
-			e.hoistArgs(cl.Elts)
+			e.hoistElts(cl.Elts)
 		}
 		*ast.MatchExpr(m) => {
 			// A value-position match reached as a sub-expression lifts to a preceding
@@ -1612,7 +1949,7 @@ func (e *emitter) containsMatch(x ast.Expr) bool {
 			return e.containsMatch(s.X)
 		}
 		*ast.KeyValueExpr(kv) => {
-			return e.containsMatch(kv.Value)
+			return e.containsMatch(kv.Key) || e.containsMatch(kv.Value)
 		}
 		*ast.CompositeLit(cl) => {
 			for _, el := range cl.Elts {
@@ -1624,6 +1961,62 @@ func (e *emitter) containsMatch(x ast.Expr) bool {
 		}
 		_ => {
 			return false
+		}
+	}
+}
+
+// hoistElts hoists composite-literal elements as one left-to-right operand list in
+// which a keyed element contributes its key, then its value, so a `?` never runs
+// ahead of an earlier key or element. A struct key is a bare field name, which never
+// carries a call, so it is never pinned.
+func (e *emitter) hoistElts(elts []ast.Expr) {
+	var ops []ast.Expr
+	for _, el := range elts {
+		if kv, ok := el.(*ast.KeyValueExpr); ok {
+			ops = append(ops, kv.Key, kv.Value)
+		} else {
+			ops = append(ops, el)
+		}
+	}
+	e.hoistArgs(ops)
+}
+
+// anyHoistable reports whether any of xs carries a `?` or value-position match that
+// hoisting lifts out of the statement.
+func (e *emitter) anyHoistable(xs []ast.Expr) bool {
+	for _, x := range xs {
+		if e.hoistable(x) {
+			return true
+		}
+	}
+	return false
+}
+
+// pinCallee binds the calls inside a callee expression to temps, so they run before
+// a `?` hoisted out of the arguments. Only call results are bound — `a.b().c.m(…)`
+// pins `a.b()` and keeps `.c.m` on the temp — so a pointer-receiver method still
+// acts on the value the call returned, and a package or type qualifier stays put.
+func (e *emitter) pinCallee(x ast.Expr) {
+	match x {
+		*ast.CallExpr(c) => {
+			e.bindTemp(c)
+		}
+		*ast.SelectorExpr(s) => {
+			e.pinCallee(s.X)
+		}
+		*ast.IndexExpr(i) => {
+			e.pinCallee(i.X)
+			if containsCall(i.Index) {
+				e.bindTemp(i.Index)
+			}
+		}
+		*ast.ParenExpr(p) => {
+			e.pinCallee(p.X)
+		}
+		*ast.StarExpr(st) => {
+			e.pinCallee(st.X)
+		}
+		_ => {
 		}
 	}
 }
@@ -1699,7 +2092,7 @@ func containsUnwrap(x ast.Expr) bool {
 			return containsUnwrap(s.X)
 		}
 		*ast.KeyValueExpr(kv) => {
-			return containsUnwrap(kv.Value)
+			return containsUnwrap(kv.Key) || containsUnwrap(kv.Value)
 		}
 		*ast.CompositeLit(cl) => {
 			for _, el := range cl.Elts {
@@ -1791,8 +2184,8 @@ func (e *emitter) selectorExpr(x *ast.SelectorExpr) {
 	if x.Sel != nil {
 		// A field access on any active enum match arm's payload binding (`a.since`)
 		// — the current arm's or an outer arm's, reachable through a nested match —
-		// addresses the generated, exported struct field (`<guard>.Since`); the
-		// binding ident itself is rewritten by renames.
+		// addresses the generated, exported struct field (`a.Since`); the binding
+		// itself is declared under its source name at the top of the arm.
 		if id, ok := x.X.(*ast.Ident); ok {
 			if fs, ok := e.bindingFields[id.Name]; ok && fs[x.Sel.Name] {
 				e.p(exported(x.Sel.Name))
@@ -1864,14 +2257,14 @@ func (e *emitter) enumBoxClose() string {
 // exprText renders an expression to its Go source text without writing it to the
 // main output — used for the `assert` panic message (the source-expression text)
 // and an alias's underlying type. It renders through a fresh sub-emitter that shares
-// the lowering context (info/renames), so a copied-Builder panic from
+// the lowering context (info/bindingFields), so a copied-Builder panic from
 // swapping e.b is avoided and any lowering inside the expression is applied.
 func (e *emitter) exprText(x ast.Expr) string {
 	sub := &emitter{
 		info:        e.info,
 		pointerRecv: e.pointerRecv,
-		renames:       e.renames,
 		bindingFields: e.bindingFields,
+		preludeDone:   map[ast.Stmt]bool{},
 		fileIdents:    e.fileIdents,
 		// Share the gensym reservation set by reference so a name minted while
 		// re-emitting the sub-expression (e.g. the goalSome temp) cannot collide
@@ -3120,10 +3513,34 @@ func (e *emitter) unwrapNative(lhs []ast.Expr, u *ast.UnwrapExpr, tok string) {
 		e.p("; " + g + " != nil {\nreturn " + retLead + g + "\n}")
 		return
 	}
-	e.exprList(lhs)
-	e.p(", " + e.errName + " " + tok + " ")
+	if e.errorTyped(u.X) {
+		e.exprList(lhs)
+		e.p(", " + e.errName + " " + tok + " ")
+		e.expr(u.X)
+		e.p("\nif " + e.errName + " != nil {\n" + ret + "\n}")
+		return
+	}
+	// As in unwrapResult: an error result of unknown type is tested in a fresh
+	// variable of its own type, so a nil *T never reaches the `error` result as a
+	// typed nil; an `=` binds through temps, since it cannot declare that variable.
+	ev := e.gensym("err")
+	var temps []string
+	if tok == ":=" {
+		e.exprList(lhs)
+	} else {
+		for range lhs {
+			temps = append(temps, e.gensym("q"))
+		}
+		e.p(strings.Join(temps, ", "))
+	}
+	e.p(", " + ev + " := ")
 	e.expr(u.X)
-	e.p("\nif " + e.errName + " != nil {\n" + ret + "\n}")
+	e.p("\nif " + ev + " != nil {\nreturn " + retLead + ev + "\n}")
+	if len(temps) > 0 {
+		e.p("\n")
+		e.exprList(lhs)
+		e.p(" " + tok + " " + strings.Join(temps, ", "))
+	}
 }
 
 // unwrapResult lowers `?` in an open-E Result function: it destructures the
@@ -3148,9 +3565,48 @@ func (e *emitter) unwrapResult(name string, u *ast.UnwrapExpr, discard bool, tok
 		e.fail("`?` binds a value but the callee returns %d value(s); write a bare `…?` to propagate only the error", sig.Arity)
 		return
 	}
-	e.p(name + ", " + e.errName + " " + tok + " ")
+	if e.errorTyped(u.X) {
+		e.p(name + ", " + e.errName + " " + tok + " ")
+		e.expr(u.X)
+		e.p("\nif " + e.errName + " != nil {\nreturn " + e.okName + ", " + e.errName + "\n}")
+		return
+	}
+	// The callee's error result may be a concrete type such as *MyErr. Assigning its
+	// nil to the function's `error` result would make that result non-nil — a typed
+	// nil — so the error is tested in a fresh variable of its own type and converted
+	// only on the failure path. An `=` cannot declare that variable, so it binds the
+	// value through a temp first.
+	ev := e.gensym("err")
+	target := name
+	if tok != ":=" {
+		target = e.gensym("q")
+	}
+	e.p(target + ", " + ev + " := ")
 	e.expr(u.X)
-	e.p("\nif " + e.errName + " != nil {\nreturn " + e.okName + ", " + e.errName + "\n}")
+	e.p("\nif " + ev + " != nil {\nreturn " + e.okName + ", " + ev + "\n}")
+	if target != name {
+		e.p("\n" + name + " " + tok + " " + target)
+	}
+}
+
+// errorTyped reports whether a `?` callee is known to return the `error` interface as
+// its last result: a resolved signature that ends in `error`, or a goal function
+// returning an open-E Result, which lowers to `(T, error)`. Only then can its error
+// share the function's `error` result without risking a typed nil.
+func (e *emitter) errorTyped(x ast.Expr) bool {
+	sig, ok := e.calleeSig(x)
+	if !ok {
+		return false
+	}
+	if sig.EndsInError {
+		return true
+	}
+	return match sig.Mode {
+		sema.Mode.ModeResult => true
+		sema.Mode.ModeResultClosed => false
+		sema.Mode.ModeOption => false
+		sema.Mode.ModeNone => false
+	}
 }
 
 // noteArityFallback records a warning when a package-qualified `?` callee's package
@@ -3451,7 +3907,7 @@ func (e *emitter) enumMatch(m *ast.MatchExpr, pos matchPos, name string) {
 
 	usesBinding := false
 	for _, arm := range m.Arms {
-		if vp, ok := arm.Pattern.(*ast.VariantPattern); ok && vp.Binding != nil && usesIdent(arm.Body, vp.Binding.Name) {
+		if b := armBinding(arm); b != "" && bindingUsed(arm.Body, b) {
 			usesBinding = true
 			break
 		}
@@ -3537,19 +3993,17 @@ func isPrimaryExpr(x ast.Expr) bool {
 	}
 }
 
-// emitEnumArm emits one type-switch clause body: it renames the arm's payload
-// binding to the guard variable and exposes the variant field set (so field
-// accesses export), then emits the arm body wrapped for the match position.
+// emitEnumArm emits one type-switch clause body: it declares the arm's payload
+// binding under its source name from the guard variable and exposes the variant
+// field set (so field accesses export), then emits the arm body for the match
+// position. Declaring the binding, rather than rewriting its uses to the guard,
+// leaves shadowing, struct-literal keys and closures to Go's own scoping.
 func (e *emitter) emitEnumArm(arm *ast.MatchArm, vp *ast.VariantPattern, en *sema.Enum, guard string, pos matchPos, name string) {
 	binding := ""
-	if vp != nil && vp.Binding != nil {
-		binding = vp.Binding.Name
+	if vp != nil {
+		binding = armBinding(arm)
 	}
 	if binding != "" {
-		if e.renames == nil {
-			e.renames = map[string]string{}
-		}
-		e.renames[binding] = guard
 		var fields map[string]bool
 		if en != nil && vp.Variant != nil {
 			fields = en.FieldSet[vp.Variant.Name]
@@ -3557,7 +4011,6 @@ func (e *emitter) emitEnumArm(arm *ast.MatchArm, vp *ast.VariantPattern, en *sem
 		prevFields, hadPrev := e.bindingFields[binding]
 		e.bindingFields[binding] = fields
 		defer func() {
-			delete(e.renames, binding)
 			if hadPrev {
 				e.bindingFields[binding] = prevFields
 			} else {
@@ -3565,7 +4018,23 @@ func (e *emitter) emitEnumArm(arm *ast.MatchArm, vp *ast.VariantPattern, en *sem
 			}
 		}()
 	}
+	e.armAlias(arm.Body, binding, guard)
 	e.armWrap(arm.Body, pos, name)
+}
+
+// armAlias declares an arm's payload binding under its source name, from the
+// lowering's own variable, when the arm body uses it. It is the first statement of
+// the arm's branch, so the binding is in scope for exactly that arm.
+func (e *emitter) armAlias(body ast.Node, binding, from string) {
+	if binding == "" || !bindingUsed(body, binding) {
+		return
+	}
+	e.p(binding + " := " + from + "\n")
+	// The alias takes a line of its own; re-anchor an expression body to its source
+	// line (a block body anchors each of its statements itself).
+	if _, isBlock := body.(*ast.BlockStmt); !isBlock {
+		e.anchor(body)
+	}
 }
 
 // armWrap emits a match arm body wrapped for its position: a bare body in
@@ -3580,6 +4049,8 @@ func (e *emitter) emitEnumArm(arm *ast.MatchArm, vp *ast.VariantPattern, en *sem
 // lower through armBody's `e.expr` (tryOptionValue), so they fall through to the
 // plain `return <body>` below and keep their existing emit shape.
 func (e *emitter) armWrap(body ast.Node, pos matchPos, name string) {
+	e.enterArm()
+	defer e.exitArm()
 	// An arm whose body is itself a value-position `match` lowers in place with this
 	// arm's position and target, so the inner type-switch nests inside this arm's
 	// branch and can reference this arm's payload binding. Hoisting it to a temp (the
@@ -3646,7 +4117,7 @@ func (e *emitter) captureProbeArm(body ast.Node) bool {
 func (e *emitter) sealedMatch(m *ast.MatchExpr, pos matchPos, name string) {
 	usesBinding := false
 	for _, arm := range m.Arms {
-		if tp, ok := arm.Pattern.(*ast.TypePattern); ok && tp.Binding != nil && usesIdent(arm.Body, tp.Binding.Name) {
+		if b := armBinding(arm); b != "" && bindingUsed(arm.Body, b) {
 			usesBinding = true
 			break
 		}
@@ -3690,23 +4161,16 @@ func (e *emitter) sealedMatch(m *ast.MatchExpr, pos matchPos, name string) {
 	e.p("\n}")
 }
 
-// emitSealedArm emits one type-switch clause body for a sealed match: it renames
-// the arm's narrowed-value binding to the guard variable (so the body's references
-// to the binding read the type-narrowed value), then emits the arm body wrapped for
-// the match position. Unlike emitEnumArm there is no enum payload field set to
-// expose — the narrowed value IS the binding.
+// emitSealedArm emits one type-switch clause body for a sealed match: it declares
+// the arm's narrowed-value binding under its source name from the guard variable,
+// then emits the arm body for the match position. Unlike emitEnumArm there is no
+// enum payload field set to expose — the narrowed value IS the binding.
 func (e *emitter) emitSealedArm(arm *ast.MatchArm, tp *ast.TypePattern, guard string, pos matchPos, name string) {
 	binding := ""
-	if tp != nil && tp.Binding != nil {
-		binding = tp.Binding.Name
+	if tp != nil {
+		binding = armBinding(arm)
 	}
-	if binding != "" {
-		if e.renames == nil {
-			e.renames = map[string]string{}
-		}
-		e.renames[binding] = guard
-		defer delete(e.renames, binding)
-	}
+	e.armAlias(arm.Body, binding, guard)
 	e.armWrap(arm.Body, pos, name)
 }
 
@@ -3714,10 +4178,9 @@ func (e *emitter) emitSealedArm(arm *ast.MatchArm, tp *ast.TypePattern, guard st
 // `lhs, err := scrut; if err != nil { errBody } else { okBody }`. The destructure
 // value/error names are fresh local gensyms (a statement-position match may sit in
 // a function that is not itself Result-returning, e.g. a plain `handle`, so these
-// are NOT the enclosing function's returns). The Ok binding is renamed to the
-// value gensym (discarded with `_` when unused) and the Err binding to the error
-// gensym, so an arm body that constructs another Result composes through the
-// rename in emitResultReturn.
+// are NOT the enclosing function's returns). Each branch declares its arm's binding
+// under its source name from the gensym (the value is discarded with `_` when the
+// Ok arm does not use it).
 func (e *emitter) resultMatch(m *ast.MatchExpr, pos matchPos, name string) {
 	subjectIsClosed := match e.calleeMode(m.Subject) {
 		sema.Mode.ModeResultClosed => true
@@ -3736,7 +4199,7 @@ func (e *emitter) resultMatch(m *ast.MatchExpr, pos matchPos, name string) {
 		okBinding = bindingName(okArm.Pattern)
 	}
 	okLHS := "_"
-	if okBinding != "" && usesIdent(okArm.Body, okBinding) {
+	if okBinding != "" && bindingUsed(okArm.Body, okBinding) {
 		okLHS = val
 	}
 	e.p(okLHS + ", " + errVar + " := ")
@@ -3745,13 +4208,15 @@ func (e *emitter) resultMatch(m *ast.MatchExpr, pos matchPos, name string) {
 	if errArm == nil {
 		e.missingArm(m, "Result.Err")
 	} else {
-		e.armBodyRenamedWrap(errArm.Body, bindingName(errArm.Pattern), errVar, pos, name)
+		e.armAlias(errArm.Body, bindingName(errArm.Pattern), errVar)
+		e.armWrap(errArm.Body, pos, name)
 	}
 	e.p("\n} else {\n")
 	if okArm == nil {
 		e.missingArm(m, "Result.Ok")
 	} else {
-		e.armBodyRenamedWrap(okArm.Body, okBinding, val, pos, name)
+		e.armAlias(okArm.Body, okBinding, val)
+		e.armWrap(okArm.Body, pos, name)
 	}
 	e.p("\n}")
 }
@@ -3772,8 +4237,8 @@ func (e *emitter) closedResultMatch(m *ast.MatchExpr, pos matchPos, name string)
 	if errArm != nil {
 		errBinding = bindingName(errArm.Pattern)
 	}
-	okUse := okBinding != "" && usesIdent(okArm.Body, okBinding)
-	errUse := errBinding != "" && usesIdent(errArm.Body, errBinding)
+	okUse := okBinding != "" && bindingUsed(okArm.Body, okBinding)
+	errUse := errBinding != "" && bindingUsed(errArm.Body, errBinding)
 
 	guard := ""
 	e.p("switch ")
@@ -3791,7 +4256,7 @@ func (e *emitter) closedResultMatch(m *ast.MatchExpr, pos matchPos, name string)
 	if okArm == nil {
 		e.missingArm(m, "Result.Ok")
 	} else {
-		e.stmtInlineArm(okArm.Body, pos, name)
+		e.armWrap(okArm.Body, pos, name)
 	}
 	e.p(fmt.Sprintf("\ncase Err[%s, %s]:\n", sig.T, sig.E))
 	if errUse {
@@ -3800,7 +4265,7 @@ func (e *emitter) closedResultMatch(m *ast.MatchExpr, pos matchPos, name string)
 	if errArm == nil {
 		e.missingArm(m, "Result.Err")
 	} else {
-		e.stmtInlineArm(errArm.Body, pos, name)
+		e.armWrap(errArm.Body, pos, name)
 	}
 	e.p("\ndefault:\n")
 	e.unreachableDefault(m.Match, fmt.Sprintf("a nil Result[%s, %s] reached the match", sig.T, sig.E))
@@ -3819,16 +4284,16 @@ func (e *emitter) optionMatch(m *ast.MatchExpr, pos matchPos, name string) {
 	if someArm == nil {
 		e.missingArm(m, "Option.Some")
 	} else {
-		if b := bindingName(someArm.Pattern); b != "" && usesIdent(someArm.Body, b) {
+		if b := bindingName(someArm.Pattern); b != "" && bindingUsed(someArm.Body, b) {
 			e.p(b + " := *" + o + "\n")
 		}
-		e.stmtInlineArm(someArm.Body, pos, name)
+		e.armWrap(someArm.Body, pos, name)
 	}
 	e.p("\n} else {\n")
 	if noneArm == nil {
 		e.missingArm(m, "Option.None")
 	} else {
-		e.stmtInlineArm(noneArm.Body, pos, name)
+		e.armWrap(noneArm.Body, pos, name)
 	}
 	e.p("\n}")
 }
@@ -3856,24 +4321,6 @@ func (e *emitter) unreachableDefault(at token.Pos, what string) {
 // typed stage can still load the package.
 func (e *emitter) missingArm(m *ast.MatchExpr, variant string) {
 	e.unreachableDefault(m.Match, "a value this match has no arm for ("+variant+") reached the match")
-}
-
-// stmtInlineArm emits a match arm body into an enclosing scope (an if/else split or a
-// type-switch case). In statement position a block arm's statements are inlined rather
-// than emitted as a nested `{…}`: a preceding payload alias (`binding := *o`, or
-// `binding := guard.Value` in a closed-Result type switch) immediately followed by a
-// bare `{…}` would be misparsed as a composite literal by declSites' re-parse (the goal
-// parser drops the newline, so it does not terminate the statement before the bare
-// block). The enclosing branch already scopes the arm, so inlining is safe.
-// Value-position arms (posReturn/posVar) and non-block bodies keep armWrap's behavior.
-func (e *emitter) stmtInlineArm(body ast.Node, pos matchPos, name string) {
-	if pos == posStmt {
-		if blk, ok := body.(*ast.BlockStmt); ok {
-			e.blockInner(blk)
-			return
-		}
-	}
-	e.armWrap(body, pos, name)
 }
 
 // armOrRest returns the arm whose variant-pattern tag is variant, else the match's `_`
@@ -3931,34 +4378,6 @@ func (e *emitter) calleeMode(x ast.Expr) sema.Mode {
 		return sema.Mode.ModeNone
 	}
 	return sig.Mode
-}
-
-// armBodyRenamed emits a match arm body with binding renamed to target for the
-// duration of the body (the rename is scoped to this body alone).
-func (e *emitter) armBodyRenamed(body ast.Node, binding, target string) {
-	if binding != "" {
-		if e.renames == nil {
-			e.renames = map[string]string{}
-		}
-		e.renames[binding] = target
-		defer delete(e.renames, binding)
-	}
-	e.armBody(body)
-}
-
-// armBodyRenamedWrap emits a match arm body with binding renamed to target for the
-// duration of the body (scoped to this body alone), wrapped for its match position
-// (bare in statement position, `return <body>` / `name = <body>` in value
-// position). It is the value-position-aware sibling of armBodyRenamed.
-func (e *emitter) armBodyRenamedWrap(body ast.Node, binding, target string, pos matchPos, name string) {
-	if binding != "" {
-		if e.renames == nil {
-			e.renames = map[string]string{}
-		}
-		e.renames[binding] = target
-		defer delete(e.renames, binding)
-	}
-	e.armWrap(body, pos, name)
 }
 
 // armBody emits a match arm body: a statement/block as a statement, or an

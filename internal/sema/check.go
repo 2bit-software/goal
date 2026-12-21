@@ -123,16 +123,17 @@ func checkOneMatch(m *ast.MatchExpr, info *Info) []Diagnostic {
 				/*line check.goal:156*/ hasRest = true
 			}
 		case *ast.VariantPattern:
+			p := v1
 			{
-				/*line check.goal:159*/ qual := patternEnumName(v1)
-				/*line check.goal:160*/ if qual == "" || v1.Variant == nil {
+				/*line check.goal:159*/ qual := patternEnumName(p)
+				/*line check.goal:160*/ if qual == "" || p.Variant == nil {
 					/*line check.goal:161*/ continue
 				}
 				/*line check.goal:163*/ if enumName == "" {
 					/*line check.goal:164*/ enumName = qual
 				}
 				/*line check.goal:166*/ if qual == enumName {
-					/*line check.goal:167*/ covered[v1.Variant.Name] = true
+					/*line check.goal:167*/ covered[p.Variant.Name] = true
 				}
 			}
 		default:
@@ -220,8 +221,9 @@ func checkOneSealedMatch(m *ast.MatchExpr, info *Info) []Diagnostic {
 				/*line check.goal:299*/ hasRest = true
 			}
 		case *ast.TypePattern:
+			p := v1
 			{
-				/*line check.goal:302*/ name := typeString(v1.Type)
+				/*line check.goal:302*/ name := typeString(p.Type)
 				/*line check.goal:303*/ if name == "" {
 					/*line check.goal:304*/ continue
 				}
@@ -340,16 +342,18 @@ func patternEnumName(p *ast.VariantPattern) string {
 func exprName(e ast.Expr) string {
 	/*line check.goal:453*/ switch v1 := e.(type) {
 	case *ast.Ident:
+		x := v1
 		{
-			/*line check.goal:455*/ return v1.Name
+			/*line check.goal:455*/ return x.Name
 		}
 	case *ast.SelectorExpr:
+		x := v1
 		{
-			/*line check.goal:458*/ base := exprName(v1.X)
-			/*line check.goal:459*/ if base == "" || v1.Sel == nil {
+			/*line check.goal:458*/ base := exprName(x.X)
+			/*line check.goal:459*/ if base == "" || x.Sel == nil {
 				/*line check.goal:460*/ return ""
 			}
-			/*line check.goal:462*/ return base + "." + v1.Sel.Name
+			/*line check.goal:462*/ return base + "." + x.Sel.Name
 		}
 	default:
 		{

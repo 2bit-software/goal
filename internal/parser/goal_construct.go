@@ -30,13 +30,15 @@ func (p *parser) makeVariantLit(fun ast.Expr, lparen token.Pos, args []ast.Expr,
 	}
 	/*line goal_construct.goal:48*/ switch v := fun.(type) {
 	case *ast.SelectorExpr:
+		f := v
 		{
-			/*line goal_construct.goal:50*/ vl.Enum = v.X
-			/*line goal_construct.goal:51*/ vl.Variant = v.Sel
+			/*line goal_construct.goal:50*/ vl.Enum = f.X
+			/*line goal_construct.goal:51*/ vl.Variant = f.Sel
 		}
 	case *ast.Ident:
+		f := v
 		{
-			/*line goal_construct.goal:54*/ p.errorf(v.Pos(), "variant construction must name its enum: write `Enum.%s(…)`", v.Name)
+			/*line goal_construct.goal:54*/ p.errorf(f.Pos(), "variant construction must name its enum: write `Enum.%s(…)`", f.Name)
 		}
 	default:
 		{

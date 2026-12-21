@@ -37,12 +37,14 @@ func classify(input string) int {
 	switch r := parse(input).(type) {
 	case Ok[string, ParseError]:
 		v := r.Value
-		return len(v)
-
+		{
+			return len(v)
+		}
 	case Err[string, ParseError]:
 		e := r.Value
-		return label(e)
-
+		{
+			return label(e)
+		}
 	default:
 		panic("goal: a nil Result[string, ParseError] reached the match at line 27")
 	}

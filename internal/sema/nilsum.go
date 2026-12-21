@@ -20,24 +20,29 @@ func CheckNilEnum(file *ast.File, info *Info) []Diagnostic {
 	/*line nilsum.goal:30*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
 		/*line nilsum.goal:31*/ switch v1 := n.(type) {
 		case *ast.CompositeLit:
+			x := v1
 			{
-				/*line nilsum.goal:33*/ diags = append(diags, nilEnumInLiteral(v1, info)...)
+				/*line nilsum.goal:33*/ diags = append(diags, nilEnumInLiteral(x, info)...)
 			}
 		case *ast.VariantLit:
+			x := v1
 			{
-				/*line nilsum.goal:36*/ diags = append(diags, nilEnumInVariant(v1, info)...)
+				/*line nilsum.goal:36*/ diags = append(diags, nilEnumInVariant(x, info)...)
 			}
 		case *ast.FuncDecl:
+			fd := v1
 			{
-				/*line nilsum.goal:39*/ diags = append(diags, nilEnumReturns(v1.Type, v1.Body, info)...)
+				/*line nilsum.goal:39*/ diags = append(diags, nilEnumReturns(fd.Type, fd.Body, info)...)
 			}
 		case *ast.FuncLit:
+			fl := v1
 			{
-				/*line nilsum.goal:42*/ diags = append(diags, nilEnumReturns(v1.Type, v1.Body, info)...)
+				/*line nilsum.goal:42*/ diags = append(diags, nilEnumReturns(fl.Type, fl.Body, info)...)
 			}
 		case *ast.ValueSpec:
+			vs := v1
 			{
-				/*line nilsum.goal:45*/ diags = append(diags, nilEnumInVar(v1, info)...)
+				/*line nilsum.goal:45*/ diags = append(diags, nilEnumInVar(vs, info)...)
 			}
 		default:
 			{
@@ -140,11 +145,12 @@ func nilEnumReturns(ft *ast.FuncType, body *ast.BlockStmt, info *Info) []Diagnos
 				/*line nilsum.goal:148*/ return false
 			}
 		case *ast.ReturnStmt:
+			r := v1
 			{
-				/*line nilsum.goal:151*/ if len(v1.Results) != len(results) {
+				/*line nilsum.goal:151*/ if len(r.Results) != len(results) {
 					/*line nilsum.goal:152*/ return true
 				}
-				/*line nilsum.goal:154*/ for i, x := range v1.Results {
+				/*line nilsum.goal:154*/ for i, x := range r.Results {
 					/*line nilsum.goal:155*/ if en := enumNamed(results[i], info); en != nil && isNilIdent(x) {
 						/*line nilsum.goal:156*/ diags = append(diags, nilEnumDiag(x.Pos(), en))
 					}

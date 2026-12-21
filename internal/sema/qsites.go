@@ -54,7 +54,9 @@ var (
 
 //line qsites.go:53
 const (
-	misplacedHeader       = "`?` is not supported in an `if`, `for`, `switch` or `select` header; bind it to a variable on its own line before the statement"
+	misplacedHeader       = "`?` is not supported here in an `if`, `for`, `switch` or `select` header — only an `if` or `switch` init, or a `for` init assigning each variable from its own expression, may hold one; bind it to a variable on its own line before the statement"
+	misplacedForInit      = "a `?` in a `for` init lowers only when the init assigns each variable from its own expression (`i, n := start()?, size()`)"
+	misplacedForPost      = "`?` is not supported in a `for` post statement; propagate it inside the loop body"
 	misplacedShortCircuit = "`?` is not supported on the short-circuit side of `&&` or `||`; bind it to a variable on its own line first"
 	misplacedArm          = "`?` is not supported in a `match` arm expression; give the arm a block body (`=> { … }`) and use the `?` in a statement there"
 	misplacedExpr         = "`?` is not supported in this position: it lowers as a whole statement (`x := f()?`, `f()?`), or nested in the expression of a plain statement, `return` or `if` condition that sits directly in a block; bind it to a variable on its own line first"
@@ -62,427 +64,493 @@ const (
 	misplacedDerive       = "`?` cannot propagate out of a `derive func`, whose body lowers to a generated conversion; compute the value in an ordinary function and pass it in"
 )
 
-//line qsites.goal:87
+//line qsites.goal:89
 func (ctx stmtCtx) reason() string {
-	/*line qsites.goal:88*/ if !ctx.whole {
-		/*line qsites.goal:89*/ return misplacedHeader
+	/*line qsites.goal:90*/ if !ctx.whole {
+		/*line qsites.goal:91*/ return misplacedHeader
 	}
-	/*line qsites.goal:91*/ return misplacedExpr
+	/*line qsites.goal:93*/ return misplacedExpr
 }
 
-//line qsites.goal:96
+//line qsites.goal:98
 type qwalker struct {
 	scopes  []*qscope
 	cur     *qscope
 	matches []msite
 }
 
-//line qsites.goal:105
+//line qsites.goal:107
 func questionScopes(file *ast.File) []*qscope {
-	/*line qsites.goal:106*/ return walkPositions(file).scopes
+	/*line qsites.goal:108*/ return walkPositions(file).scopes
 }
 
-//line qsites.goal:110
+//line qsites.goal:112
 func walkPositions(file *ast.File) *qwalker {
-	/*line qsites.goal:111*/ w := &qwalker{cur: &qscope{ftype: nil, body: nil}}
-	/*line qsites.goal:112*/ w.scopes = append(w.scopes, w.cur)
-	/*line qsites.goal:113*/ if file == nil {
-		/*line qsites.goal:114*/ return w
+	/*line qsites.goal:113*/ w := &qwalker{cur: &qscope{ftype: nil, body: nil}}
+	/*line qsites.goal:114*/ w.scopes = append(w.scopes, w.cur)
+	/*line qsites.goal:115*/ if file == nil {
+		/*line qsites.goal:116*/ return w
 	}
-	/*line qsites.goal:116*/ top := w.cur
-	/*line qsites.goal:117*/ for _, d := range file.Decls {
-		/*line qsites.goal:118*/ w.cur = top
-		/*line qsites.goal:119*/ if fd, ok := d.(*ast.FuncDecl); ok {
-			/*line qsites.goal:120*/ w.funcDecl(fd)
-			/*line qsites.goal:121*/ continue
+	/*line qsites.goal:118*/ top := w.cur
+	/*line qsites.goal:119*/ for _, d := range file.Decls {
+		/*line qsites.goal:120*/ w.cur = top
+		/*line qsites.goal:121*/ if fd, ok := d.(*ast.FuncDecl); ok {
+			/*line qsites.goal:122*/ w.funcDecl(fd)
+			/*line qsites.goal:123*/ continue
 		}
-		/*line qsites.goal:123*/ w.noHoist(d, misplacedOutsideFunc)
+		/*line qsites.goal:125*/ w.noHoist(d, misplacedOutsideFunc)
 	}
-	/*line qsites.goal:125*/ return w
+	/*line qsites.goal:127*/ return w
 }
 
-//line qsites.goal:131
+//line qsites.goal:133
 func (w *qwalker) funcDecl(fd *ast.FuncDecl) {
-	/*line qsites.goal:132*/ if fd.Recv != nil {
-		/*line qsites.goal:133*/ w.noHoist(fd.Recv, misplacedOutsideFunc)
+	/*line qsites.goal:134*/ if fd.Recv != nil {
+		/*line qsites.goal:135*/ w.noHoist(fd.Recv, misplacedOutsideFunc)
 	}
-	/*line qsites.goal:135*/ if fd.Type == nil {
-		/*line qsites.goal:136*/ return
+	/*line qsites.goal:137*/ if fd.Type == nil {
+		/*line qsites.goal:138*/ return
 	}
-	/*line qsites.goal:138*/ w.noHoist(fd.Type, misplacedOutsideFunc)
-	/*line qsites.goal:139*/ if fd.Body == nil {
-		/*line qsites.goal:140*/ return
+	/*line qsites.goal:140*/ w.noHoist(fd.Type, misplacedOutsideFunc)
+	/*line qsites.goal:141*/ if fd.Body == nil {
+		/*line qsites.goal:142*/ return
 	}
-	/*line qsites.goal:142*/ name := ""
-	/*line qsites.goal:143*/ if fd.Name != nil {
-		/*line qsites.goal:144*/ name = fd.Name.Name
+	/*line qsites.goal:144*/ name := ""
+	/*line qsites.goal:145*/ if fd.Name != nil {
+		/*line qsites.goal:146*/ name = fd.Name.Name
 	}
-	/*line qsites.goal:146*/ var derive bool
+	/*line qsites.goal:148*/ var derive bool
 	switch fd.Mod.Variant.(type) {
 	case ast.FuncMod_FuncDerive:
 		derive = true
 	default:
 		derive = false
 	}
-	/*line qsites.goal:150*/ w.enter(&qscope{name: name, ftype: fd.Type, body: fd.Body, derive: derive}, fd.Body)
+	/*line qsites.goal:152*/ w.enter(&qscope{name: name, ftype: fd.Type, body: fd.Body, derive: derive}, fd.Body)
 }
 
-//line qsites.goal:156
+//line qsites.goal:158
 func (w *qwalker) funcLit(fl *ast.FuncLit) {
-	/*line qsites.goal:157*/ if fl.Type == nil {
-		/*line qsites.goal:158*/ return
+	/*line qsites.goal:159*/ if fl.Type == nil {
+		/*line qsites.goal:160*/ return
 	}
-	/*line qsites.goal:160*/ w.noHoist(fl.Type, misplacedExpr)
-	/*line qsites.goal:161*/ if fl.Body == nil {
-		/*line qsites.goal:162*/ return
+	/*line qsites.goal:162*/ w.noHoist(fl.Type, misplacedExpr)
+	/*line qsites.goal:163*/ if fl.Body == nil {
+		/*line qsites.goal:164*/ return
 	}
-	/*line qsites.goal:164*/ w.enter(&qscope{ftype: fl.Type, body: fl.Body, lit: true}, fl.Body)
+	/*line qsites.goal:166*/ w.enter(&qscope{ftype: fl.Type, body: fl.Body, lit: true}, fl.Body)
 }
 
-//line qsites.goal:168
+//line qsites.goal:170
 func (w *qwalker) enter(s *qscope, body *ast.BlockStmt) {
-	/*line qsites.goal:169*/ prev := w.cur
-	/*line qsites.goal:170*/ w.cur = s
-	/*line qsites.goal:171*/ w.scopes = append(w.scopes, s)
-	/*line qsites.goal:172*/ w.block(body)
-	/*line qsites.goal:173*/ w.cur = prev
+	/*line qsites.goal:171*/ prev := w.cur
+	/*line qsites.goal:172*/ w.cur = s
+	/*line qsites.goal:173*/ w.scopes = append(w.scopes, s)
+	/*line qsites.goal:174*/ w.block(body)
+	/*line qsites.goal:175*/ w.cur = prev
 }
 
-//line qsites.goal:178
+//line qsites.goal:180
 func (w *qwalker) site(u *ast.UnwrapExpr, discard bool, reason string) {
-	/*line qsites.goal:179*/ switch {
+	/*line qsites.goal:181*/ switch {
 	case w.cur.derive:
 		reason = misplacedDerive
 	case w.cur.ftype == nil:
 		reason = misplacedOutsideFunc
 	}
-	/*line qsites.goal:185*/ w.cur.sites = append(w.cur.sites, qsite{unwrap: u, discard: discard, misplaced: reason})
+	/*line qsites.goal:187*/ w.cur.sites = append(w.cur.sites, qsite{unwrap: u, discard: discard, misplaced: reason})
 }
 
-//line qsites.goal:189
+//line qsites.goal:191
 func (w *qwalker) block(b *ast.BlockStmt) {
-	/*line qsites.goal:190*/ if b == nil {
-		/*line qsites.goal:191*/ return
+	/*line qsites.goal:192*/ if b == nil {
+		/*line qsites.goal:193*/ return
 	}
-	/*line qsites.goal:193*/ for _, s := range b.List {
-		/*line qsites.goal:194*/ w.stmt(s, inBlock)
+	/*line qsites.goal:195*/ for _, s := range b.List {
+		/*line qsites.goal:196*/ w.stmt(s, inBlock)
 	}
 }
 
-//line qsites.goal:199
+//line qsites.goal:201
 func (w *qwalker) list(stmts []ast.Stmt) {
-	/*line qsites.goal:200*/ for _, s := range stmts {
-		/*line qsites.goal:201*/ w.stmt(s, inList)
+	/*line qsites.goal:202*/ for _, s := range stmts {
+		/*line qsites.goal:203*/ w.stmt(s, inList)
 	}
 }
 
-//line qsites.goal:206
+//line qsites.goal:208
 func (w *qwalker) stmt(s ast.Stmt, ctx stmtCtx) {
-	/*line qsites.goal:207*/ if u, discard, ok := wholeQuestion(s); ok {
-		/*line qsites.goal:208*/ w.wholeSite(s, u, discard, ctx)
-		/*line qsites.goal:209*/ return
+	/*line qsites.goal:209*/ if u, discard, ok := wholeQuestion(s); ok {
+		/*line qsites.goal:210*/ w.wholeSite(s, u, discard, ctx)
+		/*line qsites.goal:211*/ return
 	}
-	/*line qsites.goal:211*/ if w.matchStmt(s, ctx) {
-		/*line qsites.goal:212*/ return
+	/*line qsites.goal:213*/ if w.matchStmt(s, ctx) {
+		/*line qsites.goal:214*/ return
 	}
-	/*line qsites.goal:214*/ switch v := s.(type) {
+	/*line qsites.goal:216*/ switch v := s.(type) {
 	case *ast.ExprStmt:
+		x := v
 		{
-			/*line qsites.goal:216*/ w.root(v.X, ctx)
+			/*line qsites.goal:218*/ w.root(x.X, ctx)
 		}
 	case *ast.AssignStmt:
+		x := v
 		{
-			/*line qsites.goal:219*/ w.exprs(v.Lhs, ctx.reason())
-			/*line qsites.goal:220*/ for _, r := range v.Rhs {
-				/*line qsites.goal:221*/ w.root(r, ctx)
+			/*line qsites.goal:221*/ w.exprs(x.Lhs, ctx.reason())
+			/*line qsites.goal:222*/ for _, r := range x.Rhs {
+				/*line qsites.goal:223*/ w.root(r, ctx)
 			}
 		}
 	case *ast.ReturnStmt:
+		x := v
 		{
-			/*line qsites.goal:225*/ for _, r := range v.Results {
-				/*line qsites.goal:226*/ w.root(r, ctx)
+			/*line qsites.goal:227*/ for _, r := range x.Results {
+				/*line qsites.goal:228*/ w.root(r, ctx)
 			}
 		}
 	case *ast.IfStmt:
+		x := v
 		{
-			/*line qsites.goal:230*/ w.ifStmt(v, ctx)
+			/*line qsites.goal:232*/ w.ifStmt(x, ctx)
 		}
 	case *ast.BlockStmt:
+		x := v
 		{
-			/*line qsites.goal:233*/ w.block(v)
+			/*line qsites.goal:235*/ w.block(x)
 		}
 	case *ast.LabeledStmt:
+		x := v
 		{
-			/*line qsites.goal:236*/ if v.Stmt != nil {
-				/*line qsites.goal:237*/ w.stmt(v.Stmt, inList)
+			/*line qsites.goal:238*/ if x.Stmt != nil {
+				/*line qsites.goal:239*/ w.stmt(x.Stmt, inList)
 			}
 		}
 	default:
 		{
-			/*line qsites.goal:241*/ w.compoundStmt(s)
+			/*line qsites.goal:243*/ w.compoundStmt(s)
 		}
 	}
 }
 
-//line qsites.goal:248
+//line qsites.goal:250
 func wholeQuestion(s ast.Stmt) (*ast.UnwrapExpr, bool, bool) {
-	/*line qsites.goal:249*/ switch v := s.(type) {
+	/*line qsites.goal:251*/ switch v := s.(type) {
 	case *ast.ExprStmt:
+		x := v
 		{
-			/*line qsites.goal:251*/ if u, ok := v.X.(*ast.UnwrapExpr); ok {
-				/*line qsites.goal:252*/ return u, true, true
+			/*line qsites.goal:253*/ if u, ok := x.X.(*ast.UnwrapExpr); ok {
+				/*line qsites.goal:254*/ return u, true, true
 			}
 		}
 	case *ast.AssignStmt:
+		x := v
 		{
-			/*line qsites.goal:256*/ if len(v.Rhs) != 1 {
-				/*line qsites.goal:257*/ return nil, false, false
+			/*line qsites.goal:258*/ if len(x.Rhs) != 1 {
+				/*line qsites.goal:259*/ return nil, false, false
 			}
-			/*line qsites.goal:259*/ if u, ok := v.Rhs[0].(*ast.UnwrapExpr); ok {
-				/*line qsites.goal:260*/ return u, len(v.Lhs) > 0 && isBlank(v.Lhs[0]), true
+			/*line qsites.goal:261*/ if u, ok := x.Rhs[0].(*ast.UnwrapExpr); ok {
+				/*line qsites.goal:262*/ return u, len(x.Lhs) > 0 && isBlank(x.Lhs[0]), true
 			}
 		}
 	default:
 		{
 		}
 	}
-	/*line qsites.goal:265*/ return nil, false, false
+	/*line qsites.goal:267*/ return nil, false, false
 }
 
-//line qsites.goal:270
+//line qsites.goal:272
 func (w *qwalker) wholeSite(s ast.Stmt, u *ast.UnwrapExpr, discard bool, ctx stmtCtx) {
-	/*line qsites.goal:271*/ reason := ""
-	/*line qsites.goal:272*/ if !ctx.whole {
-		/*line qsites.goal:273*/ reason = misplacedHeader
+	/*line qsites.goal:273*/ reason := ""
+	/*line qsites.goal:274*/ if !ctx.whole {
+		/*line qsites.goal:275*/ reason = misplacedHeader
 	}
-	/*line qsites.goal:275*/ w.site(u, discard, reason)
-	/*line qsites.goal:276*/ if as, ok := s.(*ast.AssignStmt); ok {
-		/*line qsites.goal:277*/ w.exprs(as.Lhs, ctx.reason())
+	/*line qsites.goal:277*/ w.site(u, discard, reason)
+	/*line qsites.goal:278*/ if as, ok := s.(*ast.AssignStmt); ok {
+		/*line qsites.goal:279*/ w.exprs(as.Lhs, ctx.reason())
 	}
-	/*line qsites.goal:279*/ w.root(u.X, ctx)
+	/*line qsites.goal:281*/ w.root(u.X, ctx)
 }
 
-//line qsites.goal:284
+//line qsites.goal:290
 func (w *qwalker) ifStmt(x *ast.IfStmt, ctx stmtCtx) {
-	/*line qsites.goal:285*/ if x.Init != nil {
-		/*line qsites.goal:286*/ w.stmt(x.Init, inHeader)
+	/*line qsites.goal:291*/ switch {
+	case x.Init != nil && (initUnwraps(x.Init) || reachesHoistable(x.Cond)):
+		w.stmt(x.Init, inBlock)
+		w.hoist(x.Cond)
+	case x.Init != nil:
+		w.stmt(x.Init, inHeader)
+		w.noHoist(x.Cond, misplacedHeader)
+	default:
+		w.root(x.Cond, ctx)
 	}
-	/*line qsites.goal:288*/ w.root(x.Cond, ctx)
-	/*line qsites.goal:289*/ w.block(x.Body)
-	/*line qsites.goal:290*/ if x.Else != nil {
-		/*line qsites.goal:291*/ w.stmt(x.Else, inList)
+	/*line qsites.goal:301*/ w.block(x.Body)
+	/*line qsites.goal:302*/ if x.Else != nil {
+		/*line qsites.goal:303*/ w.stmt(x.Else, inList)
 	}
 }
 
-//line qsites.goal:297
+//line qsites.goal:309
 func (w *qwalker) compoundStmt(s ast.Stmt) {
-	/*line qsites.goal:298*/ switch v := s.(type) {
+	/*line qsites.goal:310*/ switch v := s.(type) {
 	case *ast.ForStmt:
+		x := v
 		{
-			/*line qsites.goal:300*/ w.header(v.Init)
-			/*line qsites.goal:301*/ w.noHoist(v.Cond, misplacedHeader)
-			/*line qsites.goal:302*/ w.header(v.Post)
-			/*line qsites.goal:303*/ w.block(v.Body)
+			/*line qsites.goal:312*/ w.forInit(x.Init)
+			/*line qsites.goal:313*/ w.noHoist(x.Cond, misplacedHeader)
+			/*line qsites.goal:314*/ if x.Post != nil {
+				/*line qsites.goal:315*/ w.noHoist(x.Post, misplacedForPost)
+			}
+			/*line qsites.goal:317*/ w.block(x.Body)
 		}
 	case *ast.RangeStmt:
+		x := v
 		{
-			/*line qsites.goal:306*/ w.noHoist(v.Key, misplacedHeader)
-			/*line qsites.goal:307*/ w.noHoist(v.Value, misplacedHeader)
-			/*line qsites.goal:308*/ w.noHoist(v.X, misplacedHeader)
-			/*line qsites.goal:309*/ w.block(v.Body)
+			/*line qsites.goal:320*/ w.noHoist(x.Key, misplacedHeader)
+			/*line qsites.goal:321*/ w.noHoist(x.Value, misplacedHeader)
+			/*line qsites.goal:322*/ w.noHoist(x.X, misplacedHeader)
+			/*line qsites.goal:323*/ w.block(x.Body)
 		}
 	case *ast.SwitchStmt:
+		x := v
 		{
-			/*line qsites.goal:312*/ w.header(v.Init)
-			/*line qsites.goal:313*/ w.noHoist(v.Tag, misplacedHeader)
-			/*line qsites.goal:314*/ w.clauses(v.Body)
+			/*line qsites.goal:326*/ w.switchInit(x.Init)
+			/*line qsites.goal:327*/ w.noHoist(x.Tag, misplacedHeader)
+			/*line qsites.goal:328*/ w.clauses(x.Body)
 		}
 	case *ast.TypeSwitchStmt:
+		x := v
 		{
-			/*line qsites.goal:317*/ w.header(v.Init)
-			/*line qsites.goal:318*/ w.header(v.Assign)
-			/*line qsites.goal:319*/ w.clauses(v.Body)
+			/*line qsites.goal:331*/ w.switchInit(x.Init)
+			/*line qsites.goal:332*/ w.header(x.Assign)
+			/*line qsites.goal:333*/ w.clauses(x.Body)
 		}
 	case *ast.SelectStmt:
+		x := v
 		{
-			/*line qsites.goal:322*/ w.clauses(v.Body)
+			/*line qsites.goal:336*/ w.clauses(x.Body)
 		}
 	default:
 		{
-			/*line qsites.goal:325*/ w.noHoist(s, misplacedExpr)
+			/*line qsites.goal:339*/ w.noHoist(s, misplacedExpr)
 		}
 	}
 }
 
-//line qsites.goal:331
-func (w *qwalker) header(s ast.Stmt) {
-	/*line qsites.goal:332*/ if s != nil {
-		/*line qsites.goal:333*/ w.stmt(s, inHeader)
+//line qsites.goal:347
+func (w *qwalker) switchInit(init ast.Stmt) {
+	/*line qsites.goal:348*/ if init != nil && initUnwraps(init) {
+		/*line qsites.goal:349*/ w.stmt(init, inBlock)
+		/*line qsites.goal:350*/ return
+	}
+	/*line qsites.goal:352*/ w.header(init)
+}
+
+//line qsites.goal:359
+func (w *qwalker) forInit(init ast.Stmt) {
+	/*line qsites.goal:360*/ if init == nil {
+		/*line qsites.goal:361*/ return
+	}
+	/*line qsites.goal:363*/ if !initUnwraps(init) {
+		/*line qsites.goal:364*/ w.header(init)
+		/*line qsites.goal:365*/ return
+	}
+	/*line qsites.goal:367*/ a, ok := init.(*ast.AssignStmt)
+	/*line qsites.goal:368*/ if !ok || len(a.Lhs) != len(a.Rhs) {
+		/*line qsites.goal:369*/ w.noHoist(init, misplacedForInit)
+		/*line qsites.goal:370*/ return
+	}
+	/*line qsites.goal:372*/ w.exprs(a.Lhs, misplacedHeader)
+	/*line qsites.goal:373*/ for _, r := range a.Rhs {
+		/*line qsites.goal:374*/ w.hoist(r)
 	}
 }
 
-//line qsites.goal:338
-func (w *qwalker) clauses(body *ast.BlockStmt) {
-	/*line qsites.goal:339*/ if body == nil {
-		/*line qsites.goal:340*/ return
+//line qsites.goal:379
+func (w *qwalker) header(s ast.Stmt) {
+	/*line qsites.goal:380*/ if s != nil {
+		/*line qsites.goal:381*/ w.stmt(s, inHeader)
 	}
-	/*line qsites.goal:342*/ for _, c := range body.List {
-		/*line qsites.goal:343*/ switch v := c.(type) {
+}
+
+//line qsites.goal:386
+func (w *qwalker) clauses(body *ast.BlockStmt) {
+	/*line qsites.goal:387*/ if body == nil {
+		/*line qsites.goal:388*/ return
+	}
+	/*line qsites.goal:390*/ for _, c := range body.List {
+		/*line qsites.goal:391*/ switch v := c.(type) {
 		case *ast.CaseClause:
+			cc := v
 			{
-				/*line qsites.goal:345*/ w.exprs(v.List, misplacedExpr)
-				/*line qsites.goal:346*/ w.list(v.Body)
+				/*line qsites.goal:393*/ w.exprs(cc.List, misplacedExpr)
+				/*line qsites.goal:394*/ w.list(cc.Body)
 			}
 		case *ast.CommClause:
+			cc := v
 			{
-				/*line qsites.goal:349*/ w.header(v.Comm)
-				/*line qsites.goal:350*/ w.list(v.Body)
+				/*line qsites.goal:397*/ w.header(cc.Comm)
+				/*line qsites.goal:398*/ w.list(cc.Body)
 			}
 		default:
 			{
-				/*line qsites.goal:353*/ w.stmt(c, inList)
+				/*line qsites.goal:401*/ w.stmt(c, inList)
 			}
 		}
 	}
 }
 
-//line qsites.goal:361
+//line qsites.goal:409
 func (w *qwalker) root(x ast.Expr, ctx stmtCtx) {
-	/*line qsites.goal:362*/ if ctx.hoists {
-		/*line qsites.goal:363*/ w.hoist(x)
-		/*line qsites.goal:364*/ return
+	/*line qsites.goal:410*/ if ctx.hoists {
+		/*line qsites.goal:411*/ w.hoist(x)
+		/*line qsites.goal:412*/ return
 	}
-	/*line qsites.goal:366*/ w.noHoist(x, ctx.reason())
+	/*line qsites.goal:414*/ w.noHoist(x, ctx.reason())
 }
 
-//line qsites.goal:371
+//line qsites.goal:419
 func (w *qwalker) hoist(x ast.Expr) {
-	/*line qsites.goal:372*/ if x == nil {
-		/*line qsites.goal:373*/ return
+	/*line qsites.goal:420*/ if x == nil {
+		/*line qsites.goal:421*/ return
 	}
-	/*line qsites.goal:375*/ switch v := x.(type) {
+	/*line qsites.goal:423*/ switch v := x.(type) {
 	case *ast.UnwrapExpr:
+		u := v
 		{
-			/*line qsites.goal:377*/ w.hoist(v.X)
-			/*line qsites.goal:378*/ w.site(v, false, "")
+			/*line qsites.goal:425*/ w.hoist(u.X)
+			/*line qsites.goal:426*/ w.site(u, false, "")
 		}
 	case *ast.CallExpr:
+		c := v
 		{
-			/*line qsites.goal:381*/ w.hoist(v.Fun)
-			/*line qsites.goal:382*/ for _, a := range v.Args {
-				/*line qsites.goal:383*/ w.hoist(a)
+			/*line qsites.goal:429*/ w.hoist(c.Fun)
+			/*line qsites.goal:430*/ for _, a := range c.Args {
+				/*line qsites.goal:431*/ w.hoist(a)
 			}
 		}
 	case *ast.BinaryExpr:
+		b := v
 		{
-			/*line qsites.goal:387*/ w.hoist(v.X)
-			/*line qsites.goal:388*/ if v.Op == token.LAND || v.Op == token.LOR {
-				/*line qsites.goal:389*/ w.noHoist(v.Y, misplacedShortCircuit)
+			/*line qsites.goal:435*/ w.hoist(b.X)
+			/*line qsites.goal:436*/ if b.Op == token.LAND || b.Op == token.LOR {
+				/*line qsites.goal:437*/ w.noHoist(b.Y, misplacedShortCircuit)
 			} else {
-				/*line qsites.goal:391*/ w.hoist(v.Y)
+				/*line qsites.goal:439*/ w.hoist(b.Y)
 			}
 		}
 	case *ast.ParenExpr:
+		p := v
 		{
-			/*line qsites.goal:395*/ w.hoist(v.X)
+			/*line qsites.goal:443*/ w.hoist(p.X)
 		}
 	case *ast.UnaryExpr:
+		u := v
 		{
-			/*line qsites.goal:398*/ w.hoist(v.X)
+			/*line qsites.goal:446*/ w.hoist(u.X)
 		}
 	case *ast.StarExpr:
+		s := v
 		{
-			/*line qsites.goal:401*/ w.hoist(v.X)
+			/*line qsites.goal:449*/ w.hoist(s.X)
 		}
 	case *ast.IndexExpr:
+		i := v
 		{
-			/*line qsites.goal:404*/ w.hoist(v.X)
-			/*line qsites.goal:405*/ w.hoist(v.Index)
+			/*line qsites.goal:452*/ w.hoist(i.X)
+			/*line qsites.goal:453*/ w.hoist(i.Index)
 		}
 	case *ast.SelectorExpr:
+		s := v
 		{
-			/*line qsites.goal:408*/ w.hoist(v.X)
+			/*line qsites.goal:456*/ w.hoist(s.X)
 		}
 	case *ast.KeyValueExpr:
+		kv := v
 		{
-			/*line qsites.goal:411*/ w.noHoist(v.Key, misplacedExpr)
-			/*line qsites.goal:412*/ w.hoist(v.Value)
+			/*line qsites.goal:459*/ w.hoist(kv.Key)
+			/*line qsites.goal:460*/ w.hoist(kv.Value)
 		}
 	case *ast.CompositeLit:
+		cl := v
 		{
-			/*line qsites.goal:415*/ w.compositeLit(v)
+			/*line qsites.goal:463*/ w.compositeLit(cl)
 		}
 	case *ast.MatchExpr:
+		m := v
 		{
-			/*line qsites.goal:418*/ w.matches = append(w.matches, msite{node: v, value: true})
-			/*line qsites.goal:419*/ w.hoist(v.Subject)
-			/*line qsites.goal:420*/ w.valueArms(v)
+			/*line qsites.goal:466*/ w.matches = append(w.matches, msite{node: m, value: true})
+			/*line qsites.goal:467*/ w.hoist(m.Subject)
+			/*line qsites.goal:468*/ w.valueArms(m)
 		}
 	default:
 		{
-			/*line qsites.goal:423*/ w.noHoist(x, misplacedExpr)
+			/*line qsites.goal:471*/ w.noHoist(x, misplacedExpr)
 		}
 	}
 }
 
-//line qsites.goal:431
+//line qsites.goal:479
 func (w *qwalker) compositeLit(cl *ast.CompositeLit) {
-	/*line qsites.goal:432*/ if hasDeriveSpread(cl) {
-		/*line qsites.goal:433*/ w.noHoist(cl, misplacedExpr)
-		/*line qsites.goal:434*/ return
+	/*line qsites.goal:480*/ if hasDeriveSpread(cl) {
+		/*line qsites.goal:481*/ w.noHoist(cl, misplacedExpr)
+		/*line qsites.goal:482*/ return
 	}
-	/*line qsites.goal:436*/ w.noHoist(cl.Type, misplacedExpr)
-	/*line qsites.goal:437*/ for _, el := range cl.Elts {
-		/*line qsites.goal:438*/ w.hoist(el)
+	/*line qsites.goal:484*/ w.noHoist(cl.Type, misplacedExpr)
+	/*line qsites.goal:485*/ for _, el := range cl.Elts {
+		/*line qsites.goal:486*/ w.hoist(el)
 	}
 }
 
-//line qsites.goal:444
+//line qsites.goal:492
 func (w *qwalker) noHoist(n ast.Node, reason string) {
-	/*line qsites.goal:445*/ if n == nil {
-		/*line qsites.goal:446*/ return
+	/*line qsites.goal:493*/ if n == nil {
+		/*line qsites.goal:494*/ return
 	}
-	/*line qsites.goal:448*/ ast.Walk(visitorFunc(func(c ast.Node) bool {
-		/*line qsites.goal:449*/ switch v := c.(type) {
+	/*line qsites.goal:496*/ ast.Walk(visitorFunc(func(c ast.Node) bool {
+		/*line qsites.goal:497*/ switch v := c.(type) {
 		case *ast.UnwrapExpr:
+			u := v
 			{
-				/*line qsites.goal:451*/ w.site(v, false, reason)
-				/*line qsites.goal:452*/ return true
+				/*line qsites.goal:499*/ w.site(u, false, reason)
+				/*line qsites.goal:500*/ return true
 			}
 		case *ast.FuncLit:
+			fl := v
 			{
-				/*line qsites.goal:455*/ w.funcLit(v)
-				/*line qsites.goal:456*/ return false
+				/*line qsites.goal:503*/ w.funcLit(fl)
+				/*line qsites.goal:504*/ return false
 			}
 		case *ast.MatchExpr:
+			m := v
 			{
-				/*line qsites.goal:459*/ w.matches = append(w.matches, msite{node: v, value: true, misplaced: matchReason(reason)})
-				/*line qsites.goal:460*/ w.noHoist(v.Subject, reason)
-				/*line qsites.goal:461*/ w.valueArms(v)
-				/*line qsites.goal:462*/ return false
+				/*line qsites.goal:507*/ w.matches = append(w.matches, msite{node: m, value: true, misplaced: matchReason(reason)})
+				/*line qsites.goal:508*/ w.noHoist(m.Subject, reason)
+				/*line qsites.goal:509*/ w.valueArms(m)
+				/*line qsites.goal:510*/ return false
 			}
 		default:
 			{
-				/*line qsites.goal:465*/ return true
+				/*line qsites.goal:513*/ return true
 			}
 		}
 	}), n)
 }
 
-//line qsites.goal:472
+//line qsites.goal:520
 func (w *qwalker) exprs(xs []ast.Expr, reason string) {
-	/*line qsites.goal:473*/ for _, x := range xs {
-		/*line qsites.goal:474*/ w.noHoist(x, reason)
+	/*line qsites.goal:521*/ for _, x := range xs {
+		/*line qsites.goal:522*/ w.noHoist(x, reason)
 	}
 }
 
-//line qsites.goal:484
+//line qsites.goal:532
 func (w *qwalker) arms(m *ast.MatchExpr) {
-	/*line qsites.goal:485*/ for _, arm := range m.Arms {
-		/*line qsites.goal:486*/ if arm == nil {
-			/*line qsites.goal:487*/ continue
+	/*line qsites.goal:533*/ for _, arm := range m.Arms {
+		/*line qsites.goal:534*/ if arm == nil {
+			/*line qsites.goal:535*/ continue
 		}
-		/*line qsites.goal:489*/ switch b := arm.Body.(type) {
+		/*line qsites.goal:537*/ switch b := arm.Body.(type) {
 		case *ast.BlockStmt:
 			w.block(b)
 		case ast.Stmt:
@@ -497,12 +565,118 @@ func (w *qwalker) arms(m *ast.MatchExpr) {
 	}
 }
 
-//line qsites.goal:505
-func hasDeriveSpread(cl *ast.CompositeLit) bool {
-	/*line qsites.goal:506*/ for _, el := range cl.Elts {
-		/*line qsites.goal:507*/ if sp, ok := el.(*ast.SpreadElement); ok && isDeriveCall(sp.X) {
-			/*line qsites.goal:508*/ return true
+//line qsites.goal:555
+func initUnwraps(s ast.Stmt) bool {
+	/*line qsites.goal:556*/ switch v := s.(type) {
+	case *ast.AssignStmt:
+		a := v
+		{
+			/*line qsites.goal:558*/ for _, r := range a.Rhs {
+				/*line qsites.goal:559*/ if reaches(r, false) {
+					/*line qsites.goal:560*/ return true
+				}
+			}
+			/*line qsites.goal:563*/ return false
+		}
+	case *ast.ExprStmt:
+		x := v
+		{
+			/*line qsites.goal:566*/ return reaches(x.X, false)
+		}
+	default:
+		{
+			/*line qsites.goal:569*/ return false
 		}
 	}
-	/*line qsites.goal:511*/ return false
+}
+
+//line qsites.goal:576
+func reachesHoistable(x ast.Expr) bool {
+	/*line qsites.goal:577*/ return reaches(x, true)
+}
+
+//line qsites.goal:583
+func reaches(x ast.Expr, matches bool) bool {
+	/*line qsites.goal:584*/ if x == nil {
+		/*line qsites.goal:585*/ return false
+	}
+	/*line qsites.goal:587*/ switch v := x.(type) {
+	case *ast.UnwrapExpr:
+		{
+			/*line qsites.goal:589*/ return true
+		}
+	case *ast.MatchExpr:
+		{
+			/*line qsites.goal:592*/ return matches
+		}
+	case *ast.CallExpr:
+		c := v
+		{
+			/*line qsites.goal:595*/ return reaches(c.Fun, matches) || reachesAny(c.Args, matches)
+		}
+	case *ast.BinaryExpr:
+		b := v
+		{
+			/*line qsites.goal:598*/ return reaches(b.X, matches) || reaches(b.Y, matches)
+		}
+	case *ast.ParenExpr:
+		p := v
+		{
+			/*line qsites.goal:601*/ return reaches(p.X, matches)
+		}
+	case *ast.UnaryExpr:
+		u := v
+		{
+			/*line qsites.goal:604*/ return reaches(u.X, matches)
+		}
+	case *ast.StarExpr:
+		st := v
+		{
+			/*line qsites.goal:607*/ return reaches(st.X, matches)
+		}
+	case *ast.IndexExpr:
+		i := v
+		{
+			/*line qsites.goal:610*/ return reaches(i.X, matches) || reaches(i.Index, matches)
+		}
+	case *ast.SelectorExpr:
+		sel := v
+		{
+			/*line qsites.goal:613*/ return reaches(sel.X, matches)
+		}
+	case *ast.KeyValueExpr:
+		kv := v
+		{
+			/*line qsites.goal:616*/ return reaches(kv.Key, matches) || reaches(kv.Value, matches)
+		}
+	case *ast.CompositeLit:
+		cl := v
+		{
+			/*line qsites.goal:619*/ return reachesAny(cl.Elts, matches)
+		}
+	default:
+		{
+			/*line qsites.goal:622*/ return false
+		}
+	}
+}
+
+//line qsites.goal:628
+func reachesAny(xs []ast.Expr, matches bool) bool {
+	/*line qsites.goal:629*/ for _, x := range xs {
+		/*line qsites.goal:630*/ if reaches(x, matches) {
+			/*line qsites.goal:631*/ return true
+		}
+	}
+	/*line qsites.goal:634*/ return false
+}
+
+//line qsites.goal:638
+func hasDeriveSpread(cl *ast.CompositeLit) bool {
+	/*line qsites.goal:639*/ for _, el := range cl.Elts {
+		/*line qsites.goal:640*/ if sp, ok := el.(*ast.SpreadElement); ok && isDeriveCall(sp.X) {
+			/*line qsites.goal:641*/ return true
+		}
+	}
+	/*line qsites.goal:644*/ return false
 }

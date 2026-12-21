@@ -51,25 +51,29 @@ func Resolve(f *ast.File) *Info {
 	/*line resolve.goal:87*/ for _, d := range f.Decls {
 		/*line resolve.goal:88*/ switch v1 := d.(type) {
 		case *ast.EnumDecl:
+			d := v1
 			{
-				/*line resolve.goal:90*/ info.resolveEnum(v1)
+				/*line resolve.goal:90*/ info.resolveEnum(d)
 			}
 		case *ast.SealedInterfaceDecl:
+			d := v1
 			{
-				/*line resolve.goal:93*/ if v1.Name != nil {
-					/*line resolve.goal:94*/ info.Sealed[v1.Name.Name] = true
-					/*line resolve.goal:97*/ info.resolveInterfaceMethods(v1.Name.Name, v1.Methods)
+				/*line resolve.goal:93*/ if d.Name != nil {
+					/*line resolve.goal:94*/ info.Sealed[d.Name.Name] = true
+					/*line resolve.goal:97*/ info.resolveInterfaceMethods(d.Name.Name, d.Methods)
 				}
 			}
 		case *ast.GenDecl:
+			d := v1
 			{
-				/*line resolve.goal:101*/ if v1.Tok == token.TYPE {
-					/*line resolve.goal:102*/ info.resolveTypeDecl(v1)
+				/*line resolve.goal:101*/ if d.Tok == token.TYPE {
+					/*line resolve.goal:102*/ info.resolveTypeDecl(d)
 				}
 			}
 		case *ast.FuncDecl:
+			d := v1
 			{
-				/*line resolve.goal:106*/ info.resolveFunc(v1)
+				/*line resolve.goal:106*/ info.resolveFunc(d)
 			}
 		default:
 			{
@@ -164,20 +168,22 @@ func (info *Info) resolveTypeDecl(d *ast.GenDecl) {
 		/*line resolve.goal:225*/ info.TypeDecls[ts.Name.Name] = declKind(ts.Type)
 		/*line resolve.goal:226*/ switch v1 := ts.Type.(type) {
 		case *ast.StructType:
+			t := v1
 			{
-				/*line resolve.goal:228*/ if v1.Fields != nil {
-					/*line resolve.goal:229*/ info.Structs[ts.Name.Name] = structFields(v1.Fields)
+				/*line resolve.goal:228*/ if t.Fields != nil {
+					/*line resolve.goal:229*/ info.Structs[ts.Name.Name] = structFields(t.Fields)
 				}
-				/*line resolve.goal:235*/ if v1.Implements != nil {
-					/*line resolve.goal:236*/ iface := exprName(v1.Implements.Type)
+				/*line resolve.goal:235*/ if t.Implements != nil {
+					/*line resolve.goal:236*/ iface := exprName(t.Implements.Type)
 					/*line resolve.goal:237*/ if iface != "" {
 						/*line resolve.goal:238*/ info.addImplementor(iface, "*"+ts.Name.Name)
 					}
 				}
 			}
 		case *ast.InterfaceType:
+			t := v1
 			{
-				/*line resolve.goal:243*/ info.resolveInterface(ts.Name.Name, v1)
+				/*line resolve.goal:243*/ info.resolveInterface(ts.Name.Name, t)
 			}
 		default:
 			{
@@ -377,16 +383,18 @@ func resultGeneric(fl *ast.FieldList) (head string, args []string) {
 	}
 	/*line resolve.goal:459*/ switch v1 := f.Type.(type) {
 	case *ast.IndexExpr:
+		x := v1
 		{
-			/*line resolve.goal:461*/ if id, ok := v1.X.(*ast.Ident); ok {
-				/*line resolve.goal:462*/ return id.Name, []string{typeString(v1.Index)}
+			/*line resolve.goal:461*/ if id, ok := x.X.(*ast.Ident); ok {
+				/*line resolve.goal:462*/ return id.Name, []string{typeString(x.Index)}
 			}
 		}
 	case *ast.IndexListExpr:
+		x := v1
 		{
-			/*line resolve.goal:466*/ if id, ok := v1.X.(*ast.Ident); ok {
-				/*line resolve.goal:467*/ out := make([]string, 0, len(v1.Indices))
-				/*line resolve.goal:468*/ for _, idx := range v1.Indices {
+			/*line resolve.goal:466*/ if id, ok := x.X.(*ast.Ident); ok {
+				/*line resolve.goal:467*/ out := make([]string, 0, len(x.Indices))
+				/*line resolve.goal:468*/ for _, idx := range x.Indices {
 					/*line resolve.goal:469*/ out = append(out, typeString(idx))
 				}
 				/*line resolve.goal:471*/ return id.Name, out
@@ -503,82 +511,96 @@ func typeString(x ast.Expr) string {
 	}
 	/*line resolve.goal:590*/ switch v1 := x.(type) {
 	case *ast.Ident:
+		x := v1
 		{
-			/*line resolve.goal:592*/ return v1.Name
+			/*line resolve.goal:592*/ return x.Name
 		}
 	case *ast.BasicLit:
+		x := v1
 		{
-			/*line resolve.goal:595*/ return v1.Value
+			/*line resolve.goal:595*/ return x.Value
 		}
 	case *ast.SelectorExpr:
+		x := v1
 		{
-			/*line resolve.goal:598*/ return typeString(v1.X) + "." + selName(v1.Sel)
+			/*line resolve.goal:598*/ return typeString(x.X) + "." + selName(x.Sel)
 		}
 	case *ast.StarExpr:
+		x := v1
 		{
-			/*line resolve.goal:601*/ return "*" + typeString(v1.X)
+			/*line resolve.goal:601*/ return "*" + typeString(x.X)
 		}
 	case *ast.ParenExpr:
+		x := v1
 		{
-			/*line resolve.goal:604*/ return "(" + typeString(v1.X) + ")"
+			/*line resolve.goal:604*/ return "(" + typeString(x.X) + ")"
 		}
 	case *ast.ArrayType:
+		x := v1
 		{
-			/*line resolve.goal:607*/ if v1.Len != nil {
-				/*line resolve.goal:608*/ return "[" + typeString(v1.Len) + "]" + typeString(v1.Elt)
+			/*line resolve.goal:607*/ if x.Len != nil {
+				/*line resolve.goal:608*/ return "[" + typeString(x.Len) + "]" + typeString(x.Elt)
 			}
-			/*line resolve.goal:610*/ return "[]" + typeString(v1.Elt)
+			/*line resolve.goal:610*/ return "[]" + typeString(x.Elt)
 		}
 	case *ast.MapType:
+		x := v1
 		{
-			/*line resolve.goal:613*/ return "map[" + typeString(v1.Key) + "]" + typeString(v1.Value)
+			/*line resolve.goal:613*/ return "map[" + typeString(x.Key) + "]" + typeString(x.Value)
 		}
 	case *ast.IndexExpr:
+		x := v1
 		{
-			/*line resolve.goal:616*/ return typeString(v1.X) + "[" + typeString(v1.Index) + "]"
+			/*line resolve.goal:616*/ return typeString(x.X) + "[" + typeString(x.Index) + "]"
 		}
 	case *ast.IndexListExpr:
+		x := v1
 		{
-			/*line resolve.goal:619*/ parts := make([]string, 0, len(v1.Indices))
-			/*line resolve.goal:620*/ for _, idx := range v1.Indices {
+			/*line resolve.goal:619*/ parts := make([]string, 0, len(x.Indices))
+			/*line resolve.goal:620*/ for _, idx := range x.Indices {
 				/*line resolve.goal:621*/ parts = append(parts, typeString(idx))
 			}
-			/*line resolve.goal:623*/ return typeString(v1.X) + "[" + strings.Join(parts, ", ") + "]"
+			/*line resolve.goal:623*/ return typeString(x.X) + "[" + strings.Join(parts, ", ") + "]"
 		}
 	case *ast.Ellipsis:
+		x := v1
 		{
-			/*line resolve.goal:626*/ if v1.Elt != nil {
-				/*line resolve.goal:627*/ return "..." + typeString(v1.Elt)
+			/*line resolve.goal:626*/ if x.Elt != nil {
+				/*line resolve.goal:627*/ return "..." + typeString(x.Elt)
 			}
 			/*line resolve.goal:629*/ return "..."
 		}
 	case *ast.ChanType:
+		x := v1
 		{
-			/*line resolve.goal:632*/ switch v1.Dir.Variant.(type) {
+			/*line resolve.goal:632*/ switch x.Dir.Variant.(type) {
 			case ast.ChanDir_RecvOnly:
-				return "<-chan " + typeString(v1.Value)
+				return "<-chan " + typeString(x.Value)
 			case ast.ChanDir_SendOnly:
-				return "chan<- " + typeString(v1.Value)
+				return "chan<- " + typeString(x.Value)
 			case ast.ChanDir_SendRecv:
-				return "chan " + typeString(v1.Value)
+				return "chan " + typeString(x.Value)
 			default:
 				/*line resolve.goal:632*/ panic("goal: a ast.ChanDir with no variant (a zero value) reached the match at resolve.goal:632")
 			}
 		}
 	case *ast.FuncType:
+		x := v1
 		{
-			/*line resolve.goal:639*/ return "func" + funcTypeString(v1)
+			/*line resolve.goal:639*/ return "func" + funcTypeString(x)
 		}
 	case *ast.InterfaceType:
+		x := v1
 		{
-			/*line resolve.goal:642*/ if v1.Methods == nil || len(v1.Methods.List) == 0 {
+			/*line resolve.goal:642*/ if x.Methods == nil || len(x.Methods.List) == 0 {
 				/*line resolve.goal:643*/ return "interface{}"
 			}
 			/*line resolve.goal:645*/ return "interface{ ... }"
 		}
 	case *ast.StructType:
+		x := v1
 		{
-			/*line resolve.goal:648*/ if v1.Fields == nil || len(v1.Fields.List) == 0 {
+			/*line resolve.goal:648*/ if x.Fields == nil || len(x.Fields.List) == 0 {
 				/*line resolve.goal:649*/ return "struct{}"
 			}
 			/*line resolve.goal:651*/ return "struct{ ... }"

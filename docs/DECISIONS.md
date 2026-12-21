@@ -336,6 +336,23 @@ Entry kinds:
 
 ---
 
+### `break` in a match arm exits the enclosing loop, switch or select
+- **Kind:** decision
+- **Chose:** an unlabeled `break` inside a match arm exits the innermost enclosing `for`,
+  `switch` or `select` in the source, as if the `match` were not there. The lowering reuses the
+  author's label on that statement, or adds a reserved one, and emits `break <label>`. A `break`
+  in an arm with no such statement around it is a located backend error.
+- **Over:** `break` exits the match (Go/Swift `switch` semantics); reject an unlabeled `break`
+  in an arm.
+- **Why:** user chose via AskUserQuestion (2026-12-20). Before this, the meaning depended on the
+  lowering: enum, sealed and closed-E Result matches become a Go `switch`, so `break` left only
+  the switch; Option and open-E Result matches become `if`/`else`, so `break` left the loop. Both
+  were checker-clean (audit finding F3). `match` follows Rust's shape, where `break` targets the
+  loop, and exiting a match early is rarely useful, since nothing runs after an arm. The goscript
+  interpreter already gives this result for enum, Option and both Result matches (checked by
+  running the same program); it does not yet support `&` or labeled statements, so the sealed
+  and labeled cases could not be compared.
+
 ## 03-result — Result[T, error] (open-E keystone)
 
 ### Construction/arms qualified: `Result.Ok(v)` / `Result.Err(e)`
@@ -3800,6 +3817,18 @@ options; question 6 was answered by the user: enums must round-trip JSON.
 - **Over:** §3.5's fallback, a Warning for one release. The user chose the Error on
   2026-12-20, knowing it breaks morse-code's build until its owner fixes those literals.
 
+### 2026-12-20 — Doctest sidecars are `<base>_doctest_test.go`; duplicate generated names fail
+- **Kind:** fix (supersedes the `foo_test.go` naming in U4).
+- **Chose:** package mode names a file's doctest sidecar `foo_doctest_test.go`, as the spec
+  §8.6 sample, by-example §11 and feature 11's TRANSPILE.md already said. The package backend
+  also refuses a package whose generated files would share a name (`checkUniqueNames`).
+- **Why:** U4 named the sidecar `foo_test.go`, which is also what a hand-written
+  `foo_test.goal` lowers to. The build overlays generated files by name, so the sidecar
+  silently replaced the hand-written tests: a failing test never ran and `goal test` exited
+  0, breaking §8.6's rule that no test may silently skip. The new name avoids the common
+  case; the name check turns any remaining clash (for example a hand-written
+  `foo_doctest_test.goal`) into an error instead of a dropped file.
+
 ## fuzz gaps — checker gaps FuzzPipeline found (2026-12-20)
 
 The checker accepted source the backend refused or mis-lowered; each class FuzzPipeline
@@ -3828,6 +3857,13 @@ found was recorded in `internal/corpus/fuzz_known_gaps_test.go`. These entries c
   (`[question-position]`, `[match-position]`). The backend now clears the native
   trailing-error mode in a function literal, which inherited it and emitted Go that did not
   parse.
+- **Widened with the lowering fixes:** since `headerPrelude` and `hoistElts` landed, the
+  walker also accepts a `?` in an `if` or `switch` init, in a `for` init that assigns each
+  variable from its own expression, and in a composite-literal key. It still rejects a `?`
+  in a `for` condition or post statement, a `switch` tag, a `range` expression and a
+  `select` case. The fuzz oracles only flag checker-clean source that fails to lower, so
+  they cannot catch the walker rejecting what the backend lowers: when the hoister changes,
+  update `qsites.goal` and `question_position.goal` with it.
 - **Over:** widening the hoister to more positions — a language change, not a gap fix.
 
 ### 2026-12-20 — An un-inferable value `match` stays a known gap

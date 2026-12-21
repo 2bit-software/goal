@@ -10,12 +10,16 @@ func twice(n int) int {
 	return n * 2
 }
 
-// headers uses `?` in an if and a for header, which would expand into the header.
-func headers() Result[int, error] {
-	if x := provide()?; x > 0 { // want "in an `if`, `for`, `switch` or `select` header"
-		return Result.Ok(x)
-	}
+// headers uses `?` in the header parts that hold none: a for condition, a for post
+// statement, a for init that is not one operand per variable, and a switch tag.
+func headers(n int) Result[int, error] {
 	for twice(provide()?) > 10 { // want "in an `if`, `for`, `switch` or `select` header"
+	}
+	for i := 0; i < 3; i += provide()? { // want "not supported in a `for` post statement"
+	}
+	for provide()?; n > 0; { // want "a `?` in a `for` init lowers only when"
+	}
+	switch provide()? { // want "in an `if`, `for`, `switch` or `select` header"
 	}
 	return Result.Ok(0)
 }
@@ -52,14 +56,29 @@ func unhoisted(n int) Result[int, error] {
 }
 
 // lowered is clean: every `?` here is one the backend lowers — whole statements in
-// a block, a case body or a labeled statement, and nested `?` in a plain statement,
-// a return and an if condition directly in a block.
+// a block, a case body or a labeled statement; nested `?` in a plain statement, a
+// return and an if condition directly in a block; an if or switch init (and the if
+// condition after it); a for init of one operand per variable; and a map key.
 func lowered(n int, o Option[int]) Result[int, error] {
 	x := provide()?
 	twice(provide()?)
 	if twice(provide()?) > x {
 		x = 0
 	}
+	if y := provide()?; twice(provide()?) > y {
+		x = y
+	} else if z := provide()?; z > 0 {
+		x = z
+	}
+	switch v := provide()?; v {
+	case 1:
+		x = v
+	}
+	for i, j := provide()?, 0; i < j; i++ {
+		x = i
+	}
+	counts := map[int]int{provide()?: 1}
+	x += counts[0]
 	switch n {
 	case 1:
 		y := provide()?

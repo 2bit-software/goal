@@ -37,8 +37,9 @@ func CheckAssert(file *ast.File, info *Info) []Diagnostic {
 func foldAssertCond(cond ast.Expr) (value bool, decidable bool) {
 	/*line assert.goal:71*/ switch v1 := cond.(type) {
 	case *ast.Ident:
+		c := v1
 		{
-			/*line assert.goal:73*/ switch v1.Name {
+			/*line assert.goal:73*/ switch c.Name {
 			case "true":
 				return true, true
 			case "false":
@@ -47,16 +48,17 @@ func foldAssertCond(cond ast.Expr) (value bool, decidable bool) {
 			/*line assert.goal:79*/ return false, false
 		}
 	case *ast.BinaryExpr:
+		c := v1
 		{
-			/*line assert.goal:82*/ lhs, lok := constIntLit(v1.X)
+			/*line assert.goal:82*/ lhs, lok := constIntLit(c.X)
 			/*line assert.goal:83*/ if !lok {
 				/*line assert.goal:84*/ return false, false
 			}
-			/*line assert.goal:86*/ rhs, rok := constIntLit(v1.Y)
+			/*line assert.goal:86*/ rhs, rok := constIntLit(c.Y)
 			/*line assert.goal:87*/ if !rok {
 				/*line assert.goal:88*/ return false, false
 			}
-			/*line assert.goal:90*/ return evalIntCompare(lhs, v1.Op, rhs)
+			/*line assert.goal:90*/ return evalIntCompare(lhs, c.Op, rhs)
 		}
 	default:
 		{
@@ -101,16 +103,19 @@ func evalIntCompare(lhs int64, op token.Kind, rhs int64) (bool, bool) {
 func renderCond(cond ast.Expr) string {
 	/*line assert.goal:140*/ switch v1 := cond.(type) {
 	case *ast.Ident:
+		c := v1
 		{
-			/*line assert.goal:142*/ return v1.Name
+			/*line assert.goal:142*/ return c.Name
 		}
 	case *ast.BasicLit:
+		c := v1
 		{
-			/*line assert.goal:145*/ return v1.Value
+			/*line assert.goal:145*/ return c.Value
 		}
 	case *ast.BinaryExpr:
+		c := v1
 		{
-			/*line assert.goal:148*/ return renderCond(v1.X) + " " + v1.Op.String() + " " + renderCond(v1.Y)
+			/*line assert.goal:148*/ return renderCond(c.X) + " " + c.Op.String() + " " + renderCond(c.Y)
 		}
 	default:
 		{

@@ -34,7 +34,7 @@ type Warning struct {
 
 // GoFile is one generated Go source: the base file name to write and its formatted
 // content. Names are derived from the originating `.goal` file (foo.goal -> foo.go,
-// foo_test.go for its doctest sidecar); the synthesized prelude is goal_prelude.go.
+// foo_doctest_test.go for its doctest sidecar); the synthesized prelude is goal_prelude.go.
 type GoFile struct {
 	Name string
 	Go   string
