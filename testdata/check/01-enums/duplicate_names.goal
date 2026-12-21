@@ -1,0 +1,16 @@
+package enums
+
+// Direction repeats a variant: each variant lowers to its own Go type, so the
+// repeat would declare that type twice.
+enum Direction {
+	North
+	South
+	North // want "declares variant `North` more than once"
+}
+
+// Shape repeats a payload field, and Mark has two fields that differ only in their
+// first letter's case: each payload field lowers to an exported Go field (`w` is `W`).
+enum Shape {
+	Rect { w int, h int, w int } // want "declares payload field `w` after `w`"
+	Mark { label string, Label string } // want "both lower to the Go field `Label`"
+}

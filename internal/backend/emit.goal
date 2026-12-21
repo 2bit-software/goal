@@ -362,7 +362,32 @@ func (e *emitter) enumDecl(d *ast.EnumDecl) {
 		e.fail("enum %s not resolved", d.Name.Name)
 		return
 	}
+	if dup := duplicateEnumName(en); dup != "" {
+		e.fail("enum %s declares %s twice", d.Name.Name, dup)
+		return
+	}
 	e.p(genEnum(en))
+}
+
+// duplicateEnumName names the first variant, or variant payload field (by the
+// exported Go name it lowers to), that en declares twice, or "" when it repeats none.
+// genEnum would declare the name twice in Go.
+func duplicateEnumName(en *sema.Enum) string {
+	variants := map[string]bool{}
+	for _, v := range en.Variants {
+		if variants[v.Name] {
+			return "variant " + v.Name
+		}
+		variants[v.Name] = true
+		fields := map[string]bool{}
+		for _, f := range v.Fields {
+			if fields[exported(f.Name)] {
+				return "payload field " + exported(f.Name) + " of variant " + v.Name
+			}
+			fields[exported(f.Name)] = true
+		}
+	}
+	return ""
 }
 
 // sealedInterfaceDecl lowers `sealed interface Name { methods }` to a Go interface
@@ -1295,8 +1320,12 @@ func (e *emitter) expr(x ast.Expr) {
 			// `?` inside the literal reference the literal's returns. This mirrors
 			// funcDecl's enter/exit, but deliberately leaves recvTypes/curParams as the
 			// enclosing function's so `recv.M()?` inside the literal still resolves
-			// against the outer receiver and parameters. e.fail only records e.err (it
-			// does not early-return out of this arm), so the tail restore always runs.
+			// against the outer receiver and parameters. A literal is never a native
+			// trailing-error function (its `?` lowers only against a Result or Option
+			// result), so the enclosing function's native mode is cleared, or its `?`
+			// would return the enclosing function's named results. e.fail only records
+			// e.err (it does not early-return out of this arm), so the tail restore
+			// always runs.
 			litKind, _ := resultOptionKind(x.Type)
 			var litClosedT, litClosedE string
 			if il, isList := closedResultType(x.Type); isList {
@@ -1304,8 +1333,10 @@ func (e *emitter) expr(x ast.Expr) {
 			}
 			prevKind, prevOk, prevErr, prevTaken := e.fnKind, e.okName, e.errName, e.taken
 			prevClosedT, prevClosedE := e.closedT, e.closedE
+			prevNativeErr, prevLeadNames := e.nativeErr, e.leadNames
 			e.fnKind, e.taken, e.okName, e.errName = litKind, e.newScope(), "", ""
 			e.closedT, e.closedE = litClosedT, litClosedE
+			e.nativeErr, e.leadNames = false, nil
 			if litKind == roResultOpen {
 				e.okName = e.gensym("ok")
 				e.errName = e.gensym("err")
@@ -1316,6 +1347,7 @@ func (e *emitter) expr(x ast.Expr) {
 			e.block(x.Body)
 			e.fnKind, e.okName, e.errName, e.taken = prevKind, prevOk, prevErr, prevTaken
 			e.closedT, e.closedE = prevClosedT, prevClosedE
+			e.nativeErr, e.leadNames = prevNativeErr, prevLeadNames
 		}
 		// Type expressions.
 		*ast.ArrayType(x) => {

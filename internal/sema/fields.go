@@ -99,91 +99,103 @@ func CheckUnsafeDefaults(file *ast.File, info *Info) []Diagnostic {
 	/*line fields.goal:176*/ return diags
 }
 
-//line fields.goal:185
+//line fields.goal:186
 func checkUnsafeDefaults(lit *ast.CompositeLit, info *Info) []Diagnostic {
-	/*line fields.goal:186*/ name, fields, known, _ := literalStruct(lit.Type, info)
-	/*line fields.goal:187*/ if name == "" || !known {
-		/*line fields.goal:188*/ return nil
+	/*line fields.goal:187*/ spread, ok := defaultsSpread(lit)
+	/*line fields.goal:188*/ if !ok {
+		/*line fields.goal:189*/ return nil
 	}
-	/*line fields.goal:190*/ spread, ok := defaultsSpread(lit)
-	/*line fields.goal:191*/ if !ok || litIsPositional(lit) {
-		/*line fields.goal:192*/ return nil
+	/*line fields.goal:191*/ _, fields, known, _ := literalStruct(lit.Type, info)
+	/*line fields.goal:192*/ if !known {
+		/*line fields.goal:193*/ return []Diagnostic{unresolvedDefaults(lit.Type, spread)}
 	}
-	/*line fields.goal:194*/ present := litKeys(lit)
-	/*line fields.goal:195*/ var diags []Diagnostic
-	/*line fields.goal:196*/ for _, f := range fields {
-		/*line fields.goal:197*/ if present[f.Name] {
-			/*line fields.goal:198*/ continue
-		}
-		/*line fields.goal:200*/ reason := ZeroSafety(f.Type, info, 0)
-		/*line fields.goal:201*/ if reason == "" {
+	/*line fields.goal:195*/ if litIsPositional(lit) {
+		/*line fields.goal:196*/ return nil
+	}
+	/*line fields.goal:198*/ present := litKeys(lit)
+	/*line fields.goal:199*/ var diags []Diagnostic
+	/*line fields.goal:200*/ for _, f := range fields {
+		/*line fields.goal:201*/ if present[f.Name] {
 			/*line fields.goal:202*/ continue
 		}
-		/*line fields.goal:204*/ diags = append(diags, Diagnostic{Pos: spread.Pos(), Severity: Severity{Variant: Severity_Error{}}, Feature: "08-no-zero-value", Code: "unsafe-default", Message: fmt.Sprintf("`...defaults` cannot default field `%s` of type `%s`: %s", f.Name, f.Type, reason)})
+		/*line fields.goal:204*/ reason := ZeroSafety(f.Type, info, 0)
+		/*line fields.goal:205*/ if reason == "" {
+			/*line fields.goal:206*/ continue
+		}
+		/*line fields.goal:208*/ diags = append(diags, Diagnostic{Pos: spread.Pos(), Severity: Severity{Variant: Severity_Error{}}, Feature: "08-no-zero-value", Code: "unsafe-default", Message: fmt.Sprintf("`...defaults` cannot default field `%s` of type `%s`: %s", f.Name, f.Type, reason)})
 	}
-	/*line fields.goal:213*/ return diags
+	/*line fields.goal:217*/ return diags
 }
 
-//line fields.goal:219
-func defaultsSpread(lit *ast.CompositeLit) (*ast.SpreadElement, bool) {
-	/*line fields.goal:220*/ for _, elt := range lit.Elts {
-		/*line fields.goal:221*/ sp, ok := elt.(*ast.SpreadElement)
-		/*line fields.goal:222*/ if !ok {
-			/*line fields.goal:223*/ continue
-		}
-		/*line fields.goal:225*/ if id, ok := sp.X.(*ast.Ident); ok && id.Name == "defaults" {
-			/*line fields.goal:226*/ return sp, true
-		}
+//line fields.goal:224
+func unresolvedDefaults(t ast.Expr, spread *ast.SpreadElement) Diagnostic {
+	/*line fields.goal:225*/ switch t.(type) {
+	case *ast.Ident, *ast.SelectorExpr:
+		return Diagnostic{Pos: spread.Pos(), Severity: Severity{Variant: Severity_Warning{}}, Feature: "08-no-zero-value", Code: "unresolved-literal-type", Message: fmt.Sprintf("cannot fill `...defaults` of `%s{…}`: it is not a struct declared in this package or in a goal package it imports — the fill is deferred, and `goal build` refuses it unless the struct is in view there", typeString(t))}
 	}
-	/*line fields.goal:229*/ return nil, false
+	/*line fields.goal:231*/ return Diagnostic{Pos: spread.Pos(), Severity: Severity{Variant: Severity_Error{}}, Feature: "08-no-zero-value", Code: "defaults-type", Message: "`...defaults` fills a literal of a named, non-generic struct type, `T{…, ...defaults}` or `pkg.T{…, ...defaults}`; spell the struct type on this literal"}
 }
 
 //line fields.goal:239
+func defaultsSpread(lit *ast.CompositeLit) (*ast.SpreadElement, bool) {
+	/*line fields.goal:240*/ for _, elt := range lit.Elts {
+		/*line fields.goal:241*/ sp, ok := elt.(*ast.SpreadElement)
+		/*line fields.goal:242*/ if !ok {
+			/*line fields.goal:243*/ continue
+		}
+		/*line fields.goal:245*/ if id, ok := sp.X.(*ast.Ident); ok && id.Name == "defaults" {
+			/*line fields.goal:246*/ return sp, true
+		}
+	}
+	/*line fields.goal:249*/ return nil, false
+}
+
+//line fields.goal:259
 func literalStruct(t ast.Expr, info *Info) (string, []Field, bool, bool) {
-	/*line fields.goal:240*/ if name, ok := identName(t); ok {
-		/*line fields.goal:241*/ fields, known := info.Structs[name]
-		/*line fields.goal:242*/ return name, fields, known, true
+	/*line fields.goal:260*/ if name, ok := identName(t); ok {
+		/*line fields.goal:261*/ fields, known := info.Structs[name]
+		/*line fields.goal:262*/ return name, fields, known, true
 	}
-	/*line fields.goal:244*/ sel, ok := t.(*ast.SelectorExpr)
-	/*line fields.goal:245*/ if !ok || sel.Sel == nil {
-		/*line fields.goal:246*/ return "", nil, false, false
+	/*line fields.goal:264*/ sel, ok := t.(*ast.SelectorExpr)
+	/*line fields.goal:265*/ if !ok || sel.Sel == nil {
+		/*line fields.goal:266*/ return "", nil, false, false
 	}
-	/*line fields.goal:248*/ alias, ok := sel.X.(*ast.Ident)
-	/*line fields.goal:249*/ if !ok || !info.GoalPackages[alias.Name] {
-		/*line fields.goal:250*/ return "", nil, false, false
+	/*line fields.goal:268*/ alias, ok := sel.X.(*ast.Ident)
+	/*line fields.goal:269*/ if !ok || !info.GoalPackages[alias.Name] {
+		/*line fields.goal:270*/ return "", nil, false, false
 	}
-	/*line fields.goal:252*/ name := alias.Name + "." + sel.Sel.Name
-	/*line fields.goal:253*/ fields, known := info.GoalStructs[name]
-	/*line fields.goal:254*/ return name, fields, known, false
+	/*line fields.goal:272*/ name := alias.Name + "." + sel.Sel.Name
+	/*line fields.goal:273*/ fields, known := info.GoalStructs[name]
+	/*line fields.goal:274*/ return name, fields, known, false
 }
 
-//line fields.goal:260
+//line fields.goal:280
 func identName(e ast.Expr) (string, bool) {
-	/*line fields.goal:261*/ if id, ok := e.(*ast.Ident); ok {
-		/*line fields.goal:262*/ return id.Name, true
+	/*line fields.goal:281*/ if id, ok := e.(*ast.Ident); ok {
+		/*line fields.goal:282*/ return id.Name, true
 	}
-	/*line fields.goal:264*/ return "", false
+	/*line fields.goal:284*/ return "", false
 }
 
-//line fields.goal:269
+//line fields.goal:289
 func litKeys(lit *ast.CompositeLit) map[string]bool {
-	/*line fields.goal:270*/ present := map[string]bool{}
-	/*line fields.goal:271*/ for _, elt := range lit.Elts {
-		/*line fields.goal:272*/ kv, ok := elt.(*ast.KeyValueExpr)
-		/*line fields.goal:273*/ if !ok {
-			/*line fields.goal:274*/ continue
+	/*line fields.goal:290*/ present := map[string]bool{}
+	/*line fields.goal:291*/ for _, elt := range lit.Elts {
+		/*line fields.goal:292*/ kv, ok := elt.(*ast.KeyValueExpr)
+		/*line fields.goal:293*/ if !ok {
+			/*line fields.goal:294*/ continue
 		}
-		/*line fields.goal:276*/ if id, ok := kv.Key.(*ast.Ident); ok {
-			/*line fields.goal:277*/ present[id.Name] = true
+		/*line fields.goal:296*/ if id, ok := kv.Key.(*ast.Ident); ok {
+			/*line fields.goal:297*/ present[id.Name] = true
 		}
 	}
-	/*line fields.goal:280*/ return present
+	/*line fields.goal:300*/ return present
 }
 
-//line fields.goal:286
+//line fields.goal:306
 func litIsPositional(lit *ast.CompositeLit) bool {
-	/*line fields.goal:287*/ for _, elt := range lit.Elts {
-		/*line fields.goal:288*/ switch elt.(type) {
+	/*line fields.goal:307*/ for _, elt := range lit.Elts {
+		/*line fields.goal:308*/ switch elt.(type) {
 		case *ast.KeyValueExpr:
 			{
 			}
@@ -192,40 +204,40 @@ func litIsPositional(lit *ast.CompositeLit) bool {
 			}
 		default:
 			{
-				/*line fields.goal:292*/ return true
+				/*line fields.goal:312*/ return true
 			}
 		}
 	}
-	/*line fields.goal:296*/ return false
+	/*line fields.goal:316*/ return false
 }
 
-//line fields.goal:301
+//line fields.goal:321
 func litHasSpread(lit *ast.CompositeLit) bool {
-	/*line fields.goal:302*/ for _, elt := range lit.Elts {
-		/*line fields.goal:303*/ if _, ok := elt.(*ast.SpreadElement); ok {
-			/*line fields.goal:304*/ return true
+	/*line fields.goal:322*/ for _, elt := range lit.Elts {
+		/*line fields.goal:323*/ if _, ok := elt.(*ast.SpreadElement); ok {
+			/*line fields.goal:324*/ return true
 		}
 	}
-	/*line fields.goal:307*/ return false
+	/*line fields.goal:327*/ return false
 }
 
-//line fields.goal:312
+//line fields.goal:332
 func labeledArgNames(args []ast.Expr) map[string]bool {
-	/*line fields.goal:313*/ present := map[string]bool{}
-	/*line fields.goal:314*/ for _, a := range args {
-		/*line fields.goal:315*/ if la, ok := a.(*ast.LabeledArg); ok && la.Label != nil {
-			/*line fields.goal:316*/ present[la.Label.Name] = true
+	/*line fields.goal:333*/ present := map[string]bool{}
+	/*line fields.goal:334*/ for _, a := range args {
+		/*line fields.goal:335*/ if la, ok := a.(*ast.LabeledArg); ok && la.Label != nil {
+			/*line fields.goal:336*/ present[la.Label.Name] = true
 		}
 	}
-	/*line fields.goal:319*/ return present
+	/*line fields.goal:339*/ return present
 }
 
-//line fields.goal:324
+//line fields.goal:344
 func variantFields(enumDecl *Enum, variant string) ([]Field, bool) {
-	/*line fields.goal:325*/ for _, v := range enumDecl.Variants {
-		/*line fields.goal:326*/ if v.Name == variant {
-			/*line fields.goal:327*/ return v.Fields, true
+	/*line fields.goal:345*/ for _, v := range enumDecl.Variants {
+		/*line fields.goal:346*/ if v.Name == variant {
+			/*line fields.goal:347*/ return v.Fields, true
 		}
 	}
-	/*line fields.goal:330*/ return nil, false
+	/*line fields.goal:350*/ return nil, false
 }

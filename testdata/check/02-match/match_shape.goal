@@ -1,0 +1,71 @@
+package matches
+
+enum Kind {
+	A
+	B
+}
+
+func flag(b bool) {}
+
+// noVariant matches with no arm naming a variant or a type.
+func noVariant(n int) {
+	match n {} // want "needs an arm that names a variant"
+	match n { // want "needs an arm that names a variant"
+		_ => flag(true)
+	}
+}
+
+// misplaced uses a value match where the backend cannot hoist it: a deferred call's
+// argument and an if header.
+func misplaced(k Kind) {
+	defer flag(match k { // want "a `match` used as a value lowers as"
+		Kind.A => true
+		Kind.B => false
+	})
+	if b := match k { // want "not supported in an `if`, `for`, `switch` or `select` header"
+		Kind.A => true
+		Kind.B => false
+	}; b {
+		flag(b)
+	}
+}
+
+// statementArms gives a value match statement and block arms.
+func statementArms(k Kind) int {
+	x := match k {
+		Kind.A => { 1 } // want "is a statement"
+		Kind.B => 2
+	}
+	return match k {
+		Kind.A => x
+		Kind.B => return 0 // want "`=> return …` is a statement"
+	}
+}
+
+// lowered is clean: a statement match with block and statement arms, a value match
+// returned, assigned, declared and hoisted out of a call argument.
+func lowered(k Kind) int {
+	match k {
+		Kind.A => {
+			flag(true)
+		}
+		Kind.B => flag(false)
+	}
+	b := match k {
+		Kind.A => true
+		Kind.B => false
+	}
+	var c bool = match k {
+		Kind.A => false
+		Kind.B => true
+	}
+	flag(b && c)
+	flag(!match k {
+		Kind.A => true
+		Kind.B => false
+	})
+	return match k {
+		Kind.A => 1
+		Kind.B => 2
+	}
+}

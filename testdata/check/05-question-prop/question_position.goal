@@ -1,0 +1,75 @@
+package qprop
+
+// provide returns a `Result`, so `?` on it propagates a failure.
+func provide() Result[int, error] {
+	return Result.Ok(1)
+}
+
+// twice is a plain helper a nested `?` can feed.
+func twice(n int) int {
+	return n * 2
+}
+
+// headers uses `?` in an if and a for header, which would expand into the header.
+func headers() Result[int, error] {
+	if x := provide()?; x > 0 { // want "in an `if`, `for`, `switch` or `select` header"
+		return Result.Ok(x)
+	}
+	for twice(provide()?) > 10 { // want "in an `if`, `for`, `switch` or `select` header"
+	}
+	return Result.Ok(0)
+}
+
+// shortCircuit uses `?` on the right of `&&`, which may not evaluate.
+func shortCircuit(ok bool) Result[int, error] {
+	if ok && twice(provide()?) > 0 { // want "short-circuit side"
+		return Result.Ok(1)
+	}
+	return Result.Ok(0)
+}
+
+// armExpr uses `?` in a match arm expression rather than a block arm.
+func armExpr(o Option[int]) Result[int, error] {
+	match o {
+		Option.Some(v) => provide()? // want "in a `match` arm expression"
+		Option.None => {}
+	}
+	return Result.Ok(0)
+}
+
+// unhoisted nests `?` where the backend does not hoist it: a case body, a deferred
+// call, a var initializer, and a slice bound.
+func unhoisted(n int) Result[int, error] {
+	switch n {
+	case 1:
+		twice(provide()?) // want "not supported in this position"
+	}
+	defer twice(provide()?) // want "not supported in this position"
+	var v = provide()? // want "not supported in this position"
+	xs := []int{1, 2}[provide()?:] // want "not supported in this position"
+	_ = xs
+	return Result.Ok(v)
+}
+
+// lowered is clean: every `?` here is one the backend lowers — whole statements in
+// a block, a case body or a labeled statement, and nested `?` in a plain statement,
+// a return and an if condition directly in a block.
+func lowered(n int, o Option[int]) Result[int, error] {
+	x := provide()?
+	twice(provide()?)
+	if twice(provide()?) > x {
+		x = 0
+	}
+	switch n {
+	case 1:
+		y := provide()?
+		x = y
+	}
+	match o {
+		Option.Some(v) => {
+			x = twice(provide()?) + v
+		}
+		Option.None => {}
+	}
+	return Result.Ok(twice(provide()?) + x)
+}

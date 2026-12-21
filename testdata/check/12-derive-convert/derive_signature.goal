@@ -1,0 +1,24 @@
+package conv
+
+type Source struct {
+	Name string
+}
+
+type Target struct {
+	Name string
+}
+
+// noSource has no source parameter to derive from.
+derive func noSource() Target // want "needs exactly one named source parameter"
+
+// unnamedSource names no source parameter for the generated conversion to read.
+derive func unnamedSource(Source) Target // want "needs exactly one named source parameter"
+
+// twoSources would lose its second parameter in the generated conversion.
+derive func twoSources(a Source, b Source) Target // want "needs exactly one named source parameter"
+
+// noTarget has no result to derive.
+derive func noTarget(s Source) // want "needs a target result"
+
+// notFallible has a second result that is not `error`.
+derive func notFallible(s Source) (Target, int) // want "needs a target result"

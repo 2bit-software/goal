@@ -1,0 +1,237 @@
+package sema
+
+// This file records the `match` expressions of a file as the position walker (qsites.goal)
+// meets them, and checks the shapes the backend lowers. A statement `match` lowers
+// wherever a statement does, outside a header. A `match` used as a value lowers as the
+// whole of `return match …`, `x := match …` or `var x T = match …`, as the arm of a
+// value match, or hoisted out of the expression of a plain statement, `return` or `if`
+// condition directly in a block (the same paths as a nested `?`); its arms must then be
+// expressions. Every `match` needs an arm naming a variant or a type to dispatch on.
+
+import (
+	"fmt"
+
+	"goal/internal/ast"
+	"goal/internal/token"
+)
+
+// msite is one `match`: whether it is used as a value, and, when the backend cannot lower
+// it where it stands, why (empty when it can).
+type msite struct {
+	node      *ast.MatchExpr
+	value     bool
+	misplaced string
+}
+
+// The reasons a `match` cannot lower where it stands.
+const (
+	misplacedMatch       = "a `match` used as a value lowers as `return match …`, `x := match …` or `var x T = match …`, or nested in the expression of a plain statement, `return` or `if` condition that sits directly in a block; bind it to a variable on its own line first"
+	misplacedMatchHeader = "a `match` is not supported in an `if`, `for`, `switch` or `select` header; bind it to a variable on its own line before the statement"
+	misplacedMatchAssign = "a `match` used as a value assigns to exactly one variable: `x := match …`"
+)
+
+// matchReason is the reason a `match` cannot lower where a `?` would be misplaced for
+// reason.
+func matchReason(reason string) string {
+	if reason == misplacedHeader {
+		return misplacedMatchHeader
+	}
+	return misplacedMatch
+}
+
+// matchStmt walks s when it is one of the statement forms that lower a `match` whole:
+// a statement match, `x := match …`, `return match …` or `var x T = match …`. It
+// reports whether s was one.
+func (w *qwalker) matchStmt(s ast.Stmt, ctx stmtCtx) bool {
+	header := ""
+	if !ctx.whole {
+		header = misplacedMatchHeader
+	}
+	match s {
+		*ast.ExprStmt(x) => {
+			m, ok := x.X.(*ast.MatchExpr)
+			if !ok {
+				return false
+			}
+			w.matches = append(w.matches, msite{node: m, misplaced: header})
+			w.root(m.Subject, ctx)
+			w.arms(m)
+			return true
+		}
+		*ast.AssignStmt(x) => {
+			if len(x.Rhs) != 1 {
+				return false
+			}
+			m, ok := x.Rhs[0].(*ast.MatchExpr)
+			if !ok {
+				return false
+			}
+			reason := header
+			if _, isIdent := x.Lhs[0].(*ast.Ident); reason == "" && (len(x.Lhs) != 1 || !isIdent) {
+				reason = misplacedMatchAssign
+			}
+			w.matches = append(w.matches, msite{node: m, value: true, misplaced: reason})
+			w.exprs(x.Lhs, ctx.reason())
+			w.root(m.Subject, ctx)
+			w.valueArms(m)
+			return true
+		}
+		*ast.ReturnStmt(x) => {
+			if len(x.Results) != 1 {
+				return false
+			}
+			m, ok := x.Results[0].(*ast.MatchExpr)
+			if !ok {
+				return false
+			}
+			w.matches = append(w.matches, msite{node: m, value: true})
+			w.root(m.Subject, ctx)
+			w.valueArms(m)
+			return true
+		}
+		*ast.DeclStmt(x) => {
+			m, ok := typedVarMatch(x)
+			if !ok {
+				return false
+			}
+			w.matches = append(w.matches, msite{node: m, value: true})
+			w.noHoist(m.Subject, misplacedExpr)
+			w.valueArms(m)
+			return true
+		}
+		_ => {
+			return false
+		}
+	}
+}
+
+// typedVarMatch returns the match of a `var x T = match …` declaration, the one form of
+// a declared match the backend lowers.
+func typedVarMatch(s *ast.DeclStmt) (*ast.MatchExpr, bool) {
+	gd, ok := s.Decl.(*ast.GenDecl)
+	if !ok || gd.Tok.String() != "var" || len(gd.Specs) != 1 {
+		return nil, false
+	}
+	vs, ok := gd.Specs[0].(*ast.ValueSpec)
+	if !ok || len(vs.Names) != 1 || vs.Type == nil || len(vs.Values) != 1 {
+		return nil, false
+	}
+	m, ok := vs.Values[0].(*ast.MatchExpr)
+	return m, ok
+}
+
+// valueArms walks the arm bodies of a match used as a value: an arm that is itself a
+// match is a value match too, no `?` lowers in an expression arm, and a statement arm
+// is reported by CheckMatchShape rather than walked.
+func (w *qwalker) valueArms(m *ast.MatchExpr) {
+	for _, arm := range m.Arms {
+		if arm == nil {
+			continue
+		}
+		switch b := arm.Body.(type) {
+		case *ast.MatchExpr:
+			w.matches = append(w.matches, msite{node: b, value: true})
+			w.noHoist(b.Subject, misplacedExpr)
+			w.valueArms(b)
+		case ast.Expr:
+			w.noHoist(b, misplacedArm)
+		}
+	}
+}
+
+// CheckMatchShape reports a `match` the backend cannot lower: one standing where no
+// `match` lowers, one with no arm naming a variant or a type to dispatch on, and a
+// statement or block arm of a match used as a value.
+func CheckMatchShape(file *ast.File, info *Info) []Diagnostic {
+	var diags []Diagnostic
+	for _, ms := range walkPositions(file).matches {
+		if ms.misplaced != "" {
+			diags = append(diags, matchShapeDiag(ms.node.Match, "match-position", ms.misplaced))
+		}
+		if !isTypePatternMatch(ms.node) && dispatchQualifier(ms.node) == "" {
+			diags = append(diags, matchShapeDiag(ms.node.Match, "match-no-variant",
+				"a `match` needs an arm that names a variant (`E.V`, `Result.Ok(v)`, `Option.Some(v)`) or a type to dispatch on; one with no such arm has nothing to switch over"))
+		}
+		if ms.value {
+			diags = append(diags, statementArmDiags(ms.node)...)
+		}
+	}
+	return diags
+}
+
+// statementArmDiags reports each statement or block arm of m, a match used as a value.
+func statementArmDiags(m *ast.MatchExpr) []Diagnostic {
+	var diags []Diagnostic
+	for _, arm := range m.Arms {
+		if arm == nil {
+			continue
+		}
+		if _, isExpr := arm.Body.(ast.Expr); isExpr || arm.Body == nil {
+			continue
+		}
+		diags = append(diags, matchShapeDiag(arm.Body.Pos(), "match-arm-value",
+			fmt.Sprintf("this `match` is used as a value, so each arm yields an expression; `%s` is a statement — use the `match` as a statement, or make the arm an expression", armBodyLabel(arm.Body))))
+	}
+	return diags
+}
+
+// armBodyLabel names a statement arm body for a diagnostic.
+func armBodyLabel(n ast.Node) string {
+	match n {
+		*ast.BlockStmt => {
+			return "=> { … }"
+		}
+		*ast.ReturnStmt => {
+			return "=> return …"
+		}
+		_ => {
+			return "the arm"
+		}
+	}
+}
+
+// dispatchQualifier returns the enum qualifier of m's first arm that names a qualified
+// variant — `Result`, `Option`, an enum, or `pkg.Enum` — or "" when no arm does: the
+// qualifier the backend dispatches a match's lowering on (lower.goal matchQualifier).
+func dispatchQualifier(m *ast.MatchExpr) string {
+	for _, arm := range m.Arms {
+		if arm == nil {
+			continue
+		}
+		vp, ok := arm.Pattern.(*ast.VariantPattern)
+		if !ok {
+			continue
+		}
+		match vp.Enum {
+			*ast.Ident(e) => {
+				return e.Name
+			}
+			*ast.SelectorExpr(e) => {
+				if pkg, ok := e.X.(*ast.Ident); ok && e.Sel != nil {
+					return pkg.Name + "." + e.Sel.Name
+				}
+			}
+			_ => {}
+		}
+	}
+	return ""
+}
+
+// isTypePatternMatch reports whether an arm of m is a type pattern: a match over a
+// sealed interface, which dispatches on types rather than a qualifier.
+func isTypePatternMatch(m *ast.MatchExpr) bool {
+	for _, arm := range m.Arms {
+		if arm == nil {
+			continue
+		}
+		if _, ok := arm.Pattern.(*ast.TypePattern); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// matchShapeDiag builds a located 02-match Error with code.
+func matchShapeDiag(pos token.Pos, code, msg string) Diagnostic {
+	return Diagnostic{Pos: pos, Severity: Severity.Error, Feature: "02-match", Code: code, Message: msg}
+}

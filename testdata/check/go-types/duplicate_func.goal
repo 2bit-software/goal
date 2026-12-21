@@ -1,0 +1,20 @@
+package decls
+
+enum Fault {
+	Bad
+}
+
+func load() Result[int, error] {
+	return Result.Ok(1)
+}
+
+// load is declared again with a closed-E signature; the lowering reads a function's
+// signature by name, so the pair cannot both lower.
+func load() Result[int, Fault] { // want "function `load` is declared more than once"
+	return Result.Err(Fault.Bad)
+}
+
+func init() {}
+
+// init may repeat, as in Go.
+func init() {}

@@ -1,0 +1,50 @@
+package docs
+
+// A `// want` marker on a `>>>` line is part of the doctest's input, as a trailing
+// comment, so each sits where it leaves the input's own validity unchanged.
+
+/// badInput's `>>>` line is not an expression.
+/// >>> double(2) + // want "its `>>>` expression"
+/// 4
+func badInput(n int) int {
+	return n
+}
+
+/// badWant's expected value is not an expression.
+/// >>> double(2) // want "its expected value"
+/// "
+func badWant(n int) int {
+	return n
+}
+
+/// propagates uses `?` in a doctest, whose test returns nothing.
+/// >>> parse("1")? // want "uses `?`, but the test it runs in returns nothing"
+/// 1
+func propagates(s string) int {
+	return 0
+}
+
+/// arity builds a Result with no value.
+/// >>> Result.Ok() // want "doctest of `arity`: `Result.Ok` wraps exactly one value"
+/// 1
+func arity() int {
+	return 0
+}
+
+/// double is clean: both lines are expressions.
+/// >>> double(2)
+/// 4
+func double(n int) int {
+	return n * 2
+}
+
+func parse(s string) Result[int, error] {
+	return Result.Ok(1)
+}
+
+/// unknownEnum builds a variant of an enum this file does not declare.
+/// >>> Missing.V(a: 1) // want "doctest of `unknownEnum`: cannot resolve the enum of `Missing.V(…)`"
+/// 1
+func unknownEnum() int {
+	return 0
+}

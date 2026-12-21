@@ -177,18 +177,22 @@ func CheckUnsafeDefaults(file *ast.File, info *Info) []Diagnostic {
 }
 
 // checkUnsafeDefaults checks one composite literal. It acts only on a `T{…, ...defaults}`
-// literal of a known struct, local or from a goal-authored import (`pkg.T`, its exported
-// fields): for every field the spread would fill (declared but not keyed at the site —
-// a `Field: _` skip counts as keyed, so it is never flagged), a type with no safe zero
-// (ZeroSafety != "") is an Error located at the spread. A literal with no `...defaults`
-// spread, or of a non-struct or unknown type, is not this check's concern.
+// literal: the spread fills the declared fields of a named struct, local or from a
+// goal-authored import (`pkg.T`, its exported fields), so a literal naming no struct type
+// is an Error and one whose struct is not in view defers with a Warning. For every field
+// the spread would fill of a known struct (declared but not keyed at the site — a
+// `Field: _` skip counts as keyed, so it is never flagged), a type with no safe zero
+// (ZeroSafety != "") is an Error located at the spread.
 func checkUnsafeDefaults(lit *ast.CompositeLit, info *Info) []Diagnostic {
-	name, fields, known, _ := literalStruct(lit.Type, info)
-	if name == "" || !known {
+	spread, ok := defaultsSpread(lit)
+	if !ok {
 		return nil
 	}
-	spread, ok := defaultsSpread(lit)
-	if !ok || litIsPositional(lit) {
+	_, fields, known, _ := literalStruct(lit.Type, info)
+	if !known {
+		return []Diagnostic{unresolvedDefaults(lit.Type, spread)}
+	}
+	if litIsPositional(lit) {
 		return nil
 	}
 	present := litKeys(lit)
@@ -211,6 +215,22 @@ func checkUnsafeDefaults(lit *ast.CompositeLit, info *Info) []Diagnostic {
 		})
 	}
 	return diags
+}
+
+// unresolvedDefaults reports a `...defaults` spread whose literal type t is not a struct
+// in view: an Error when t is not a plain struct name (an elided or generic literal),
+// since the spread can never fill it; otherwise a deferral, since the struct may be
+// declared in a sibling file or a package this check cannot read.
+func unresolvedDefaults(t ast.Expr, spread *ast.SpreadElement) Diagnostic {
+	switch t.(type) {
+	case *ast.Ident, *ast.SelectorExpr:
+		return Diagnostic{Pos: spread.Pos(), Severity: Severity.Warning, Feature: "08-no-zero-value",
+			Code: "unresolved-literal-type",
+			Message: fmt.Sprintf("cannot fill `...defaults` of `%s{…}`: it is not a struct declared in this package or in a goal package it imports — the fill is deferred, and `goal build` refuses it unless the struct is in view there", typeString(t))}
+	}
+	return Diagnostic{Pos: spread.Pos(), Severity: Severity.Error, Feature: "08-no-zero-value",
+		Code: "defaults-type",
+		Message: "`...defaults` fills a literal of a named, non-generic struct type, `T{…, ...defaults}` or `pkg.T{…, ...defaults}`; spell the struct type on this literal"}
 }
 
 // defaultsSpread returns the `...defaults` spread element of a composite literal, and

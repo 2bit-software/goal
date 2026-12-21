@@ -47,25 +47,32 @@ func CheckConvert(file *ast.File, info *Info) []Diagnostic {
 	return diags
 }
 
-// checkOneConvert verifies one `derive func`: it reads the source type S, the
-// target type T and fallibility, and the body overrides off the AST, then asserts
-// every unmentioned target field of T is resolvable from S. Mirrors
-// check.checkOneDerive over sema facts; the diagnostic is located at the func name.
+// checkOneConvert verifies one `derive func`: its signature names one source
+// parameter and a target result, its body (if any) is a single `return T{…}`, and
+// every target field of T its literal does not override is resolvable from S.
+// Mirrors check.checkOneDerive over sema facts; the totality diagnostics are located
+// at the func name.
 func checkOneConvert(d *ast.FuncDecl, info *Info) []Diagnostic {
 	if d.Name == nil || d.Type == nil {
 		return nil
 	}
-	pos := d.Name.Pos()
+	if diags := deriveSignatureDiags(d); len(diags) > 0 {
+		return diags
+	}
 	srcType := firstParamType(d.Type.Params)
-	if srcType == "" {
-		return nil
-	}
 	tgtType, fallible := resultTarget(d.Type.Results)
-	if tgtType == "" {
-		return nil
+	lit, diags := deriveBodyLit(d, tgtType)
+	if len(diags) > 0 {
+		return diags
 	}
-	overridden := convertOverrides(d.Body)
+	return deriveTotality(d.Name.Pos(), "`derive func`", srcType, tgtType, fallible, overrideKeys(lit), info)
+}
 
+// deriveTotality asserts every target field of tgtType that overridden does not name
+// is resolvable from the same-named field of srcType; what names the construct
+// (`derive func` or `...derive`) in the diagnostics, all located at pos. An unreadable
+// struct (single-file, foreign import) defers as a Warning.
+func deriveTotality(pos token.Pos, what, srcType, tgtType string, fallible bool, overridden map[string]bool, info *Info) []Diagnostic {
 	tgtFields, ok := info.Structs[derefTypeName(tgtType)]
 	if !ok {
 		return []Diagnostic{{
@@ -73,8 +80,8 @@ func checkOneConvert(d *ast.FuncDecl, info *Info) []Diagnostic {
 			Severity: Severity.Warning,
 			Feature:  "12-derive-convert",
 			Code:     "unresolved-derive-type",
-			Message: fmt.Sprintf("cannot verify `derive func` is total: target type `%s` is not a struct declared in this file or a resolvable import — completeness deferred",
-				tgtType),
+			Message: fmt.Sprintf("cannot verify %s is total: target type `%s` is not a struct declared in this file or a resolvable import — completeness deferred",
+				what, tgtType),
 		}}
 	}
 	srcFields, srcKnown := info.Structs[derefTypeName(srcType)]
@@ -84,8 +91,8 @@ func checkOneConvert(d *ast.FuncDecl, info *Info) []Diagnostic {
 			Severity: Severity.Warning,
 			Feature:  "12-derive-convert",
 			Code:     "unresolved-derive-type",
-			Message: fmt.Sprintf("cannot verify `derive func` is total: source type `%s` is not a struct declared in this file or a resolvable import — completeness deferred",
-				srcType),
+			Message: fmt.Sprintf("cannot verify %s is total: source type `%s` is not a struct declared in this file or a resolvable import — completeness deferred",
+				what, srcType),
 		}}
 	}
 
@@ -101,16 +108,170 @@ func checkOneConvert(d *ast.FuncDecl, info *Info) []Diagnostic {
 				Severity: Severity.Error,
 				Feature:  "12-derive-convert",
 				Code:     "unsourced-field",
-				Message: fmt.Sprintf("`derive func` target field `%s.%s` has no same-named source field on `%s` and no explicit override — add `%s: …` or `%s: _`, or a same-named field on `%s`",
-					tgtType, f.Name, srcType, f.Name, f.Name, srcType),
+				Message: fmt.Sprintf("%s target field `%s.%s` has no same-named source field on `%s` and no explicit override — add `%s: …` or `%s: _`, or a same-named field on `%s`",
+					what, tgtType, f.Name, srcType, f.Name, f.Name, srcType),
 			})
 			continue
 		}
-		if diag, ok := resolvableConvField(pos, tgtType, srcType, f, sf, fallible, info); !ok {
+		if diag, ok := resolvableConvField(pos, what, tgtType, srcType, f, sf, fallible, info); !ok {
 			diags = append(diags, diag)
 		}
 	}
 	return diags
+}
+
+// deriveSignatureDiags reports a `derive func` signature the derive lowering cannot
+// generate a conversion from: it needs exactly one named source parameter, and a
+// target result `T` (total) or `(T, error)` (fallible).
+func deriveSignatureDiags(d *ast.FuncDecl) []Diagnostic {
+	name := d.Name.Name
+	var diags []Diagnostic
+	if deriveParamCount(d.Type.Params) != 1 || !firstParamNamed(d.Type.Params) {
+		diags = append(diags, Diagnostic{Pos: d.Name.Pos(), Severity: Severity.Error, Feature: "12-derive-convert",
+			Code: "derive-signature",
+			Message: fmt.Sprintf("`derive func %s` needs exactly one named source parameter, `derive func %s(src S) T`, to derive its target from", name, name)})
+	}
+	if !deriveResultsOK(d.Type.Results) {
+		diags = append(diags, Diagnostic{Pos: d.Name.Pos(), Severity: Severity.Error, Feature: "12-derive-convert",
+			Code: "derive-signature",
+			Message: fmt.Sprintf("`derive func %s` needs a target result: `T` for a total conversion or `(T, error)` for a fallible one", name)})
+	}
+	return diags
+}
+
+// deriveParamCount counts the parameters fl declares, one per name (an unnamed
+// parameter counts once).
+func deriveParamCount(fl *ast.FieldList) int {
+	if fl == nil {
+		return 0
+	}
+	n := 0
+	for _, f := range fl.List {
+		if len(f.Names) == 0 {
+			n++
+		}
+		n += len(f.Names)
+	}
+	return n
+}
+
+// firstParamNamed reports whether fl's first parameter has a name other than `_`.
+func firstParamNamed(fl *ast.FieldList) bool {
+	if fl == nil || len(fl.List) == 0 || len(fl.List[0].Names) == 0 {
+		return false
+	}
+	id := fl.List[0].Names[0]
+	return id != nil && id.Name != "" && id.Name != "_"
+}
+
+// deriveResultsOK reports whether fl is a derive's result list: one value `T`, or two
+// whose second is `error`.
+func deriveResultsOK(fl *ast.FieldList) bool {
+	switch resultArity(fl) {
+	case 1:
+		return true
+	case 2:
+		fields := resultFields(fl)
+		return isErrorType(fields[len(fields)-1].Type)
+	}
+	return false
+}
+
+// deriveBodyLit returns the composite literal a bodied `derive func` returns, or nil
+// for a bodyless one, with a located Error for a body the derive lowering would not
+// read faithfully. The lowering reads only the literal of a single `return T{…}`: it
+// generates the conversion from that literal's overrides and drops every other
+// statement, so a body with control flow, another statement, or a literal holding
+// anything but overrides and `...derive(src)` is rejected rather than mis-lowered.
+func deriveBodyLit(d *ast.FuncDecl, tgtType string) (*ast.CompositeLit, []Diagnostic) {
+	if d.Body == nil {
+		return nil, nil
+	}
+	shape := func(at token.Pos) []Diagnostic {
+		return []Diagnostic{{Pos: at, Severity: Severity.Error, Feature: "12-derive-convert",
+			Code: "derive-body",
+			Message: "a `derive func` body is a single `return T{…, ...derive(src)}`; it lowers to a generated conversion that keeps no other statement — for control flow, write an ordinary function whose returns use `...derive(src)`"}}
+	}
+	if len(d.Body.List) == 0 {
+		return nil, shape(d.Body.Lbrace)
+	}
+	for _, st := range d.Body.List {
+		if returnedLit(st) == nil {
+			return nil, shape(st.Pos())
+		}
+	}
+	if len(d.Body.List) > 1 {
+		return nil, shape(d.Body.List[1].Pos())
+	}
+	cl := returnedLit(d.Body.List[0])
+	var diags []Diagnostic
+	if litType := typeString(cl.Type); litType != tgtType && litType != derefTypeName(tgtType) {
+		diags = append(diags, Diagnostic{Pos: cl.Type.Pos(), Severity: Severity.Error, Feature: "12-derive-convert",
+			Code: "derive-body",
+			Message: fmt.Sprintf("`derive func %s` returns `%s`, but its literal is a `%s`", d.Name.Name, tgtType, litType)})
+	}
+	src := d.Type.Params.List[0].Names[0].Name
+	for _, el := range cl.Elts {
+		if msg := deriveElementProblem(el, src); msg != "" {
+			diags = append(diags, Diagnostic{Pos: el.Pos(), Severity: Severity.Error, Feature: "12-derive-convert",
+				Code: "derive-body", Message: msg})
+		}
+	}
+	return cl, diags
+}
+
+// returnedLit returns the typed composite literal st returns as its sole result, or
+// nil when st is not such a return.
+func returnedLit(st ast.Stmt) *ast.CompositeLit {
+	ret, ok := st.(*ast.ReturnStmt)
+	if !ok || len(ret.Results) != 1 {
+		return nil
+	}
+	cl, ok := ret.Results[0].(*ast.CompositeLit)
+	if !ok || cl.Type == nil {
+		return nil
+	}
+	return cl
+}
+
+// deriveElementProblem explains why el is not an element of a derive literal whose
+// source is src — a `Field: expr` or `Field: _` override, or `...derive(src)` — or
+// returns "" when it is one. The derive lowering reads nothing else from the literal.
+func deriveElementProblem(el ast.Expr, src string) string {
+	match el {
+		*ast.KeyValueExpr(kv) => {
+			if _, ok := kv.Key.(*ast.Ident); ok {
+				return ""
+			}
+			return "a `...derive` literal overrides a field by name (`Field: expr` or `Field: _`)"
+		}
+		*ast.SpreadElement(sp) => {
+			if derivedFrom(sp) == src {
+				return ""
+			}
+			return fmt.Sprintf("a `...derive` literal fills the remaining fields with `...derive(%s)`, from its source `%s`, and holds no other spread", src, src)
+		}
+		_ => {
+			return "a `...derive` literal holds only `Field: expr` or `Field: _` overrides and `...derive(src)`"
+		}
+	}
+}
+
+// derivedFrom returns the source identifier of a well-formed `...derive(src)` spread,
+// or "" for any other spread.
+func derivedFrom(sp *ast.SpreadElement) string {
+	call, ok := sp.X.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return ""
+	}
+	fn, ok := call.Fun.(*ast.Ident)
+	if !ok || fn.Name != "derive" {
+		return ""
+	}
+	if id, ok := call.Args[0].(*ast.Ident); ok {
+		return id.Name
+	}
+	return ""
 }
 
 // resolvableConvField decides whether target field f is reachable from the
@@ -119,7 +280,7 @@ func checkOneConvert(d *ast.FuncDecl, info *Info) []Diagnostic {
 // resolvable; otherwise an Error (unbridged/fallible-in-total) for a concrete
 // unreachable pair, or a Warning (unresolved-derive-field) for a deferred
 // recursion class. Mirrors check.resolvableField over sema facts.
-func resolvableConvField(pos token.Pos, tgtType, srcType string, f, sf Field, fallible bool, info *Info) (Diagnostic, bool) {
+func resolvableConvField(pos token.Pos, what, tgtType, srcType string, f, sf Field, fallible bool, info *Info) (Diagnostic, bool) {
 	tf := strings.TrimSpace(f.Type)
 	sfType := strings.TrimSpace(sf.Type)
 	if sfType == tf {
@@ -132,8 +293,8 @@ func resolvableConvField(pos token.Pos, tgtType, srcType string, f, sf Field, fa
 				Severity: Severity.Error,
 				Feature:  "12-derive-convert",
 				Code:     "fallible-in-total-derive",
-				Message: fmt.Sprintf("`derive func` target field `%s.%s` needs the fallible conversion `%s` (`%s`→`%s`), but this derive is total — declare it returning `(%s, error)`",
-					tgtType, f.Name, e.Name, sfType, tf, tgtType),
+				Message: fmt.Sprintf("%s target field `%s.%s` needs the fallible conversion `%s` (`%s`→`%s`), but this derive is total — declare it returning `(%s, error)`",
+					what, tgtType, f.Name, e.Name, sfType, tf, tgtType),
 			}, false
 		}
 		return Diagnostic{Severity: Severity.Error}, true // registry conversion
@@ -148,16 +309,16 @@ func resolvableConvField(pos token.Pos, tgtType, srcType string, f, sf Field, fa
 		if e, ok := info.FromRegistry[[2]string{a, b}]; ok && !e.Fallible {
 			return Diagnostic{Severity: Severity.Error}, true
 		}
-		return deferConvField(pos, tgtType, srcType, f, sfType), false
+		return deferConvField(pos, what, tgtType, f, sfType), false
 	}
 	// Map / Option / pointer recursion: deferred per the audit.
 	if isDeferredConvShape(sfType) || isDeferredConvShape(tf) {
-		return deferConvField(pos, tgtType, srcType, f, sfType), false
+		return deferConvField(pos, what, tgtType, f, sfType), false
 	}
 	// Nested in-package struct recursion: both sides are structs in this file.
 	if _, srcStruct := info.Structs[sfType]; srcStruct {
 		if _, tgtStruct := info.Structs[tf]; tgtStruct {
-			return deferConvField(pos, tgtType, srcType, f, sfType), false
+			return deferConvField(pos, what, tgtType, f, sfType), false
 		}
 	}
 	// A concrete, named type pair with no registered conversion and no recursion rule.
@@ -166,8 +327,8 @@ func resolvableConvField(pos token.Pos, tgtType, srcType string, f, sf Field, fa
 		Severity: Severity.Error,
 		Feature:  "12-derive-convert",
 		Code:     "unbridged-field",
-		Message: fmt.Sprintf("`derive func` target field `%s.%s` is `%s` but its source `%s.%s` is `%s`, and no `from func` converts `%s`→`%s` — register one or override the field explicitly",
-			tgtType, f.Name, tf, srcType, sf.Name, sfType, sfType, tf),
+		Message: fmt.Sprintf("%s target field `%s.%s` is `%s` but its source `%s.%s` is `%s`, and no `from func` converts `%s`→`%s` — register one or override the field explicitly",
+			what, tgtType, f.Name, tf, srcType, sf.Name, sfType, sfType, tf),
 	}, false
 }
 
@@ -192,52 +353,32 @@ func isDeferredConvShape(typ string) bool {
 
 // deferConvField builds the located Warning for a `...derive` field whose
 // resolution needs a deferred recursion class.
-func deferConvField(pos token.Pos, tgtType, srcType string, f Field, sfType string) Diagnostic {
+func deferConvField(pos token.Pos, what, tgtType string, f Field, sfType string) Diagnostic {
 	return Diagnostic{
 		Pos:      pos,
 		Severity: Severity.Warning,
 		Feature:  "12-derive-convert",
 		Code:     "unresolved-derive-field",
-		Message: fmt.Sprintf("cannot verify `derive func` field `%s.%s` (`%s`→`%s`): needs a map/Option/nested recursion the v1 checker keeps minimal — completeness deferred for this field",
-			tgtType, f.Name, sfType, strings.TrimSpace(f.Type)),
+		Message: fmt.Sprintf("cannot verify %s field `%s.%s` (`%s`→`%s`): needs a map/Option/nested recursion the v1 checker keeps minimal — completeness deferred for this field",
+			what, tgtType, f.Name, sfType, strings.TrimSpace(f.Type)),
 	}
 }
 
-// convertOverrides reads the exact-cased `Field: expr` / `Field: _` override names
-// from a bodied derive's returned composite literals (the `...derive(src)` spread is
-// the implicit fill, ignored). Every `return T{…}` anywhere in the body is scanned —
-// including returns nested in `if`/`for`/`switch`/`select`/labeled blocks — except
-// returns inside a nested func literal, which belong to that closure. Override keys
-// are unioned across all returns: a field overridden in only one branch counts as
-// author-supplied (conservative — this suppresses a false unsourced-field for a field
-// that is genuinely sourced on at least one path). A bodyless derive has no overrides.
-func convertOverrides(body *ast.BlockStmt) map[string]bool {
+// overrideKeys returns the exact-cased field names cl's `Field: expr` / `Field: _`
+// overrides name (the `...derive(src)` spread is the implicit fill). A nil literal — a
+// bodyless derive — overrides nothing.
+func overrideKeys(cl *ast.CompositeLit) map[string]bool {
 	out := map[string]bool{}
-	if body == nil {
+	if cl == nil {
 		return out
 	}
-	ast.Walk(visitorFunc(func(n ast.Node) bool {
-		match n {
-			*ast.FuncLit(_) => {
-				return false // a closure's returns belong to the closure
+	for _, el := range cl.Elts {
+		if kv, ok := el.(*ast.KeyValueExpr); ok {
+			if key, ok := kv.Key.(*ast.Ident); ok {
+				out[key.Name] = true
 			}
-			*ast.ReturnStmt(ret) => {
-				if len(ret.Results) == 1 {
-					if cl, ok := ret.Results[0].(*ast.CompositeLit); ok {
-						for _, el := range cl.Elts {
-							if kv, ok := el.(*ast.KeyValueExpr); ok {
-								if key, ok := kv.Key.(*ast.Ident); ok {
-									out[key.Name] = true
-								}
-							}
-						}
-					}
-				}
-			}
-			_ => {}
 		}
-		return true
-	}), body)
+	}
 	return out
 }
 

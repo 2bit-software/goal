@@ -1,0 +1,12 @@
+package enums
+
+enum Known {
+	V { a int }
+}
+
+// constructs builds a variant of an enum this file does not declare: deferred, since a
+// sibling file may declare it, and of a declared enum: resolved.
+func constructs() {
+	_ = Missing.V(a: 0) // want "cannot resolve the enum of `Missing.V(…)`"
+	_ = Known.V(a: 0)
+}

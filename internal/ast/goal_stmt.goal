@@ -67,11 +67,12 @@ func (d *DocComment) End() token.Pos {
 // Doctest is one `>>>` example inside a DocComment: an input expression and its
 // expected output. Input is the text after `>>> `; Expected is the run of
 // following non-`>>>` doc lines, in order. Doctest is plain data (not a Node);
-// Line is the only source position it carries — the source line of the `>>>`
-// example, so a failing doctest can be reported at its true .goal line. Line is
-// zero when the position is unknown.
+// Line is the source line of the `>>>` example, so a failing doctest can be reported
+// at its true .goal line, and Pos the position of that line's `///`, so the checker
+// can locate a diagnostic on it. Both are zero when the position is unknown.
 type Doctest struct {
-	Input    string   // the source after ">>> "
-	Expected []string // the expected-output lines following the input
-	Line     int      // source line of the ">>>" example; 0 when unknown
+	Input    string    // the source after ">>> "
+	Expected []string  // the expected-output lines following the input
+	Line     int       // source line of the ">>>" example; 0 when unknown
+	Pos      token.Pos // position of the ">>>" line's "///"; zero when unknown
 }

@@ -1,0 +1,32 @@
+package defaults
+
+type Point struct {
+	X int
+	Y int
+}
+
+type Box[T any] struct {
+	V T
+}
+
+// elided fills an element whose type the literal leaves to its container.
+func elided() []Point {
+	return []Point{{...defaults}} // want "fills a literal of a named, non-generic struct type"
+}
+
+// generic fills a generic struct instantiation.
+func generic() Box[int] {
+	return Box[int]{...defaults} // want "fills a literal of a named, non-generic struct type"
+}
+
+// unknown fills a struct this file does not declare: deferred, since a sibling file
+// may declare it.
+func unknown() int {
+	_ = Missing{...defaults} // want "cannot fill `...defaults` of `Missing{…}`"
+	return 0
+}
+
+// named is clean.
+func named() Point {
+	return Point{X: 1, ...defaults}
+}

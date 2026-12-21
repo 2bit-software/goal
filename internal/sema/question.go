@@ -11,22 +11,19 @@ import (
 	"strings"
 )
 
-//line question.goal:31
-type qsite struct {
-	unwrap  *ast.UnwrapExpr
-	discard bool
-}
-
-//line question.goal:41
+//line question.goal:33
 func CheckQuestion(file *ast.File, info *Info) []Diagnostic {
-	/*line question.goal:42*/ var diags []Diagnostic
-	/*line question.goal:43*/ if file == nil {
-		/*line question.goal:44*/ return diags
+	/*line question.goal:34*/ var diags []Diagnostic
+	/*line question.goal:35*/ if file == nil {
+		/*line question.goal:36*/ return diags
 	}
-	/*line question.goal:46*/ imports := importAliases(file)
-	/*line question.goal:47*/ for _, d := range plainResultFuncs(file) {
-		/*line question.goal:48*/ caller := funcSig(d.fn.Name.Name, d.fn.Type)
-		/*line question.goal:49*/ var callerIsOpenResult bool
+	/*line question.goal:38*/ imports := importAliases(file)
+	/*line question.goal:39*/ for _, scope := range questionScopes(file) {
+		/*line question.goal:40*/ if !scope.isFunc() {
+			/*line question.goal:41*/ continue
+		}
+		/*line question.goal:43*/ caller := funcSig(scope.name, scope.ftype)
+		/*line question.goal:44*/ var callerIsOpenResult bool
 		switch caller.Mode.Variant.(type) {
 		case Mode_ModeResult:
 			callerIsOpenResult = true
@@ -37,39 +34,42 @@ func CheckQuestion(file *ast.File, info *Info) []Diagnostic {
 		case Mode_ModeNone:
 			callerIsOpenResult = false
 		default:
-			/*line question.goal:49*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:49")
+			/*line question.goal:44*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:44")
 		}
-		/*line question.goal:55*/ if !callerIsOpenResult {
-			/*line question.goal:56*/ continue
+		/*line question.goal:50*/ if !callerIsOpenResult {
+			/*line question.goal:51*/ continue
 		}
-		/*line question.goal:58*/ for _, site := range collectQuestionSites(d.fn.Body) {
-			/*line question.goal:59*/ csig, key, known := resolveQuestionCallee(site.unwrap, info)
-			/*line question.goal:60*/ p := site.unwrap.Question
-			/*line question.goal:61*/ if known {
-				/*line question.goal:62*/ diags = appendQuestionResolved(diags, p, key, csig, site.discard)
-				/*line question.goal:63*/ continue
+		/*line question.goal:53*/ for _, site := range lowerableSites(scope) {
+			/*line question.goal:54*/ csig, key, known := resolveQuestionCallee(site.unwrap, info)
+			/*line question.goal:55*/ p := site.unwrap.Question
+			/*line question.goal:56*/ if known {
+				/*line question.goal:57*/ diags = appendQuestionResolved(diags, p, key, csig, site.discard)
+				/*line question.goal:58*/ continue
 			}
-			/*line question.goal:65*/ if site.discard && !isImportedCall(key, imports) {
-				/*line question.goal:66*/ label := key
-				/*line question.goal:67*/ if label == "" {
-					/*line question.goal:68*/ label = "the `?` callee"
+			/*line question.goal:60*/ if site.discard && !isImportedCall(key, imports) {
+				/*line question.goal:61*/ label := key
+				/*line question.goal:62*/ if label == "" {
+					/*line question.goal:63*/ label = "the `?` callee"
 				}
-				/*line question.goal:70*/ diags = append(diags, Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Warning{}}, Feature: "05-question-prop", Code: "question-callee-unresolved", Message: fmt.Sprintf("cannot confirm the arity of `?` callee `%s` (its receiver type isn't inferred); `?` assumes a two-value `(T, error)` callee — if it returns only `error`, the generated Go will not compile until its arity is resolved", label)})
+				/*line question.goal:65*/ diags = append(diags, Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Warning{}}, Feature: "05-question-prop", Code: "question-callee-unresolved", Message: fmt.Sprintf("cannot confirm the arity of `?` callee `%s` (its receiver type isn't inferred); `?` assumes a two-value `(T, error)` callee — if it returns only `error`, the generated Go will not compile until its arity is resolved", label)})
 			}
 		}
 	}
-	/*line question.goal:76*/ return diags
+	/*line question.goal:71*/ return diags
 }
 
-//line question.goal:86
+//line question.goal:81
 func CheckQuestionOutsideResult(file *ast.File, info *Info) []Diagnostic {
-	/*line question.goal:87*/ var diags []Diagnostic
-	/*line question.goal:88*/ if file == nil {
-		/*line question.goal:89*/ return diags
+	/*line question.goal:82*/ var diags []Diagnostic
+	/*line question.goal:83*/ if file == nil {
+		/*line question.goal:84*/ return diags
 	}
-	/*line question.goal:91*/ for _, d := range plainResultFuncs(file) {
-		/*line question.goal:92*/ caller := funcSig(d.fn.Name.Name, d.fn.Type)
-		/*line question.goal:93*/ var carriesFailure bool
+	/*line question.goal:86*/ for _, scope := range questionScopes(file) {
+		/*line question.goal:87*/ if !scope.isFunc() {
+			/*line question.goal:88*/ continue
+		}
+		/*line question.goal:90*/ caller := funcSig(scope.name, scope.ftype)
+		/*line question.goal:91*/ var carriesFailure bool
 		switch caller.Mode.Variant.(type) {
 		case Mode_ModeResult:
 			carriesFailure = true
@@ -80,61 +80,93 @@ func CheckQuestionOutsideResult(file *ast.File, info *Info) []Diagnostic {
 		case Mode_ModeNone:
 			carriesFailure = false
 		default:
-			/*line question.goal:93*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:93")
+			/*line question.goal:91*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:91")
 		}
-		/*line question.goal:105*/ if carriesFailure || trailingErrorMultiReturn(d.fn.Type) {
-			/*line question.goal:106*/ continue
+		/*line question.goal:104*/ if carriesFailure || (!scope.lit && trailingErrorMultiReturn(scope.ftype)) {
+			/*line question.goal:105*/ continue
 		}
-		/*line question.goal:108*/ ret := funcReturnText(d.fn.Type)
-		/*line question.goal:109*/ for _, site := range collectQuestionSites(d.fn.Body) {
-			/*line question.goal:110*/ diags = append(diags, Diagnostic{Pos: site.unwrap.Question, Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "question-outside-result", Message: fmt.Sprintf("`?` propagates a failure, but function `%s` returns %s, which is neither a `Result` nor an `Option`; change its return type to `Result[T, error]` or `Option[T]` so it can carry the failure", d.fn.Name.Name, ret)})
+		/*line question.goal:107*/ ret := funcReturnText(scope.ftype)
+		/*line question.goal:108*/ for _, site := range lowerableSites(scope) {
+			/*line question.goal:109*/ diags = append(diags, Diagnostic{Pos: site.unwrap.Question, Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "question-outside-result", Message: fmt.Sprintf("`?` propagates a failure, but %s returns %s, which is neither a `Result` nor an `Option`; change its return type to `Result[T, error]` or `Option[T]` so it can carry the failure", scope.label(), ret)})
 		}
 	}
-	/*line question.goal:115*/ return diags
+	/*line question.goal:114*/ return diags
 }
 
-//line question.goal:125
-func CheckQuestionAssignForm(file *ast.File, info *Info) []Diagnostic {
-	/*line question.goal:126*/ var diags []Diagnostic
-	/*line question.goal:127*/ if file == nil {
-		/*line question.goal:128*/ return diags
-	}
-	/*line question.goal:130*/ for _, d := range plainResultFuncs(file) {
-		/*line question.goal:131*/ nativeMulti := trailingErrorMultiReturn(d.fn.Type)
-		/*line question.goal:132*/ diags = append(diags, questionAssignFormDiags(d.fn.Body, nativeMulti)...)
+//line question.goal:123
+func CheckQuestionPosition(file *ast.File, info *Info) []Diagnostic {
+	/*line question.goal:124*/ var diags []Diagnostic
+	/*line question.goal:125*/ for _, scope := range questionScopes(file) {
+		/*line question.goal:126*/ for _, site := range scope.sites {
+			/*line question.goal:127*/ if site.misplaced == "" {
+				/*line question.goal:128*/ continue
+			}
+			/*line question.goal:130*/ diags = append(diags, Diagnostic{Pos: site.unwrap.Question, Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "question-position", Message: site.misplaced})
+		}
 	}
 	/*line question.goal:134*/ return diags
 }
 
-//line question.goal:143
-func questionAssignFormDiags(body *ast.BlockStmt, nativeMulti bool) []Diagnostic {
-	/*line question.goal:144*/ var diags []Diagnostic
-	/*line question.goal:145*/ if body == nil {
-		/*line question.goal:146*/ return diags
+//line question.goal:139
+func lowerableSites(scope *qscope) []qsite {
+	/*line question.goal:140*/ var out []qsite
+	/*line question.goal:141*/ for _, site := range scope.sites {
+		/*line question.goal:142*/ if site.misplaced == "" {
+			/*line question.goal:143*/ out = append(out, site)
+		}
 	}
-	/*line question.goal:148*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
-		/*line question.goal:149*/ switch v1 := n.(type) {
+	/*line question.goal:146*/ return out
+}
+
+//line question.goal:156
+func CheckQuestionAssignForm(file *ast.File, info *Info) []Diagnostic {
+	/*line question.goal:157*/ var diags []Diagnostic
+	/*line question.goal:158*/ if file == nil {
+		/*line question.goal:159*/ return diags
+	}
+	/*line question.goal:161*/ for _, scope := range questionScopes(file) {
+		/*line question.goal:162*/ if !scope.isFunc() {
+			/*line question.goal:163*/ continue
+		}
+		/*line question.goal:165*/ nativeMulti := !scope.lit && trailingErrorMultiReturn(scope.ftype)
+		/*line question.goal:166*/ diags = append(diags, questionAssignFormDiags(scope.body, nativeMulti)...)
+	}
+	/*line question.goal:168*/ return diags
+}
+
+//line question.goal:178
+func questionAssignFormDiags(body *ast.BlockStmt, nativeMulti bool) []Diagnostic {
+	/*line question.goal:179*/ var diags []Diagnostic
+	/*line question.goal:180*/ if body == nil {
+		/*line question.goal:181*/ return diags
+	}
+	/*line question.goal:183*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
+		/*line question.goal:184*/ switch v1 := n.(type) {
+		case *ast.FuncLit:
+			{
+				/*line question.goal:186*/ return false
+			}
 		case *ast.AssignStmt:
 			{
-				/*line question.goal:151*/ for i, rhs := range v1.Rhs {
-					/*line question.goal:152*/ u, ok := rhs.(*ast.UnwrapExpr)
-					/*line question.goal:153*/ if !ok {
-						/*line question.goal:154*/ continue
+				/*line question.goal:189*/ for i, rhs := range v1.Rhs {
+					/*line question.goal:190*/ u, ok := rhs.(*ast.UnwrapExpr)
+					/*line question.goal:191*/ if !ok {
+						/*line question.goal:192*/ continue
 					}
-					/*line question.goal:156*/ if len(v1.Lhs) != len(v1.Rhs) {
-						/*line question.goal:160*/ if nativeMulti && len(v1.Rhs) == 1 {
-							/*line question.goal:161*/ for _, lhs := range v1.Lhs {
-								/*line question.goal:162*/ if !isSimpleAssignTarget(lhs) {
-									/*line question.goal:163*/ diags = append(diags, questionAssignUnsupported(u.Question, "`?` can only assign to a simple variable or `_`, not through a field, index, or other expression"))
+					/*line question.goal:194*/ if len(v1.Lhs) != len(v1.Rhs) {
+						/*line question.goal:198*/ if nativeMulti && len(v1.Rhs) == 1 {
+							/*line question.goal:199*/ for _, lhs := range v1.Lhs {
+								/*line question.goal:200*/ if !isSimpleAssignTarget(lhs) {
+									/*line question.goal:201*/ diags = append(diags, questionAssignUnsupported(u.Question, "`?` can only assign to a simple variable or `_`, not through a field, index, or other expression"))
 								}
 							}
-							/*line question.goal:167*/ continue
+							/*line question.goal:205*/ continue
 						}
-						/*line question.goal:169*/ diags = append(diags, questionAssignUnsupported(u.Question, "the left-hand side has a different number of variables than the `?` results on the right"))
-						/*line question.goal:171*/ continue
+						/*line question.goal:207*/ diags = append(diags, questionAssignUnsupported(u.Question, "the left-hand side has a different number of variables than the `?` results on the right"))
+						/*line question.goal:209*/ continue
 					}
-					/*line question.goal:173*/ if !isSimpleAssignTarget(v1.Lhs[i]) {
-						/*line question.goal:174*/ diags = append(diags, questionAssignUnsupported(u.Question, "`?` can only assign to a simple variable or `_`, not through a field, index, or other expression"))
+					/*line question.goal:211*/ if !isSimpleAssignTarget(v1.Lhs[i]) {
+						/*line question.goal:212*/ diags = append(diags, questionAssignUnsupported(u.Question, "`?` can only assign to a simple variable or `_`, not through a field, index, or other expression"))
 					}
 				}
 			}
@@ -142,141 +174,154 @@ func questionAssignFormDiags(body *ast.BlockStmt, nativeMulti bool) []Diagnostic
 			{
 			}
 		}
-		/*line question.goal:181*/ return true
+		/*line question.goal:219*/ return true
 	}), body)
-	/*line question.goal:183*/ return diags
+	/*line question.goal:221*/ return diags
 }
 
-//line question.goal:196
+//line question.goal:234
 func CheckMultiFailureResult(file *ast.File, info *Info) []Diagnostic {
-	/*line question.goal:197*/ var diags []Diagnostic
-	/*line question.goal:198*/ if file == nil {
-		/*line question.goal:199*/ return diags
+	/*line question.goal:235*/ var diags []Diagnostic
+	/*line question.goal:236*/ if file == nil {
+		/*line question.goal:237*/ return diags
 	}
-	/*line question.goal:201*/ for _, d := range plainResultFuncs(file) {
-		/*line question.goal:202*/ diags = append(diags, multiFailureResultDiags(d.fn)...)
+	/*line question.goal:239*/ for _, d := range file.Decls {
+		/*line question.goal:240*/ fn, ok := d.(*ast.FuncDecl)
+		/*line question.goal:241*/ if !ok || fn.Recv != nil || fn.Name == nil || fn.Type == nil || fn.Body == nil {
+			/*line question.goal:242*/ continue
+		}
+		/*line question.goal:244*/ var plain bool
+		switch fn.Mod.Variant.(type) {
+		case ast.FuncMod_FuncPlain:
+			plain = true
+		default:
+			plain = false
+		}
+		/*line question.goal:248*/ if plain {
+			/*line question.goal:249*/ diags = append(diags, multiFailureResultDiags(fn)...)
+		}
 	}
-	/*line question.goal:204*/ return diags
+	/*line question.goal:252*/ return diags
 }
 
-//line question.goal:212
+//line question.goal:260
 func multiFailureResultDiags(fn *ast.FuncDecl) []Diagnostic {
-	/*line question.goal:213*/ t := fn.Type
-	/*line question.goal:214*/ if t == nil || t.Results == nil {
-		/*line question.goal:215*/ return nil
+	/*line question.goal:261*/ t := fn.Type
+	/*line question.goal:262*/ if t == nil || t.Results == nil {
+		/*line question.goal:263*/ return nil
 	}
-	/*line question.goal:217*/ var failSlots []ast.Expr
-	/*line question.goal:218*/ for _, f := range t.Results.List {
-		/*line question.goal:219*/ if !isFailureType(f.Type) {
-			/*line question.goal:220*/ continue
+	/*line question.goal:265*/ var failSlots []ast.Expr
+	/*line question.goal:266*/ for _, f := range t.Results.List {
+		/*line question.goal:267*/ if !isFailureType(f.Type) {
+			/*line question.goal:268*/ continue
 		}
-		/*line question.goal:222*/ n := len(f.Names)
-		/*line question.goal:223*/ if n == 0 {
-			/*line question.goal:224*/ n = 1
+		/*line question.goal:270*/ n := len(f.Names)
+		/*line question.goal:271*/ if n == 0 {
+			/*line question.goal:272*/ n = 1
 		}
-		/*line question.goal:226*/ for i := 0; i < n; i++ {
-			/*line question.goal:227*/ failSlots = append(failSlots, f.Type)
+		/*line question.goal:274*/ for i := 0; i < n; i++ {
+			/*line question.goal:275*/ failSlots = append(failSlots, f.Type)
 		}
 	}
-	/*line question.goal:230*/ if len(failSlots) < 2 {
-		/*line question.goal:231*/ return nil
+	/*line question.goal:278*/ if len(failSlots) < 2 {
+		/*line question.goal:279*/ return nil
 	}
-	/*line question.goal:233*/ return []Diagnostic{{Pos: failSlots[1].Pos(), Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "multi-failure-result", Message: fmt.Sprintf("function `%s` has %d failure-typed results (`error`/`Option`/`Result`), but `?` propagates a single failure: a signature may carry at most one failure-typed slot and it must be the last result — keep a single trailing `error` (or one whole-return `Result`/`Option`) and make the other results plain values", fn.Name.Name, len(failSlots))}}
+	/*line question.goal:281*/ return []Diagnostic{{Pos: failSlots[1].Pos(), Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "multi-failure-result", Message: fmt.Sprintf("function `%s` has %d failure-typed results (`error`/`Option`/`Result`), but `?` propagates a single failure: a signature may carry at most one failure-typed slot and it must be the last result — keep a single trailing `error` (or one whole-return `Result`/`Option`) and make the other results plain values", fn.Name.Name, len(failSlots))}}
 }
 
-//line question.goal:248
+//line question.goal:296
 func trailingErrorMultiReturn(t *ast.FuncType) bool {
-	/*line question.goal:249*/ if t == nil || t.Results == nil {
-		/*line question.goal:250*/ return false
+	/*line question.goal:297*/ if t == nil || t.Results == nil {
+		/*line question.goal:298*/ return false
 	}
-	/*line question.goal:252*/ list := t.Results.List
-	/*line question.goal:253*/ if len(list) == 0 {
-		/*line question.goal:254*/ return false
+	/*line question.goal:300*/ list := t.Results.List
+	/*line question.goal:301*/ if len(list) == 0 {
+		/*line question.goal:302*/ return false
 	}
-	/*line question.goal:258*/ if head, _ := resultGeneric(t.Results); head == "Result" || head == "Option" {
-		/*line question.goal:259*/ return false
+	/*line question.goal:306*/ if head, _ := resultGeneric(t.Results); head == "Result" || head == "Option" {
+		/*line question.goal:307*/ return false
 	}
-	/*line question.goal:261*/ if !isErrorType(list[len(list)-1].Type) {
-		/*line question.goal:262*/ return false
+	/*line question.goal:309*/ if !isErrorType(list[len(list)-1].Type) {
+		/*line question.goal:310*/ return false
 	}
-	/*line question.goal:264*/ for _, f := range list[:len(list)-1] {
-		/*line question.goal:265*/ if isFailureType(f.Type) {
-			/*line question.goal:266*/ return false
+	/*line question.goal:312*/ for _, f := range list[:len(list)-1] {
+		/*line question.goal:313*/ if isFailureType(f.Type) {
+			/*line question.goal:314*/ return false
 		}
 	}
-	/*line question.goal:269*/ return true
+	/*line question.goal:317*/ return true
 }
 
-//line question.goal:273
+//line question.goal:321
 func isErrorType(e ast.Expr) bool {
-	/*line question.goal:274*/ id, ok := e.(*ast.Ident)
-	/*line question.goal:275*/ return ok && id.Name == "error"
+	/*line question.goal:322*/ id, ok := e.(*ast.Ident)
+	/*line question.goal:323*/ return ok && id.Name == "error"
 }
 
-//line question.goal:281
+//line question.goal:329
 func isFailureType(e ast.Expr) bool {
-	/*line question.goal:282*/ if isErrorType(e) {
-		/*line question.goal:283*/ return true
+	/*line question.goal:330*/ if isErrorType(e) {
+		/*line question.goal:331*/ return true
 	}
-	/*line question.goal:285*/ head := genericHead(e)
-	/*line question.goal:286*/ return head == "Option" || head == "Result"
+	/*line question.goal:333*/ head := genericHead(e)
+	/*line question.goal:334*/ return head == "Option" || head == "Result"
 }
 
-//line question.goal:291
+//line question.goal:339
 func genericHead(e ast.Expr) string {
-	/*line question.goal:292*/ switch v1 := e.(type) {
+	/*line question.goal:340*/ switch v1 := e.(type) {
 	case *ast.IndexExpr:
 		{
-			/*line question.goal:294*/ if id, ok := v1.X.(*ast.Ident); ok {
-				/*line question.goal:295*/ return id.Name
+			/*line question.goal:342*/ if id, ok := v1.X.(*ast.Ident); ok {
+				/*line question.goal:343*/ return id.Name
 			}
 		}
 	case *ast.IndexListExpr:
 		{
-			/*line question.goal:299*/ if id, ok := v1.X.(*ast.Ident); ok {
-				/*line question.goal:300*/ return id.Name
+			/*line question.goal:347*/ if id, ok := v1.X.(*ast.Ident); ok {
+				/*line question.goal:348*/ return id.Name
 			}
 		}
 	default:
 		{
 		}
 	}
-	/*line question.goal:305*/ return ""
+	/*line question.goal:353*/ return ""
 }
 
-//line question.goal:310
+//line question.goal:358
 func isSimpleAssignTarget(e ast.Expr) bool {
-	/*line question.goal:311*/ _, ok := e.(*ast.Ident)
-	/*line question.goal:312*/ return ok
+	/*line question.goal:359*/ _, ok := e.(*ast.Ident)
+	/*line question.goal:360*/ return ok
 }
 
-//line question.goal:317
+//line question.goal:365
 func questionAssignUnsupported(p token.Pos, detail string) Diagnostic {
-	/*line question.goal:318*/ return Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "question-assign-unsupported", Message: fmt.Sprintf("`?` assignment is unsupported here: %s; bind with `x := f()?` or `x = f()?` where `x` is a single variable", detail)}
+	/*line question.goal:366*/ return Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "question-assign-unsupported", Message: fmt.Sprintf("`?` assignment is unsupported here: %s; bind with `x := f()?` or `x = f()?` where `x` is a single variable", detail)}
 }
 
-//line question.goal:326
+//line question.goal:374
 func funcReturnText(t *ast.FuncType) string {
-	/*line question.goal:327*/ if t == nil || t.Results == nil || len(t.Results.List) == 0 {
-		/*line question.goal:328*/ return "no value"
+	/*line question.goal:375*/ if t == nil || t.Results == nil || len(t.Results.List) == 0 {
+		/*line question.goal:376*/ return "no value"
 	}
-	/*line question.goal:330*/ var parts []string
-	/*line question.goal:331*/ for _, f := range t.Results.List {
-		/*line question.goal:332*/ ts := typeString(f.Type)
-		/*line question.goal:333*/ n := 1
-		/*line question.goal:334*/ if len(f.Names) > 0 {
-			/*line question.goal:335*/ n = len(f.Names)
+	/*line question.goal:378*/ var parts []string
+	/*line question.goal:379*/ for _, f := range t.Results.List {
+		/*line question.goal:380*/ ts := typeString(f.Type)
+		/*line question.goal:381*/ n := 1
+		/*line question.goal:382*/ if len(f.Names) > 0 {
+			/*line question.goal:383*/ n = len(f.Names)
 		}
-		/*line question.goal:337*/ for i := 0; i < n; i++ {
-			/*line question.goal:338*/ parts = append(parts, ts)
+		/*line question.goal:385*/ for i := 0; i < n; i++ {
+			/*line question.goal:386*/ parts = append(parts, ts)
 		}
 	}
-	/*line question.goal:341*/ return "`(" + strings.Join(parts, ", ") + ")`"
+	/*line question.goal:389*/ return "`(" + strings.Join(parts, ", ") + ")`"
 }
 
-//line question.goal:345
+//line question.goal:393
 func appendQuestionResolved(diags []Diagnostic, p token.Pos, key string, csig FuncSig, discard bool) []Diagnostic {
-	/*line question.goal:346*/ var isOpenResult bool
+	/*line question.goal:394*/ var isOpenResult bool
 	switch csig.Mode.Variant.(type) {
 	case Mode_ModeResult:
 		isOpenResult = true
@@ -287,9 +332,9 @@ func appendQuestionResolved(diags []Diagnostic, p token.Pos, key string, csig Fu
 	case Mode_ModeNone:
 		isOpenResult = false
 	default:
-		/*line question.goal:346*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:346")
+		/*line question.goal:394*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:394")
 	}
-	/*line question.goal:352*/ var isOption bool
+	/*line question.goal:400*/ var isOption bool
 	switch csig.Mode.Variant.(type) {
 	case Mode_ModeOption:
 		isOption = true
@@ -300,9 +345,9 @@ func appendQuestionResolved(diags []Diagnostic, p token.Pos, key string, csig Fu
 	case Mode_ModeNone:
 		isOption = false
 	default:
-		/*line question.goal:352*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:352")
+		/*line question.goal:400*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:400")
 	}
-	/*line question.goal:358*/ var isClosed bool
+	/*line question.goal:406*/ var isClosed bool
 	switch csig.Mode.Variant.(type) {
 	case Mode_ModeResultClosed:
 		isClosed = true
@@ -313,9 +358,9 @@ func appendQuestionResolved(diags []Diagnostic, p token.Pos, key string, csig Fu
 	case Mode_ModeNone:
 		isClosed = false
 	default:
-		/*line question.goal:358*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:358")
+		/*line question.goal:406*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:406")
 	}
-	/*line question.goal:364*/ switch {
+	/*line question.goal:412*/ switch {
 	case isOpenResult:
 	case isOption:
 		diags = append(diags, Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "question-callee-no-error", Message: fmt.Sprintf("`?` in a `Result[_, error]` function propagates an `error`, but `%s` returns an `Option`; map its `None` to an error first", key)})
@@ -328,18 +373,21 @@ func appendQuestionResolved(diags []Diagnostic, p token.Pos, key string, csig Fu
 	case !discard && csig.Arity != 2:
 		diags = append(diags, Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "question-binds-nonvalue", Message: fmt.Sprintf("`?` binds a value but `%s` returns %d value(s); write a bare `…?` to propagate only the error", key, csig.Arity)})
 	}
-	/*line question.goal:388*/ return diags
+	/*line question.goal:436*/ return diags
 }
 
-//line question.goal:395
+//line question.goal:443
 func CheckClosed(file *ast.File, info *Info) []Diagnostic {
-	/*line question.goal:396*/ var diags []Diagnostic
-	/*line question.goal:397*/ if file == nil {
-		/*line question.goal:398*/ return diags
+	/*line question.goal:444*/ var diags []Diagnostic
+	/*line question.goal:445*/ if file == nil {
+		/*line question.goal:446*/ return diags
 	}
-	/*line question.goal:400*/ for _, d := range plainResultFuncs(file) {
-		/*line question.goal:401*/ caller := funcSig(d.fn.Name.Name, d.fn.Type)
-		/*line question.goal:402*/ var callerIsClosed bool
+	/*line question.goal:448*/ for _, scope := range questionScopes(file) {
+		/*line question.goal:449*/ if !scope.isFunc() {
+			/*line question.goal:450*/ continue
+		}
+		/*line question.goal:452*/ caller := funcSig(scope.name, scope.ftype)
+		/*line question.goal:453*/ var callerIsClosed bool
 		switch caller.Mode.Variant.(type) {
 		case Mode_ModeResultClosed:
 			callerIsClosed = true
@@ -350,67 +398,70 @@ func CheckClosed(file *ast.File, info *Info) []Diagnostic {
 		case Mode_ModeNone:
 			callerIsClosed = false
 		default:
-			/*line question.goal:402*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:402")
+			/*line question.goal:453*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:453")
 		}
-		/*line question.goal:408*/ if !callerIsClosed {
-			/*line question.goal:409*/ continue
+		/*line question.goal:459*/ if !callerIsClosed {
+			/*line question.goal:460*/ continue
 		}
-		/*line question.goal:411*/ diags = append(diags, closedQuestionDiags(d.fn.Body, caller, info)...)
-		/*line question.goal:412*/ diags = append(diags, closedErrDiags(d.fn.Body, caller, info)...)
+		/*line question.goal:462*/ diags = append(diags, closedQuestionDiags(lowerableSites(scope), caller, info)...)
+		/*line question.goal:463*/ diags = append(diags, closedErrDiags(scope.body, caller, info)...)
 	}
-	/*line question.goal:414*/ return diags
+	/*line question.goal:465*/ return diags
 }
 
-//line question.goal:420
-func closedQuestionDiags(body *ast.BlockStmt, caller FuncSig, info *Info) []Diagnostic {
-	/*line question.goal:421*/ var diags []Diagnostic
-	/*line question.goal:422*/ for _, site := range collectQuestionSites(body) {
-		/*line question.goal:423*/ csig, key, known := resolveQuestionCallee(site.unwrap, info)
-		/*line question.goal:424*/ p := site.unwrap.Question
-		/*line question.goal:426*/ var calleeIsClosed bool
+//line question.goal:472
+func closedQuestionDiags(sites []qsite, caller FuncSig, info *Info) []Diagnostic {
+	/*line question.goal:473*/ var diags []Diagnostic
+	/*line question.goal:474*/ for _, site := range sites {
+		/*line question.goal:475*/ csig, key, known := resolveQuestionCallee(site.unwrap, info)
+		/*line question.goal:476*/ p := site.unwrap.Question
+		/*line question.goal:478*/ var calleeIsClosed bool
 		switch csig.Mode.Variant.(type) {
 		case Mode_ModeResultClosed:
 			calleeIsClosed = true
 		default:
 			calleeIsClosed = false
 		}
-		/*line question.goal:430*/ if !known || !calleeIsClosed {
-			/*line question.goal:431*/ label := key
-			/*line question.goal:432*/ if label == "" {
-				/*line question.goal:433*/ label = "the `?` callee"
+		/*line question.goal:482*/ if !known || !calleeIsClosed {
+			/*line question.goal:483*/ label := key
+			/*line question.goal:484*/ if label == "" {
+				/*line question.goal:485*/ label = "the `?` callee"
 			}
-			/*line question.goal:435*/ diags = append(diags, Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Warning{}}, Feature: "06-error-e", Code: "unresolved-question-error", Message: fmt.Sprintf("cannot verify the `?` error conversion: callee `%s` is not an in-file closed-E `Result`-returning function (its error type is unresolvable here) — From-totality deferred", label)})
-			/*line question.goal:438*/ continue
+			/*line question.goal:487*/ diags = append(diags, Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Warning{}}, Feature: "06-error-e", Code: "unresolved-question-error", Message: fmt.Sprintf("cannot verify the `?` error conversion: callee `%s` is not an in-file closed-E `Result`-returning function (its error type is unresolvable here) — From-totality deferred", label)})
+			/*line question.goal:490*/ continue
 		}
-		/*line question.goal:440*/ if csig.E == caller.E {
-			/*line question.goal:441*/ continue
+		/*line question.goal:492*/ if csig.E == caller.E {
+			/*line question.goal:493*/ continue
 		}
-		/*line question.goal:443*/ if _, found := info.FromRegistry[[2]string{csig.E, caller.E}]; !found {
-			/*line question.goal:444*/ diags = append(diags, Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Error{}}, Feature: "06-error-e", Code: "missing-from-conversion", Message: fmt.Sprintf("`?` propagates `%s` into a `Result[_, %s]` function but no `from func` converts `%s` to `%s` — declare `from func name(e %s) %s { … }`", csig.E, caller.E, csig.E, caller.E, csig.E, caller.E)})
+		/*line question.goal:495*/ if _, found := info.FromRegistry[[2]string{csig.E, caller.E}]; !found {
+			/*line question.goal:496*/ diags = append(diags, Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Error{}}, Feature: "06-error-e", Code: "missing-from-conversion", Message: fmt.Sprintf("`?` propagates `%s` into a `Result[_, %s]` function but no `from func` converts `%s` to `%s` — declare `from func name(e %s) %s { … }`", csig.E, caller.E, csig.E, caller.E, csig.E, caller.E)})
 		}
 	}
-	/*line question.goal:450*/ return diags
+	/*line question.goal:502*/ return diags
 }
 
-//line question.goal:458
+//line question.goal:511
 func closedErrDiags(body *ast.BlockStmt, caller FuncSig, info *Info) []Diagnostic {
-	/*line question.goal:459*/ var diags []Diagnostic
-	/*line question.goal:460*/ if body == nil {
-		/*line question.goal:461*/ return diags
+	/*line question.goal:512*/ var diags []Diagnostic
+	/*line question.goal:513*/ if body == nil {
+		/*line question.goal:514*/ return diags
 	}
-	/*line question.goal:463*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
-		/*line question.goal:464*/ call, ok := n.(*ast.CallExpr)
-		/*line question.goal:465*/ if !ok || !isResultErr(call.Fun) || len(call.Args) != 1 {
-			/*line question.goal:466*/ return true
+	/*line question.goal:516*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
+		/*line question.goal:517*/ if _, isLit := n.(*ast.FuncLit); isLit {
+			/*line question.goal:518*/ return false
 		}
-		/*line question.goal:468*/ pos := call.Pos()
-		/*line question.goal:469*/ enumDecl := info.Enums[caller.E]
-		/*line question.goal:470*/ if enumDecl == nil {
-			/*line question.goal:471*/ diags = append(diags, Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Warning{}}, Feature: "06-error-e", Code: "unresolved-error-enum", Message: fmt.Sprintf("cannot verify closedness of `Result.Err` in a `Result[_, %s]` function: enum `%s` is not declared in this file — closedness deferred", caller.E, caller.E)})
-			/*line question.goal:475*/ return true
+		/*line question.goal:520*/ call, ok := n.(*ast.CallExpr)
+		/*line question.goal:521*/ if !ok || !isResultErr(call.Fun) || len(call.Args) != 1 {
+			/*line question.goal:522*/ return true
 		}
-		/*line question.goal:477*/ qual, variant, isVariant := errVariantArg(call.Args[0])
-		/*line question.goal:478*/ switch {
+		/*line question.goal:524*/ pos := call.Pos()
+		/*line question.goal:525*/ enumDecl := info.Enums[caller.E]
+		/*line question.goal:526*/ if enumDecl == nil {
+			/*line question.goal:527*/ diags = append(diags, Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Warning{}}, Feature: "06-error-e", Code: "unresolved-error-enum", Message: fmt.Sprintf("cannot verify closedness of `Result.Err` in a `Result[_, %s]` function: enum `%s` is not declared in this file — closedness deferred", caller.E, caller.E)})
+			/*line question.goal:531*/ return true
+		}
+		/*line question.goal:533*/ qual, variant, isVariant := errVariantArg(call.Args[0])
+		/*line question.goal:534*/ switch {
 		case !isVariant:
 			diags = append(diags, Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Warning{}}, Feature: "06-error-e", Code: "unresolved-err-value", Message: fmt.Sprintf("cannot verify the `Result.Err` value is a variant of `%s`: its argument is not a lexically-resolvable `%s.Variant` construction — closedness deferred", caller.E, caller.E)})
 		case qual != caller.E:
@@ -418,171 +469,107 @@ func closedErrDiags(body *ast.BlockStmt, caller FuncSig, info *Info) []Diagnosti
 		case !enumDecl.VSet[variant]:
 			diags = append(diags, Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Error{}}, Feature: "06-error-e", Code: "unknown-error-variant", Message: fmt.Sprintf("`Result.Err(%s.%s)` names `%s`, which is not a variant of enum `%s` — its variants are %s", qual, variant, variant, caller.E, semaVariantList(enumDecl))})
 		}
-		/*line question.goal:495*/ return true
+		/*line question.goal:551*/ return true
 	}), body)
-	/*line question.goal:497*/ return diags
+	/*line question.goal:553*/ return diags
 }
 
-//line question.goal:502
-type plainFunc struct {
-	fn *ast.FuncDecl
-}
-
-//line question.goal:506
-func plainResultFuncs(file *ast.File) []plainFunc {
-	/*line question.goal:507*/ var out []plainFunc
-	/*line question.goal:508*/ for _, d := range file.Decls {
-		/*line question.goal:509*/ fn, ok := d.(*ast.FuncDecl)
-		/*line question.goal:510*/ if !ok {
-			/*line question.goal:511*/ continue
-		}
-		/*line question.goal:513*/ var plain bool
-		switch fn.Mod.Variant.(type) {
-		case ast.FuncMod_FuncPlain:
-			plain = true
-		case ast.FuncMod_FuncFrom:
-			plain = false
-		case ast.FuncMod_FuncDerive:
-			plain = false
-		default:
-			/*line question.goal:513*/ panic("goal: a ast.FuncMod with no variant (a zero value) reached the match at question.goal:513")
-		}
-		/*line question.goal:518*/ if !plain || fn.Recv != nil || fn.Name == nil || fn.Type == nil || fn.Body == nil {
-			/*line question.goal:519*/ continue
-		}
-		/*line question.goal:521*/ out = append(out, plainFunc{fn: fn})
-	}
-	/*line question.goal:523*/ return out
-}
-
-//line question.goal:530
-func collectQuestionSites(body *ast.BlockStmt) []qsite {
-	/*line question.goal:531*/ var sites []qsite
-	/*line question.goal:532*/ if body == nil {
-		/*line question.goal:533*/ return sites
-	}
-	/*line question.goal:535*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
-		/*line question.goal:536*/ switch v1 := n.(type) {
-		case *ast.AssignStmt:
-			{
-				/*line question.goal:538*/ for i, rhs := range v1.Rhs {
-					/*line question.goal:539*/ if u, ok := rhs.(*ast.UnwrapExpr); ok {
-						/*line question.goal:540*/ discard := i < len(v1.Lhs) && isBlank(v1.Lhs[i])
-						/*line question.goal:541*/ sites = append(sites, qsite{unwrap: u, discard: discard})
-					}
-				}
-			}
-		case *ast.ExprStmt:
-			{
-				/*line question.goal:546*/ if u, ok := v1.X.(*ast.UnwrapExpr); ok {
-					/*line question.goal:547*/ sites = append(sites, qsite{unwrap: u, discard: true})
-				}
-			}
-		default:
-			{
-			}
-		}
-		/*line question.goal:552*/ return true
-	}), body)
-	/*line question.goal:554*/ return sites
-}
-
-//line question.goal:561
+//line question.goal:560
 func resolveQuestionCallee(u *ast.UnwrapExpr, info *Info) (sig FuncSig, key string, known bool) {
-	/*line question.goal:562*/ call, ok := u.X.(*ast.CallExpr)
-	/*line question.goal:563*/ if !ok {
-		/*line question.goal:564*/ return FuncSig{Mode: Mode{Variant: Mode_ModeNone{}}}, "", false
+	/*line question.goal:561*/ call, ok := u.X.(*ast.CallExpr)
+	/*line question.goal:562*/ if !ok {
+		/*line question.goal:563*/ return FuncSig{Mode: Mode{Variant: Mode_ModeNone{}}}, "", false
 	}
-	/*line question.goal:566*/ switch v1 := call.Fun.(type) {
+	/*line question.goal:565*/ switch v1 := call.Fun.(type) {
 	case *ast.Ident:
 		{
-			/*line question.goal:568*/ s, ok := info.FuncSignatures[v1.Name]
-			/*line question.goal:569*/ return s, v1.Name, ok
+			/*line question.goal:567*/ s, ok := info.FuncSignatures[v1.Name]
+			/*line question.goal:568*/ return s, v1.Name, ok
 		}
 	case *ast.SelectorExpr:
 		{
-			/*line question.goal:578*/ key := exprName(v1)
-			/*line question.goal:579*/ s, ok := info.FuncSignatures[key]
-			/*line question.goal:580*/ return s, key, ok
+			/*line question.goal:577*/ key := exprName(v1)
+			/*line question.goal:578*/ s, ok := info.FuncSignatures[key]
+			/*line question.goal:579*/ return s, key, ok
 		}
 	default:
 		{
-			/*line question.goal:583*/ return FuncSig{Mode: Mode{Variant: Mode_ModeNone{}}}, "", false
+			/*line question.goal:582*/ return FuncSig{Mode: Mode{Variant: Mode_ModeNone{}}}, "", false
 		}
 	}
 }
 
-//line question.goal:589
+//line question.goal:588
 func isResultErr(fun ast.Expr) bool {
-	/*line question.goal:590*/ sel, ok := fun.(*ast.SelectorExpr)
-	/*line question.goal:591*/ if !ok || sel.Sel == nil || sel.Sel.Name != "Err" {
-		/*line question.goal:592*/ return false
+	/*line question.goal:589*/ sel, ok := fun.(*ast.SelectorExpr)
+	/*line question.goal:590*/ if !ok || sel.Sel == nil || sel.Sel.Name != "Err" {
+		/*line question.goal:591*/ return false
 	}
-	/*line question.goal:594*/ id, ok := sel.X.(*ast.Ident)
-	/*line question.goal:595*/ return ok && id.Name == "Result"
+	/*line question.goal:593*/ id, ok := sel.X.(*ast.Ident)
+	/*line question.goal:594*/ return ok && id.Name == "Result"
 }
 
-//line question.goal:602
+//line question.goal:601
 func errVariantArg(arg ast.Expr) (qual, variant string, ok bool) {
-	/*line question.goal:603*/ switch v1 := arg.(type) {
+	/*line question.goal:602*/ switch v1 := arg.(type) {
 	case *ast.SelectorExpr:
 		{
-			/*line question.goal:605*/ base := exprName(v1.X)
-			/*line question.goal:606*/ if base == "" || v1.Sel == nil {
-				/*line question.goal:607*/ return "", "", false
+			/*line question.goal:604*/ base := exprName(v1.X)
+			/*line question.goal:605*/ if base == "" || v1.Sel == nil {
+				/*line question.goal:606*/ return "", "", false
 			}
-			/*line question.goal:609*/ return base, v1.Sel.Name, true
+			/*line question.goal:608*/ return base, v1.Sel.Name, true
 		}
 	case *ast.VariantLit:
 		{
-			/*line question.goal:612*/ base := exprName(v1.Enum)
-			/*line question.goal:613*/ if base == "" || v1.Variant == nil {
-				/*line question.goal:614*/ return "", "", false
+			/*line question.goal:611*/ base := exprName(v1.Enum)
+			/*line question.goal:612*/ if base == "" || v1.Variant == nil {
+				/*line question.goal:613*/ return "", "", false
 			}
-			/*line question.goal:616*/ return base, v1.Variant.Name, true
+			/*line question.goal:615*/ return base, v1.Variant.Name, true
 		}
 	default:
 		{
-			/*line question.goal:619*/ return "", "", false
+			/*line question.goal:618*/ return "", "", false
 		}
 	}
 }
 
-//line question.goal:626
+//line question.goal:625
 func semaVariantList(enumDecl *Enum) string {
-	/*line question.goal:627*/ names := make([]string, len(enumDecl.Variants))
-	/*line question.goal:628*/ for i, v := range enumDecl.Variants {
-		/*line question.goal:629*/ names[i] = "`" + enumDecl.Name + "." + v.Name + "`"
+	/*line question.goal:626*/ names := make([]string, len(enumDecl.Variants))
+	/*line question.goal:627*/ for i, v := range enumDecl.Variants {
+		/*line question.goal:628*/ names[i] = "`" + enumDecl.Name + "." + v.Name + "`"
 	}
-	/*line question.goal:631*/ return strings.Join(names, ", ")
+	/*line question.goal:630*/ return strings.Join(names, ", ")
 }
 
-//line question.goal:636
+//line question.goal:635
 func importAliases(file *ast.File) map[string]bool {
-	/*line question.goal:637*/ out := map[string]bool{}
-	/*line question.goal:638*/ for _, imp := range file.Imports {
-		/*line question.goal:639*/ if imp == nil || imp.Path == nil {
-			/*line question.goal:640*/ continue
+	/*line question.goal:636*/ out := map[string]bool{}
+	/*line question.goal:637*/ for _, imp := range file.Imports {
+		/*line question.goal:638*/ if imp == nil || imp.Path == nil {
+			/*line question.goal:639*/ continue
 		}
-		/*line question.goal:642*/ alias := ""
-		/*line question.goal:643*/ if imp.Name != nil {
-			/*line question.goal:644*/ alias = imp.Name.Name
+		/*line question.goal:641*/ alias := ""
+		/*line question.goal:642*/ if imp.Name != nil {
+			/*line question.goal:643*/ alias = imp.Name.Name
 		} else {
-			/*line question.goal:646*/ path := strings.Trim(imp.Path.Value, "\"`")
-			/*line question.goal:647*/ if i := strings.LastIndexByte(path, '/'); i >= 0 {
-				/*line question.goal:648*/ path = path[i+1:]
+			/*line question.goal:645*/ path := strings.Trim(imp.Path.Value, "\"`")
+			/*line question.goal:646*/ if i := strings.LastIndexByte(path, '/'); i >= 0 {
+				/*line question.goal:647*/ path = path[i+1:]
 			}
-			/*line question.goal:650*/ alias = path
+			/*line question.goal:649*/ alias = path
 		}
-		/*line question.goal:652*/ if alias != "" && alias != "_" && alias != "." {
-			/*line question.goal:653*/ out[alias] = true
+		/*line question.goal:651*/ if alias != "" && alias != "_" && alias != "." {
+			/*line question.goal:652*/ out[alias] = true
 		}
 	}
-	/*line question.goal:656*/ return out
+	/*line question.goal:655*/ return out
 }
 
-//line question.goal:661
+//line question.goal:660
 func isImportedCall(key string, imports map[string]bool) bool {
-	/*line question.goal:662*/ pkg, _, ok := strings.Cut(key, ".")
-	/*line question.goal:663*/ return ok && imports[pkg]
+	/*line question.goal:661*/ pkg, _, ok := strings.Cut(key, ".")
+	/*line question.goal:662*/ return ok && imports[pkg]
 }

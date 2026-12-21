@@ -14,6 +14,8 @@ testdata/check/
   12-derive-convert/  conversion-totality cases
   03-result/          must-use cases
   10-assert/          static-assert cases
+  11-doctests/        doctest-content cases
+  go-types/           declaration cases the lowering needs ahead of go/types
 ```
 
 The corpus manifest (built by `internal/corpus/generate.go`, which walks this

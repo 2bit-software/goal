@@ -1,0 +1,9 @@
+package qprop
+
+// provide returns a `Result`, so `?` on it propagates a failure.
+func provide() Result[int, error] {
+	return Result.Ok(1)
+}
+
+// A `?` in a package-level initializer has no function to return from.
+var initial = provide()? // want "outside a function body"

@@ -3799,3 +3799,43 @@ options; question 6 was answered by the user: enums must round-trip JSON.
   they are fixed (or it builds with `--nocheck`).
 - **Over:** §3.5's fallback, a Warning for one release. The user chose the Error on
   2026-12-20, knowing it breaks morse-code's build until its owner fixes those literals.
+
+## fuzz gaps — checker gaps FuzzPipeline found (2026-12-20)
+
+The checker accepted source the backend refused or mis-lowered; each class FuzzPipeline
+found was recorded in `internal/corpus/fuzz_known_gaps_test.go`. These entries close them.
+
+### 2026-12-20 — A `derive func` body is a single `return T{…}`
+- **Kind:** decision (the user's, 2026-12-20).
+- **Chose:** sema reports `[derive-body]` for a body that is not exactly one
+  `return T{…, ...derive(src)}` of the target type holding only overrides and a spread from
+  the source parameter (the spread stays optional: the fill is implicit). Branching goes in
+  an ordinary function whose returns each use `...derive(src)`; those lower per return.
+- **Why:** `deriveDecl` generates the conversion from the first top-level return's literal
+  and drops every other statement, so a branching body miscompiled silently (an `if`
+  branch's override vanished). SYNTAX.md's grammar already says `DeriveBody = "{" "return"
+  CompositeLit "}"`.
+- **Over:** unioning overrides across returns (2d36163, removed: it hid the miscompile),
+  and teaching the backend to lower a multi-statement derive body.
+- **Consequence:** a branching derive body that used to build (wrongly) is now rejected.
+
+### 2026-12-20 — `?` and value `match` positions mirror the backend's hoister
+- **Kind:** decision.
+- **Chose:** sema walks each function, function literal and doctest the way the emitter
+  lowers them (`internal/sema/qsites.goal`, `msites.goal`): a `?` is judged against its
+  innermost function's own signature (methods, `from` funcs and literals included), and a
+  `?` or value `match` outside the positions `hoistStmt` reaches is a located Error
+  (`[question-position]`, `[match-position]`). The backend now clears the native
+  trailing-error mode in a function literal, which inherited it and emitted Go that did not
+  parse.
+- **Over:** widening the hoister to more positions — a language change, not a gap fix.
+
+### 2026-12-20 — An un-inferable value `match` stays a known gap
+- **Kind:** decision.
+- **Chose:** no checker diagnostic for an unannotated value `match` whose type neither the
+  arms' shapes nor the backend's go/types probe recover; it stays recorded in
+  `fuzz_known_gaps_test.go`.
+- **Why:** the probe fails only when an arm does not type-check or the arms' types
+  disagree, which sema cannot see without types. A deferral Warning on every match the probe
+  types would flag valid code and fail `goal check --strict`.
+- **Next:** report the arm's own type error at its line where the probe runs.

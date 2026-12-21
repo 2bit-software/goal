@@ -1,12 +1,10 @@
 package conv
 
-// Clean: a body-form derive whose `ExternalID` override lives ONLY inside a nested
-// `if`-block return — never at the top level. `ExternalID` has no same-named source
-// field on EventExecution, so before the whole-body override scan the checker falsely
-// reported it [unsourced-field]. Walking every return (with a func-literal cutoff)
-// sees the nested override and the derive is total. Both returns use the
-// `...derive(e)` spread, so the 08 field-completeness check steps aside and only the
-// derive override scan gates this case. No markers: any Error fails this case.
+// A `derive func` body is a single `return T{…}`: the derive lowers to a generated
+// conversion built from that one literal, so a body that branches would silently lose
+// every other return (here the `if`'s `ExternalID: "none"`). It is rejected at the
+// first statement that is not the single return; branching belongs in an ordinary
+// function whose returns use `...derive(e)` (see inline_branching_ok below).
 
 type EventExecution struct {
 	ID       string
@@ -20,8 +18,17 @@ type StoredEvent struct {
 }
 
 derive func toStorage(e EventExecution) StoredEvent {
+	if e.ID == "" { // want "a `derive func` body is a single `return T{…, ...derive(src)}`"
+		return StoredEvent{ExternalID: "none", ...derive(e)}
+	}
+	return StoredEvent{ExternalID: e.ID, ...derive(e)}
+}
+
+// inlineBranching is the supported form: an ordinary function whose every return
+// derives its literal, each lowered on its own.
+func inlineBranching(e EventExecution) StoredEvent {
 	if e.ID == "" {
 		return StoredEvent{ExternalID: "none", ...derive(e)}
 	}
-	return StoredEvent{...derive(e)}
+	return StoredEvent{ExternalID: e.ID, ...derive(e)}
 }

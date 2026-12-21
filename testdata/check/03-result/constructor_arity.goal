@@ -1,0 +1,23 @@
+package result
+
+// Each builtin constructor wraps exactly one value.
+
+func none() Result[int, error] {
+	return Result.Ok() // want "`Result.Ok` wraps exactly one value, but this call passes 0"
+}
+
+func two() Result[int, error] {
+	return Result.Ok(1, 2) // want "`Result.Ok` wraps exactly one value, but this call passes 2"
+}
+
+func noErr() Result[int, error] {
+	return Result.Err() // want "`Result.Err` wraps exactly one value"
+}
+
+func noSome() Option[int] {
+	return Option.Some() // want "`Option.Some` wraps exactly one value"
+}
+
+func ok() Result[int, error] {
+	return Result.Ok(1)
+}

@@ -1,0 +1,203 @@
+package sema
+
+// This file checks inline `...derive(src)` spreads (feature 12), the return-position
+// form of a derived conversion written in an ordinary function. The backend lowers one
+// only where a `return` yields the literal, from a source that is a parameter of the
+// enclosing function declaration, into a target and from a source struct it knows;
+// anywhere else it refuses the file. These checks report each of those cases at the
+// spread, and hold the fill to the same totality as a `derive func`.
+
+import (
+	"fmt"
+
+	"goal/internal/ast"
+	"goal/internal/token"
+)
+
+// inlineDerive is one return-position `...derive(src)` literal: the literal, its
+// spread and source identifier, and whether the return is the fallible
+// `return T{…}, nil` form.
+type inlineDerive struct {
+	lit      *ast.CompositeLit
+	spread   *ast.SpreadElement
+	src      *ast.Ident
+	fallible bool
+}
+
+// CheckDeriveSpread reports each inline `...derive(src)` the backend cannot lower: one
+// that is not the literal a `return` yields, whose source is not a parameter of the
+// enclosing function declaration, or whose literal holds anything but overrides and
+// the spread. A lowerable one is held to `derive func` totality: every target field
+// it does not override must be resolvable from the same-named source field.
+func CheckDeriveSpread(file *ast.File, info *Info) []Diagnostic {
+	var diags []Diagnostic
+	if file == nil {
+		return diags
+	}
+	for _, d := range file.Decls {
+		fd, isFunc := d.(*ast.FuncDecl)
+		if isFunc && isDeriveFunc(fd) {
+			// The derive body's own literal is checked by CheckConvert; only a spread
+			// nested elsewhere in it is stray.
+			diags = append(diags, strayDeriveSpreads(fd, returnedLits(fd.Body))...)
+			continue
+		}
+		var params map[string]string
+		if isFunc {
+			params = paramTypes(fd)
+		}
+		returned := inlineDeriveLits(d)
+		accepted := map[*ast.CompositeLit]bool{}
+		for _, r := range returned {
+			accepted[r.lit] = true
+			diags = append(diags, checkInlineDerive(r, params, info)...)
+		}
+		diags = append(diags, strayDeriveSpreads(d, accepted)...)
+	}
+	return diags
+}
+
+// isDeriveFunc reports whether fd is a `derive func`.
+func isDeriveFunc(fd *ast.FuncDecl) bool {
+	return match fd.Mod {
+		ast.FuncMod.FuncDerive => true
+		_ => false
+	}
+}
+
+// paramTypes maps each named parameter of fd (not its receiver) to its type text: the
+// sources an inline `...derive` in fd may read.
+func paramTypes(fd *ast.FuncDecl) map[string]string {
+	out := map[string]string{}
+	if fd.Type == nil || fd.Type.Params == nil {
+		return out
+	}
+	for _, f := range fd.Type.Params.List {
+		for _, n := range f.Names {
+			if n != nil && n.Name != "" && n.Name != "_" {
+				out[n.Name] = typeString(f.Type)
+			}
+		}
+	}
+	return out
+}
+
+// inlineDeriveLits returns every return-position `...derive(src)` literal in n, in a
+// function literal too, which the backend lowers against the enclosing declaration's
+// parameters: `return T{…, ...derive(src)}`, or `return T{…}, nil` (fallible).
+func inlineDeriveLits(n ast.Node) []inlineDerive {
+	var out []inlineDerive
+	ast.Walk(visitorFunc(func(c ast.Node) bool {
+		ret, ok := c.(*ast.ReturnStmt)
+		if !ok {
+			return true
+		}
+		fallible := len(ret.Results) == 2 && isNilIdent(ret.Results[1])
+		if len(ret.Results) != 1 && !fallible {
+			return true
+		}
+		cl, ok := ret.Results[0].(*ast.CompositeLit)
+		if !ok || cl.Type == nil {
+			return true
+		}
+		if sp, src, ok := firstDeriveSpread(cl); ok {
+			out = append(out, inlineDerive{lit: cl, spread: sp, src: src, fallible: fallible})
+		}
+		return true
+	}), n)
+	return out
+}
+
+// returnedLits returns the set of composite literals body's returns yield as their
+// first result.
+func returnedLits(body *ast.BlockStmt) map[*ast.CompositeLit]bool {
+	out := map[*ast.CompositeLit]bool{}
+	if body == nil {
+		return out
+	}
+	ast.Walk(visitorFunc(func(c ast.Node) bool {
+		if ret, ok := c.(*ast.ReturnStmt); ok && len(ret.Results) > 0 {
+			if cl, ok := ret.Results[0].(*ast.CompositeLit); ok {
+				out[cl] = true
+			}
+		}
+		return true
+	}), body)
+	return out
+}
+
+// firstDeriveSpread returns cl's first well-formed `...derive(src)` spread and its
+// source, the one the backend lowers.
+func firstDeriveSpread(cl *ast.CompositeLit) (*ast.SpreadElement, *ast.Ident, bool) {
+	for _, el := range cl.Elts {
+		sp, ok := el.(*ast.SpreadElement)
+		if !ok || derivedFrom(sp) == "" {
+			continue
+		}
+		call, _ := sp.X.(*ast.CallExpr)
+		src, _ := call.Args[0].(*ast.Ident)
+		return sp, src, true
+	}
+	return nil, nil, false
+}
+
+// checkInlineDerive checks one return-position `...derive(src)` literal: its source is
+// a parameter of the enclosing function declaration, its other elements are overrides,
+// and the fill is total.
+func checkInlineDerive(r inlineDerive, params map[string]string, info *Info) []Diagnostic {
+	var diags []Diagnostic
+	for _, el := range r.lit.Elts {
+		if msg := deriveElementProblem(el, r.src.Name); msg != "" {
+			diags = append(diags, deriveSpreadDiag(el.Pos(), msg))
+		}
+	}
+	srcType, isParam := params[r.src.Name]
+	if !isParam {
+		return append(diags, deriveSpreadDiag(r.spread.Pos(),
+			fmt.Sprintf("`...derive(%s)` reads its source from a parameter of the enclosing function, and `%s` is not one", r.src.Name, r.src.Name)))
+	}
+	if len(diags) > 0 {
+		return diags
+	}
+	return deriveTotality(r.spread.Pos(), "`...derive`", srcType, typeString(r.lit.Type), r.fallible, overrideKeys(r.lit), info)
+}
+
+// strayDeriveSpreads reports every `...derive` spread in n outside the literals of
+// accepted: the backend lowers a spread only in a return-position literal.
+func strayDeriveSpreads(n ast.Node, accepted map[*ast.CompositeLit]bool) []Diagnostic {
+	var diags []Diagnostic
+	ast.Walk(visitorFunc(func(c ast.Node) bool {
+		cl, ok := c.(*ast.CompositeLit)
+		if !ok || accepted[cl] {
+			return true
+		}
+		for _, el := range cl.Elts {
+			sp, ok := el.(*ast.SpreadElement)
+			if !ok || !isDeriveCall(sp.X) {
+				continue
+			}
+			msg := "`...derive(src)` lowers only in the literal a `return` yields — `return T{…, ...derive(src)}`, or `return T{…}, nil` when a field's conversion is fallible — so call a `derive func` here instead"
+			if derivedFrom(sp) == "" {
+				msg = "`...derive` names its source as one identifier: `...derive(src)`"
+			}
+			diags = append(diags, deriveSpreadDiag(sp.Pos(), msg))
+		}
+		return true
+	}), n)
+	return diags
+}
+
+// isDeriveCall reports whether x is a call of `derive`, the spread `...derive(…)`.
+func isDeriveCall(x ast.Expr) bool {
+	call, ok := x.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	fn, ok := call.Fun.(*ast.Ident)
+	return ok && fn.Name == "derive"
+}
+
+// deriveSpreadDiag builds a located [derive-spread] Error.
+func deriveSpreadDiag(pos token.Pos, msg string) Diagnostic {
+	return Diagnostic{Pos: pos, Severity: Severity.Error, Feature: "12-derive-convert", Code: "derive-spread", Message: msg}
+}

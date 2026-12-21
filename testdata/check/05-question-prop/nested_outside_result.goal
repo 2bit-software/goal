@@ -1,0 +1,41 @@
+package qprop
+
+import "strconv"
+
+// show takes a plain int.
+func show(n int) {}
+
+// provide returns a `Result`, so `?` on it propagates a failure.
+func provide() Result[int, error] {
+	return Result.Ok(1)
+}
+
+// nestedInPlainFunc nests `?` in a call argument inside a function that returns
+// nothing. The `?` is hoisted out of the call, but the function still has no failure
+// channel, so it is rejected exactly like a statement-level `?`.
+func nestedInPlainFunc(s string) {
+	show(strconv.Atoi(s)?) // want "neither a `Result` nor an `Option`"
+}
+
+// nestedReturn propagates out of a nested `?` in a return operand of a plain int
+// function.
+func nestedReturn() int {
+	return provide()? + 1 // want "neither a `Result` nor an `Option`"
+}
+
+// Box carries a method whose `?` is judged against the method's own signature.
+type Box struct {
+	v int
+}
+
+// fill is a method returning nothing, so its `?` has no failure channel.
+func (b Box) fill() {
+	provide()? // want "function `fill` returns no value"
+}
+
+// plainFrom is a `from func`, whose body lowers as an ordinary function and is
+// judged against its own (plain) signature.
+from func plainFrom(n int) string {
+	provide()? // want "function `plainFrom` returns `(string)`"
+	return ""
+}

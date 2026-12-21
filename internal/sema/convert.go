@@ -38,147 +38,267 @@ func CheckConvert(file *ast.File, info *Info) []Diagnostic {
 	/*line convert.goal:47*/ return diags
 }
 
-//line convert.goal:54
+//line convert.goal:55
 func checkOneConvert(d *ast.FuncDecl, info *Info) []Diagnostic {
-	/*line convert.goal:55*/ if d.Name == nil || d.Type == nil {
-		/*line convert.goal:56*/ return nil
+	/*line convert.goal:56*/ if d.Name == nil || d.Type == nil {
+		/*line convert.goal:57*/ return nil
 	}
-	/*line convert.goal:58*/ pos := d.Name.Pos()
-	/*line convert.goal:59*/ srcType := firstParamType(d.Type.Params)
-	/*line convert.goal:60*/ if srcType == "" {
-		/*line convert.goal:61*/ return nil
+	/*line convert.goal:59*/ if diags := deriveSignatureDiags(d); len(diags) > 0 {
+		/*line convert.goal:60*/ return diags
 	}
+	/*line convert.goal:62*/ srcType := firstParamType(d.Type.Params)
 	/*line convert.goal:63*/ tgtType, fallible := resultTarget(d.Type.Results)
-	/*line convert.goal:64*/ if tgtType == "" {
-		/*line convert.goal:65*/ return nil
+	/*line convert.goal:64*/ lit, diags := deriveBodyLit(d, tgtType)
+	/*line convert.goal:65*/ if len(diags) > 0 {
+		/*line convert.goal:66*/ return diags
 	}
-	/*line convert.goal:67*/ overridden := convertOverrides(d.Body)
-	/*line convert.goal:69*/ tgtFields, ok := info.Structs[derefTypeName(tgtType)]
-	/*line convert.goal:70*/ if !ok {
-		/*line convert.goal:71*/ return []Diagnostic{{Pos: pos, Severity: Severity{Variant: Severity_Warning{}}, Feature: "12-derive-convert", Code: "unresolved-derive-type", Message: fmt.Sprintf("cannot verify `derive func` is total: target type `%s` is not a struct declared in this file or a resolvable import — completeness deferred", tgtType)}}
-	}
-	/*line convert.goal:80*/ srcFields, srcKnown := info.Structs[derefTypeName(srcType)]
-	/*line convert.goal:81*/ if !srcKnown {
-		/*line convert.goal:82*/ return []Diagnostic{{Pos: pos, Severity: Severity{Variant: Severity_Warning{}}, Feature: "12-derive-convert", Code: "unresolved-derive-type", Message: fmt.Sprintf("cannot verify `derive func` is total: source type `%s` is not a struct declared in this file or a resolvable import — completeness deferred", srcType)}}
-	}
-	/*line convert.goal:92*/ var diags []Diagnostic
-	/*line convert.goal:93*/ for _, f := range tgtFields {
-		/*line convert.goal:94*/ if overridden[f.Name] {
-			/*line convert.goal:95*/ continue
-		}
-		/*line convert.goal:97*/ sf, found := findConvField(srcFields, f.Name)
-		/*line convert.goal:98*/ if !found {
-			/*line convert.goal:99*/ diags = append(diags, Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Error{}}, Feature: "12-derive-convert", Code: "unsourced-field", Message: fmt.Sprintf("`derive func` target field `%s.%s` has no same-named source field on `%s` and no explicit override — add `%s: …` or `%s: _`, or a same-named field on `%s`", tgtType, f.Name, srcType, f.Name, f.Name, srcType)})
-			/*line convert.goal:107*/ continue
-		}
-		/*line convert.goal:109*/ if diag, ok := resolvableConvField(pos, tgtType, srcType, f, sf, fallible, info); !ok {
-			/*line convert.goal:110*/ diags = append(diags, diag)
-		}
-	}
-	/*line convert.goal:113*/ return diags
+	/*line convert.goal:68*/ return deriveTotality(d.Name.Pos(), "`derive func`", srcType, tgtType, fallible, overrideKeys(lit), info)
 }
 
-//line convert.goal:122
-func resolvableConvField(pos token.Pos, tgtType, srcType string, f, sf Field, fallible bool, info *Info) (Diagnostic, bool) {
-	/*line convert.goal:123*/ tf := strings.TrimSpace(f.Type)
-	/*line convert.goal:124*/ sfType := strings.TrimSpace(sf.Type)
-	/*line convert.goal:125*/ if sfType == tf {
-		/*line convert.goal:126*/ return Diagnostic{Severity: Severity{Variant: Severity_Error{}}}, true
+//line convert.goal:75
+func deriveTotality(pos token.Pos, what, srcType, tgtType string, fallible bool, overridden map[string]bool, info *Info) []Diagnostic {
+	/*line convert.goal:76*/ tgtFields, ok := info.Structs[derefTypeName(tgtType)]
+	/*line convert.goal:77*/ if !ok {
+		/*line convert.goal:78*/ return []Diagnostic{{Pos: pos, Severity: Severity{Variant: Severity_Warning{}}, Feature: "12-derive-convert", Code: "unresolved-derive-type", Message: fmt.Sprintf("cannot verify %s is total: target type `%s` is not a struct declared in this file or a resolvable import — completeness deferred", what, tgtType)}}
 	}
-	/*line convert.goal:128*/ if e, ok := info.FromRegistry[[2]string{sfType, tf}]; ok {
-		/*line convert.goal:129*/ if e.Fallible && !fallible {
-			/*line convert.goal:130*/ return Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Error{}}, Feature: "12-derive-convert", Code: "fallible-in-total-derive", Message: fmt.Sprintf("`derive func` target field `%s.%s` needs the fallible conversion `%s` (`%s`→`%s`), but this derive is total — declare it returning `(%s, error)`", tgtType, f.Name, e.Name, sfType, tf, tgtType)}, false
+	/*line convert.goal:87*/ srcFields, srcKnown := info.Structs[derefTypeName(srcType)]
+	/*line convert.goal:88*/ if !srcKnown {
+		/*line convert.goal:89*/ return []Diagnostic{{Pos: pos, Severity: Severity{Variant: Severity_Warning{}}, Feature: "12-derive-convert", Code: "unresolved-derive-type", Message: fmt.Sprintf("cannot verify %s is total: source type `%s` is not a struct declared in this file or a resolvable import — completeness deferred", what, srcType)}}
+	}
+	/*line convert.goal:99*/ var diags []Diagnostic
+	/*line convert.goal:100*/ for _, f := range tgtFields {
+		/*line convert.goal:101*/ if overridden[f.Name] {
+			/*line convert.goal:102*/ continue
 		}
-		/*line convert.goal:139*/ return Diagnostic{Severity: Severity{Variant: Severity_Error{}}}, true
-	}
-	/*line convert.goal:142*/ if strings.HasPrefix(sfType, "[]") && strings.HasPrefix(tf, "[]") {
-		/*line convert.goal:143*/ a := strings.TrimSpace(sfType[2:])
-		/*line convert.goal:144*/ b := strings.TrimSpace(tf[2:])
-		/*line convert.goal:145*/ if a == b {
-			/*line convert.goal:146*/ return Diagnostic{Severity: Severity{Variant: Severity_Error{}}}, true
+		/*line convert.goal:104*/ sf, found := findConvField(srcFields, f.Name)
+		/*line convert.goal:105*/ if !found {
+			/*line convert.goal:106*/ diags = append(diags, Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Error{}}, Feature: "12-derive-convert", Code: "unsourced-field", Message: fmt.Sprintf("%s target field `%s.%s` has no same-named source field on `%s` and no explicit override — add `%s: …` or `%s: _`, or a same-named field on `%s`", what, tgtType, f.Name, srcType, f.Name, f.Name, srcType)})
+			/*line convert.goal:114*/ continue
 		}
-		/*line convert.goal:148*/ if e, ok := info.FromRegistry[[2]string{a, b}]; ok && !e.Fallible {
-			/*line convert.goal:149*/ return Diagnostic{Severity: Severity{Variant: Severity_Error{}}}, true
-		}
-		/*line convert.goal:151*/ return deferConvField(pos, tgtType, srcType, f, sfType), false
-	}
-	/*line convert.goal:154*/ if isDeferredConvShape(sfType) || isDeferredConvShape(tf) {
-		/*line convert.goal:155*/ return deferConvField(pos, tgtType, srcType, f, sfType), false
-	}
-	/*line convert.goal:158*/ if _, srcStruct := info.Structs[sfType]; srcStruct {
-		/*line convert.goal:159*/ if _, tgtStruct := info.Structs[tf]; tgtStruct {
-			/*line convert.goal:160*/ return deferConvField(pos, tgtType, srcType, f, sfType), false
+		/*line convert.goal:116*/ if diag, ok := resolvableConvField(pos, what, tgtType, srcType, f, sf, fallible, info); !ok {
+			/*line convert.goal:117*/ diags = append(diags, diag)
 		}
 	}
-	/*line convert.goal:164*/ return Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Error{}}, Feature: "12-derive-convert", Code: "unbridged-field", Message: fmt.Sprintf("`derive func` target field `%s.%s` is `%s` but its source `%s.%s` is `%s`, and no `from func` converts `%s`→`%s` — register one or override the field explicitly", tgtType, f.Name, tf, srcType, sf.Name, sfType, sfType, tf)}, false
+	/*line convert.goal:120*/ return diags
 }
 
-//line convert.goal:176
-func derefTypeName(s string) string {
-	/*line convert.goal:177*/ s = strings.TrimSpace(s)
-	/*line convert.goal:178*/ if rest, ok := strings.CutPrefix(s, "*"); ok {
-		/*line convert.goal:179*/ return strings.TrimSpace(rest)
+//line convert.goal:126
+func deriveSignatureDiags(d *ast.FuncDecl) []Diagnostic {
+	/*line convert.goal:127*/ name := d.Name.Name
+	/*line convert.goal:128*/ var diags []Diagnostic
+	/*line convert.goal:129*/ if deriveParamCount(d.Type.Params) != 1 || !firstParamNamed(d.Type.Params) {
+		/*line convert.goal:130*/ diags = append(diags, Diagnostic{Pos: d.Name.Pos(), Severity: Severity{Variant: Severity_Error{}}, Feature: "12-derive-convert", Code: "derive-signature", Message: fmt.Sprintf("`derive func %s` needs exactly one named source parameter, `derive func %s(src S) T`, to derive its target from", name, name)})
 	}
-	/*line convert.goal:181*/ return s
+	/*line convert.goal:134*/ if !deriveResultsOK(d.Type.Results) {
+		/*line convert.goal:135*/ diags = append(diags, Diagnostic{Pos: d.Name.Pos(), Severity: Severity{Variant: Severity_Error{}}, Feature: "12-derive-convert", Code: "derive-signature", Message: fmt.Sprintf("`derive func %s` needs a target result: `T` for a total conversion or `(T, error)` for a fallible one", name)})
+	}
+	/*line convert.goal:139*/ return diags
+}
+
+//line convert.goal:144
+func deriveParamCount(fl *ast.FieldList) int {
+	/*line convert.goal:145*/ if fl == nil {
+		/*line convert.goal:146*/ return 0
+	}
+	/*line convert.goal:148*/ n := 0
+	/*line convert.goal:149*/ for _, f := range fl.List {
+		/*line convert.goal:150*/ if len(f.Names) == 0 {
+			/*line convert.goal:151*/ n++
+		}
+		/*line convert.goal:153*/ n += len(f.Names)
+	}
+	/*line convert.goal:155*/ return n
+}
+
+//line convert.goal:159
+func firstParamNamed(fl *ast.FieldList) bool {
+	/*line convert.goal:160*/ if fl == nil || len(fl.List) == 0 || len(fl.List[0].Names) == 0 {
+		/*line convert.goal:161*/ return false
+	}
+	/*line convert.goal:163*/ id := fl.List[0].Names[0]
+	/*line convert.goal:164*/ return id != nil && id.Name != "" && id.Name != "_"
+}
+
+//line convert.goal:169
+func deriveResultsOK(fl *ast.FieldList) bool {
+	/*line convert.goal:170*/ switch resultArity(fl) {
+	case 1:
+		return true
+	case 2:
+		fields := resultFields(fl)
+		return isErrorType(fields[len(fields)-1].Type)
+	}
+	/*line convert.goal:177*/ return false
 }
 
 //line convert.goal:186
+func deriveBodyLit(d *ast.FuncDecl, tgtType string) (*ast.CompositeLit, []Diagnostic) {
+	/*line convert.goal:187*/ if d.Body == nil {
+		/*line convert.goal:188*/ return nil, nil
+	}
+	/*line convert.goal:190*/ shape := func(at token.Pos) []Diagnostic {
+		/*line convert.goal:191*/ return []Diagnostic{{Pos: at, Severity: Severity{Variant: Severity_Error{}}, Feature: "12-derive-convert", Code: "derive-body", Message: "a `derive func` body is a single `return T{…, ...derive(src)}`; it lowers to a generated conversion that keeps no other statement — for control flow, write an ordinary function whose returns use `...derive(src)`"}}
+	}
+	/*line convert.goal:195*/ if len(d.Body.List) == 0 {
+		/*line convert.goal:196*/ return nil, shape(d.Body.Lbrace)
+	}
+	/*line convert.goal:198*/ for _, st := range d.Body.List {
+		/*line convert.goal:199*/ if returnedLit(st) == nil {
+			/*line convert.goal:200*/ return nil, shape(st.Pos())
+		}
+	}
+	/*line convert.goal:203*/ if len(d.Body.List) > 1 {
+		/*line convert.goal:204*/ return nil, shape(d.Body.List[1].Pos())
+	}
+	/*line convert.goal:206*/ cl := returnedLit(d.Body.List[0])
+	/*line convert.goal:207*/ var diags []Diagnostic
+	/*line convert.goal:208*/ if litType := typeString(cl.Type); litType != tgtType && litType != derefTypeName(tgtType) {
+		/*line convert.goal:209*/ diags = append(diags, Diagnostic{Pos: cl.Type.Pos(), Severity: Severity{Variant: Severity_Error{}}, Feature: "12-derive-convert", Code: "derive-body", Message: fmt.Sprintf("`derive func %s` returns `%s`, but its literal is a `%s`", d.Name.Name, tgtType, litType)})
+	}
+	/*line convert.goal:213*/ src := d.Type.Params.List[0].Names[0].Name
+	/*line convert.goal:214*/ for _, el := range cl.Elts {
+		/*line convert.goal:215*/ if msg := deriveElementProblem(el, src); msg != "" {
+			/*line convert.goal:216*/ diags = append(diags, Diagnostic{Pos: el.Pos(), Severity: Severity{Variant: Severity_Error{}}, Feature: "12-derive-convert", Code: "derive-body", Message: msg})
+		}
+	}
+	/*line convert.goal:220*/ return cl, diags
+}
+
+//line convert.goal:225
+func returnedLit(st ast.Stmt) *ast.CompositeLit {
+	/*line convert.goal:226*/ ret, ok := st.(*ast.ReturnStmt)
+	/*line convert.goal:227*/ if !ok || len(ret.Results) != 1 {
+		/*line convert.goal:228*/ return nil
+	}
+	/*line convert.goal:230*/ cl, ok := ret.Results[0].(*ast.CompositeLit)
+	/*line convert.goal:231*/ if !ok || cl.Type == nil {
+		/*line convert.goal:232*/ return nil
+	}
+	/*line convert.goal:234*/ return cl
+}
+
+//line convert.goal:240
+func deriveElementProblem(el ast.Expr, src string) string {
+	/*line convert.goal:241*/ switch v := el.(type) {
+	case *ast.KeyValueExpr:
+		{
+			/*line convert.goal:243*/ if _, ok := v.Key.(*ast.Ident); ok {
+				/*line convert.goal:244*/ return ""
+			}
+			/*line convert.goal:246*/ return "a `...derive` literal overrides a field by name (`Field: expr` or `Field: _`)"
+		}
+	case *ast.SpreadElement:
+		{
+			/*line convert.goal:249*/ if derivedFrom(v) == src {
+				/*line convert.goal:250*/ return ""
+			}
+			/*line convert.goal:252*/ return fmt.Sprintf("a `...derive` literal fills the remaining fields with `...derive(%s)`, from its source `%s`, and holds no other spread", src, src)
+		}
+	default:
+		{
+			/*line convert.goal:255*/ return "a `...derive` literal holds only `Field: expr` or `Field: _` overrides and `...derive(src)`"
+		}
+	}
+}
+
+//line convert.goal:262
+func derivedFrom(sp *ast.SpreadElement) string {
+	/*line convert.goal:263*/ call, ok := sp.X.(*ast.CallExpr)
+	/*line convert.goal:264*/ if !ok || len(call.Args) != 1 {
+		/*line convert.goal:265*/ return ""
+	}
+	/*line convert.goal:267*/ fn, ok := call.Fun.(*ast.Ident)
+	/*line convert.goal:268*/ if !ok || fn.Name != "derive" {
+		/*line convert.goal:269*/ return ""
+	}
+	/*line convert.goal:271*/ if id, ok := call.Args[0].(*ast.Ident); ok {
+		/*line convert.goal:272*/ return id.Name
+	}
+	/*line convert.goal:274*/ return ""
+}
+
+//line convert.goal:283
+func resolvableConvField(pos token.Pos, what, tgtType, srcType string, f, sf Field, fallible bool, info *Info) (Diagnostic, bool) {
+	/*line convert.goal:284*/ tf := strings.TrimSpace(f.Type)
+	/*line convert.goal:285*/ sfType := strings.TrimSpace(sf.Type)
+	/*line convert.goal:286*/ if sfType == tf {
+		/*line convert.goal:287*/ return Diagnostic{Severity: Severity{Variant: Severity_Error{}}}, true
+	}
+	/*line convert.goal:289*/ if e, ok := info.FromRegistry[[2]string{sfType, tf}]; ok {
+		/*line convert.goal:290*/ if e.Fallible && !fallible {
+			/*line convert.goal:291*/ return Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Error{}}, Feature: "12-derive-convert", Code: "fallible-in-total-derive", Message: fmt.Sprintf("%s target field `%s.%s` needs the fallible conversion `%s` (`%s`→`%s`), but this derive is total — declare it returning `(%s, error)`", what, tgtType, f.Name, e.Name, sfType, tf, tgtType)}, false
+		}
+		/*line convert.goal:300*/ return Diagnostic{Severity: Severity{Variant: Severity_Error{}}}, true
+	}
+	/*line convert.goal:303*/ if strings.HasPrefix(sfType, "[]") && strings.HasPrefix(tf, "[]") {
+		/*line convert.goal:304*/ a := strings.TrimSpace(sfType[2:])
+		/*line convert.goal:305*/ b := strings.TrimSpace(tf[2:])
+		/*line convert.goal:306*/ if a == b {
+			/*line convert.goal:307*/ return Diagnostic{Severity: Severity{Variant: Severity_Error{}}}, true
+		}
+		/*line convert.goal:309*/ if e, ok := info.FromRegistry[[2]string{a, b}]; ok && !e.Fallible {
+			/*line convert.goal:310*/ return Diagnostic{Severity: Severity{Variant: Severity_Error{}}}, true
+		}
+		/*line convert.goal:312*/ return deferConvField(pos, what, tgtType, f, sfType), false
+	}
+	/*line convert.goal:315*/ if isDeferredConvShape(sfType) || isDeferredConvShape(tf) {
+		/*line convert.goal:316*/ return deferConvField(pos, what, tgtType, f, sfType), false
+	}
+	/*line convert.goal:319*/ if _, srcStruct := info.Structs[sfType]; srcStruct {
+		/*line convert.goal:320*/ if _, tgtStruct := info.Structs[tf]; tgtStruct {
+			/*line convert.goal:321*/ return deferConvField(pos, what, tgtType, f, sfType), false
+		}
+	}
+	/*line convert.goal:325*/ return Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Error{}}, Feature: "12-derive-convert", Code: "unbridged-field", Message: fmt.Sprintf("%s target field `%s.%s` is `%s` but its source `%s.%s` is `%s`, and no `from func` converts `%s`→`%s` — register one or override the field explicitly", what, tgtType, f.Name, tf, srcType, sf.Name, sfType, sfType, tf)}, false
+}
+
+//line convert.goal:337
+func derefTypeName(s string) string {
+	/*line convert.goal:338*/ s = strings.TrimSpace(s)
+	/*line convert.goal:339*/ if rest, ok := strings.CutPrefix(s, "*"); ok {
+		/*line convert.goal:340*/ return strings.TrimSpace(rest)
+	}
+	/*line convert.goal:342*/ return s
+}
+
+//line convert.goal:347
 func isDeferredConvShape(typ string) bool {
-	/*line convert.goal:187*/ typ = strings.TrimSpace(typ)
-	/*line convert.goal:188*/ return strings.HasPrefix(typ, "map[") || strings.HasPrefix(typ, "Option[") || strings.HasPrefix(typ, "*")
+	/*line convert.goal:348*/ typ = strings.TrimSpace(typ)
+	/*line convert.goal:349*/ return strings.HasPrefix(typ, "map[") || strings.HasPrefix(typ, "Option[") || strings.HasPrefix(typ, "*")
 }
 
-//line convert.goal:195
-func deferConvField(pos token.Pos, tgtType, srcType string, f Field, sfType string) Diagnostic {
-	/*line convert.goal:196*/ return Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Warning{}}, Feature: "12-derive-convert", Code: "unresolved-derive-field", Message: fmt.Sprintf("cannot verify `derive func` field `%s.%s` (`%s`→`%s`): needs a map/Option/nested recursion the v1 checker keeps minimal — completeness deferred for this field", tgtType, f.Name, sfType, strings.TrimSpace(f.Type))}
+//line convert.goal:356
+func deferConvField(pos token.Pos, what, tgtType string, f Field, sfType string) Diagnostic {
+	/*line convert.goal:357*/ return Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Warning{}}, Feature: "12-derive-convert", Code: "unresolved-derive-field", Message: fmt.Sprintf("cannot verify %s field `%s.%s` (`%s`→`%s`): needs a map/Option/nested recursion the v1 checker keeps minimal — completeness deferred for this field", what, tgtType, f.Name, sfType, strings.TrimSpace(f.Type))}
 }
 
-//line convert.goal:214
-func convertOverrides(body *ast.BlockStmt) map[string]bool {
-	/*line convert.goal:215*/ out := map[string]bool{}
-	/*line convert.goal:216*/ if body == nil {
-		/*line convert.goal:217*/ return out
+//line convert.goal:370
+func overrideKeys(cl *ast.CompositeLit) map[string]bool {
+	/*line convert.goal:371*/ out := map[string]bool{}
+	/*line convert.goal:372*/ if cl == nil {
+		/*line convert.goal:373*/ return out
 	}
-	/*line convert.goal:219*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
-		/*line convert.goal:220*/ switch v := n.(type) {
-		case *ast.FuncLit:
-			{
-				/*line convert.goal:222*/ return false
-			}
-		case *ast.ReturnStmt:
-			{
-				/*line convert.goal:225*/ if len(v.Results) == 1 {
-					/*line convert.goal:226*/ if cl, ok := v.Results[0].(*ast.CompositeLit); ok {
-						/*line convert.goal:227*/ for _, el := range cl.Elts {
-							/*line convert.goal:228*/ if kv, ok := el.(*ast.KeyValueExpr); ok {
-								/*line convert.goal:229*/ if key, ok := kv.Key.(*ast.Ident); ok {
-									/*line convert.goal:230*/ out[key.Name] = true
-								}
-							}
-						}
-					}
-				}
-			}
-		default:
-			{
+	/*line convert.goal:375*/ for _, el := range cl.Elts {
+		/*line convert.goal:376*/ if kv, ok := el.(*ast.KeyValueExpr); ok {
+			/*line convert.goal:377*/ if key, ok := kv.Key.(*ast.Ident); ok {
+				/*line convert.goal:378*/ out[key.Name] = true
 			}
 		}
-		/*line convert.goal:239*/ return true
-	}), body)
-	/*line convert.goal:241*/ return out
+	}
+	/*line convert.goal:382*/ return out
 }
 
-//line convert.goal:245
+//line convert.goal:386
 func findConvField(fields []Field, name string) (Field, bool) {
-	/*line convert.goal:246*/ for _, f := range fields {
-		/*line convert.goal:247*/ if f.Name == name {
-			/*line convert.goal:248*/ return f, true
+	/*line convert.goal:387*/ for _, f := range fields {
+		/*line convert.goal:388*/ if f.Name == name {
+			/*line convert.goal:389*/ return f, true
 		}
 	}
-	/*line convert.goal:255*/ for _, f := range fields {
-		/*line convert.goal:256*/ if strings.EqualFold(f.Name, name) {
-			/*line convert.goal:257*/ return f, true
+	/*line convert.goal:396*/ for _, f := range fields {
+		/*line convert.goal:397*/ if strings.EqualFold(f.Name, name) {
+			/*line convert.goal:398*/ return f, true
 		}
 	}
-	/*line convert.goal:260*/ return Field{}, false
+	/*line convert.goal:401*/ return Field{}, false
 }

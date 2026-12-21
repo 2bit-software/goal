@@ -7,8 +7,11 @@ package sema
 
 import (
 	"fmt"
+	"strings"
+	"unicode"
 
 	"goal/internal/ast"
+	"goal/internal/token"
 )
 
 // CheckEnumConstruction enforces feature-01 (enums): constructing a variant a
@@ -54,6 +57,130 @@ func CheckEnumConstruction(file *ast.File, info *Info) []Diagnostic {
 			Message: fmt.Sprintf("`%s.%s` names `%s`, which is not a variant of enum `%s` — its variants are %s",
 				qual, variant, variant, qual, semaVariantList(enumDecl)),
 		})
+		return true
+	}), file)
+	return diags
+}
+
+// CheckVariantEnumResolved defers a payload variant construction `E.V(label: x)` whose
+// enum E is not in view — neither declared in this package nor an enum of a goal package
+// it imports — with a located Warning. The construction lowers to E's box, which needs
+// E's declaration, so `goal build` refuses it unless E is in view there; the check
+// cannot tell an undeclared name from an enum in a sibling file it was not given.
+func CheckVariantEnumResolved(file *ast.File, info *Info) []Diagnostic {
+	var diags []Diagnostic
+	if file == nil || info == nil {
+		return diags
+	}
+	ast.Walk(visitorFunc(func(n ast.Node) bool {
+		vl, ok := n.(*ast.VariantLit)
+		if !ok || vl.Variant == nil {
+			return true
+		}
+		key := exprName(vl.Enum)
+		if key != "" && strings.Count(key, ".") <= 1 && info.Enums[key] != nil {
+			return true
+		}
+		label := key
+		if label == "" {
+			label = "its qualifier"
+		}
+		diags = append(diags, Diagnostic{Pos: vl.Pos(), Severity: Severity.Warning, Feature: "01-enums",
+			Code: "unresolved-variant-enum",
+			Message: fmt.Sprintf("cannot resolve the enum of `%s.%s(…)`: `%s` is not an enum declared in this package or in a goal package it imports — the construction is deferred, and `goal build` refuses it unless the enum is in view there",
+				key, vl.Variant.Name, label)})
+		return true
+	}), file)
+	return diags
+}
+
+// CheckEnumDuplicates rejects an enum that repeats a variant name, or a variant that
+// repeats a payload field name. Each variant lowers to its own Go type and each payload
+// field to an exported Go field (`x` becomes `X`), so a repeat — or two payload fields
+// that differ only in their first letter's case — would lower to Go that declares the
+// same name twice.
+func CheckEnumDuplicates(file *ast.File, info *Info) []Diagnostic {
+	var diags []Diagnostic
+	if file == nil {
+		return diags
+	}
+	for _, d := range file.Decls {
+		ed, ok := d.(*ast.EnumDecl)
+		if !ok || ed.Name == nil {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, v := range ed.Variants {
+			if v == nil || v.Name == nil {
+				continue
+			}
+			if seen[v.Name.Name] {
+				diags = append(diags, duplicateEnumNameDiag(v.Name.Pos(),
+					fmt.Sprintf("enum `%s` declares variant `%s` more than once; give each variant its own name", ed.Name.Name, v.Name.Name)))
+			}
+			seen[v.Name.Name] = true
+			diags = append(diags, duplicatePayloadDiags(ed.Name.Name, v)...)
+		}
+	}
+	return diags
+}
+
+// duplicatePayloadDiags reports each payload field of variant v of enum enumName whose
+// exported Go name an earlier field of v already takes.
+func duplicatePayloadDiags(enumName string, v *ast.Variant) []Diagnostic {
+	var diags []Diagnostic
+	seen := map[string]string{}
+	for _, f := range v.Payload {
+		if f == nil || f.Name == nil {
+			continue
+		}
+		goName := exportedName(f.Name.Name)
+		if prev, dup := seen[goName]; dup {
+			diags = append(diags, duplicateEnumNameDiag(f.Name.Pos(),
+				fmt.Sprintf("variant `%s.%s` declares payload field `%s` after `%s`, and both lower to the Go field `%s`; rename one", enumName, v.Name.Name, f.Name.Name, prev, goName)))
+			continue
+		}
+		seen[goName] = f.Name.Name
+	}
+	return diags
+}
+
+// exportedName is the Go field a payload field named name lowers to: name with its
+// first rune upper-cased.
+func exportedName(name string) string {
+	if name == "" {
+		return name
+	}
+	r := []rune(name)
+	r[0] = unicode.ToUpper(r[0])
+	return string(r)
+}
+
+// duplicateEnumNameDiag builds a located [duplicate-enum-name] Error.
+func duplicateEnumNameDiag(pos token.Pos, msg string) Diagnostic {
+	return Diagnostic{Pos: pos, Severity: Severity.Error, Feature: "01-enums", Code: "duplicate-enum-name", Message: msg}
+}
+
+// CheckConstructorArity rejects a `Result.Ok`, `Result.Err` or `Option.Some` call
+// that does not pass exactly one argument: each wraps one value, and the lowering
+// reads that one argument without checking, so another count lowers to broken Go.
+func CheckConstructorArity(file *ast.File, info *Info) []Diagnostic {
+	var diags []Diagnostic
+	if file == nil {
+		return diags
+	}
+	ast.Walk(visitorFunc(func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) == 1 {
+			return true
+		}
+		name := exprName(call.Fun)
+		switch name {
+		case "Result.Ok", "Result.Err", "Option.Some":
+			diags = append(diags, Diagnostic{Pos: call.Pos(), Severity: Severity.Error, Feature: "03-result",
+				Code: "constructor-arity",
+				Message: fmt.Sprintf("`%s` wraps exactly one value, but this call passes %d; write `%s(x)`", name, len(call.Args), name)})
+		}
 		return true
 	}), file)
 	return diags

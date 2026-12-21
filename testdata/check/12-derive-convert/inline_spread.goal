@@ -1,0 +1,40 @@
+package conv
+
+type Source struct {
+	Name string
+	Note string
+}
+
+type Target struct {
+	Name  string
+	Note  string
+	Extra string
+}
+
+// notReturned binds the literal rather than returning it.
+func notReturned(s Source) Target {
+	t := Target{Extra: "", ...derive(s)} // want "lowers only in the literal a `return` yields"
+	return t
+}
+
+// notParam derives from a local rather than a parameter.
+func notParam() Target {
+	s := Source{Name: "n", Note: "o"}
+	return Target{Extra: "", ...derive(s)} // want "is not one"
+}
+
+// unsourced leaves `Extra` with no same-named source field and no override.
+func unsourced(s Source) Target {
+	return Target{...derive(s)} // want "`...derive` target field `Target.Extra` has no same-named source field"
+}
+
+// malformed names no single source.
+func malformed(s Source) Target {
+	return Target{Extra: "", ...derive()} // want "names its source as one identifier"
+}
+
+// returned is clean: the literal is returned, its source is a parameter, and every
+// field is sourced or overridden.
+func returned(s Source) Target {
+	return Target{Extra: "", ...derive(s)}
+}

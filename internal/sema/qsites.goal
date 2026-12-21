@@ -1,0 +1,496 @@
+package sema
+
+// This file collects every `?` site of a file, each attributed to the function whose
+// signature it propagates through and, when the backend cannot lower a `?` where it
+// stands, tagged with why. The backend lowers `?` only where its statement emitter
+// reaches one: as a whole statement (`x := f()?`, `f()?`) in a statement list, or
+// nested in the expression of a plain statement, `return` or `if` condition that sits
+// directly in a block, which it hoists to a preceding temp (emit.goal hoistStmt). The
+// walker mirrors those positions, so a `?` anywhere else is a located error here rather
+// than a backend refusal, and a `?` in a function literal is judged against the
+// literal's own signature, as the backend lowers it. A value-position `match` lowers
+// in the same hoisting positions, so the walker records every `match` too (msites.goal).
+
+import (
+	"goal/internal/ast"
+	"goal/internal/token"
+)
+
+// qsite is one `?` propagation site: the unwrap node, whether its value is discarded
+// (a whole `expr?` statement, or a `_ := expr?` bind), and, when the backend cannot
+// lower it where it stands, why (empty when it can).
+type qsite struct {
+	unwrap    *ast.UnwrapExpr
+	discard   bool
+	misplaced string
+}
+
+// qscope is one function a `?` propagates out of — a function declaration (plain,
+// method, `from` or `derive`) or a function literal — with the `?` sites it is the
+// innermost function of. The scope holding `?` sites outside every function body has
+// a nil ftype.
+type qscope struct {
+	name   string
+	ftype  *ast.FuncType
+	body   *ast.BlockStmt
+	lit    bool
+	derive bool
+	sites  []qsite
+}
+
+// isFunc reports whether s is a function a `?` can propagate out of and so is judged
+// against its signature: neither the outside-every-function scope nor a `derive func`,
+// whose `?` sites are all misplaced.
+func (s *qscope) isFunc() bool {
+	return s.ftype != nil && !s.derive
+}
+
+// label names s in a diagnostic: "function `f`" or "this function literal".
+func (s *qscope) label() string {
+	if s.lit {
+		return "this function literal"
+	}
+	return "function `" + s.name + "`"
+}
+
+// stmtCtx is what the backend's statement emitter does with a `?` in a statement, by
+// where the statement stands: whole is whether a whole-statement `?` lowers there,
+// hoists whether a `?` nested in the statement's expressions is lifted out of it.
+type stmtCtx struct {
+	whole  bool
+	hoists bool
+}
+
+var (
+	// inBlock is a statement directly in a block, which blockInner hoists.
+	inBlock = stmtCtx{whole: true, hoists: true}
+	// inList is a statement of a case, select or match-arm body, or a labeled one: the
+	// emitter lowers a whole-statement `?` there but hoists nothing out of it.
+	inList = stmtCtx{whole: true}
+	// inHeader is an if, for, switch or select header statement: a `?` there would
+	// expand into the header, so none lowers.
+	inHeader = stmtCtx{}
+)
+
+// The reasons a `?` cannot lower where it stands.
+const (
+	misplacedHeader       = "`?` is not supported in an `if`, `for`, `switch` or `select` header; bind it to a variable on its own line before the statement"
+	misplacedShortCircuit = "`?` is not supported on the short-circuit side of `&&` or `||`; bind it to a variable on its own line first"
+	misplacedArm          = "`?` is not supported in a `match` arm expression; give the arm a block body (`=> { … }`) and use the `?` in a statement there"
+	misplacedExpr         = "`?` is not supported in this position: it lowers as a whole statement (`x := f()?`, `f()?`), or nested in the expression of a plain statement, `return` or `if` condition that sits directly in a block; bind it to a variable on its own line first"
+	misplacedOutsideFunc  = "`?` outside a function body has no function to propagate the failure out of"
+	misplacedDerive       = "`?` cannot propagate out of a `derive func`, whose body lowers to a generated conversion; compute the value in an ordinary function and pass it in"
+)
+
+// reason is the misplaced reason for a `?` nested in a statement standing at ctx that
+// does not hoist it.
+func (ctx stmtCtx) reason() string {
+	if !ctx.whole {
+		return misplacedHeader
+	}
+	return misplacedExpr
+}
+
+// qwalker collects the `?` sites of a file into the scopes they propagate through, and
+// the file's `match` expressions.
+type qwalker struct {
+	scopes  []*qscope
+	cur     *qscope
+	matches []msite
+}
+
+// questionScopes returns every function scope of file, each with its `?` sites, plus
+// the scope of the `?` sites outside every function body. A scope without a `?` is
+// kept, since the closedness check walks every closed-E function's body.
+func questionScopes(file *ast.File) []*qscope {
+	return walkPositions(file).scopes
+}
+
+// walkPositions walks file, collecting its `?` sites and `match` expressions.
+func walkPositions(file *ast.File) *qwalker {
+	w := &qwalker{cur: &qscope{ftype: nil, body: nil}}
+	w.scopes = append(w.scopes, w.cur)
+	if file == nil {
+		return w
+	}
+	top := w.cur
+	for _, d := range file.Decls {
+		w.cur = top
+		if fd, ok := d.(*ast.FuncDecl); ok {
+			w.funcDecl(fd)
+			continue
+		}
+		w.noHoist(d, misplacedOutsideFunc)
+	}
+	return w
+}
+
+// funcDecl walks a function declaration's body in a scope of its own.
+func (w *qwalker) funcDecl(fd *ast.FuncDecl) {
+	if fd.Body == nil || fd.Type == nil {
+		return
+	}
+	name := ""
+	if fd.Name != nil {
+		name = fd.Name.Name
+	}
+	derive := match fd.Mod {
+		ast.FuncMod.FuncDerive => true
+		_ => false
+	}
+	w.enter(&qscope{name: name, ftype: fd.Type, body: fd.Body, derive: derive}, fd.Body)
+}
+
+// funcLit walks a function literal's body in a scope of its own: the backend lowers a
+// literal against its own signature.
+func (w *qwalker) funcLit(fl *ast.FuncLit) {
+	if fl.Body == nil || fl.Type == nil {
+		return
+	}
+	w.enter(&qscope{ftype: fl.Type, body: fl.Body, lit: true}, fl.Body)
+}
+
+// enter walks body as scope s, then returns to the enclosing scope.
+func (w *qwalker) enter(s *qscope, body *ast.BlockStmt) {
+	prev := w.cur
+	w.cur = s
+	w.scopes = append(w.scopes, s)
+	w.block(body)
+	w.cur = prev
+}
+
+// site records u in the current scope. Every `?` of a `derive func` and every `?`
+// outside a function body is misplaced, whatever its position.
+func (w *qwalker) site(u *ast.UnwrapExpr, discard bool, reason string) {
+	switch {
+	case w.cur.derive:
+		reason = misplacedDerive
+	case w.cur.ftype == nil:
+		reason = misplacedOutsideFunc
+	}
+	w.cur.sites = append(w.cur.sites, qsite{unwrap: u, discard: discard, misplaced: reason})
+}
+
+// block walks the statements of b, each directly in a block.
+func (w *qwalker) block(b *ast.BlockStmt) {
+	if b == nil {
+		return
+	}
+	for _, s := range b.List {
+		w.stmt(s, inBlock)
+	}
+}
+
+// list walks a case, select or arm body's statements.
+func (w *qwalker) list(stmts []ast.Stmt) {
+	for _, s := range stmts {
+		w.stmt(s, inList)
+	}
+}
+
+// stmt walks s, which stands at ctx.
+func (w *qwalker) stmt(s ast.Stmt, ctx stmtCtx) {
+	if u, discard, ok := wholeQuestion(s); ok {
+		w.wholeSite(s, u, discard, ctx)
+		return
+	}
+	if w.matchStmt(s, ctx) {
+		return
+	}
+	match s {
+		*ast.ExprStmt(x) => {
+			w.root(x.X, ctx)
+		}
+		*ast.AssignStmt(x) => {
+			w.exprs(x.Lhs, ctx.reason())
+			for _, r := range x.Rhs {
+				w.root(r, ctx)
+			}
+		}
+		*ast.ReturnStmt(x) => {
+			for _, r := range x.Results {
+				w.root(r, ctx)
+			}
+		}
+		*ast.IfStmt(x) => {
+			w.ifStmt(x, ctx)
+		}
+		*ast.BlockStmt(x) => {
+			w.block(x)
+		}
+		*ast.LabeledStmt(x) => {
+			if x.Stmt != nil {
+				w.stmt(x.Stmt, inList)
+			}
+		}
+		_ => {
+			w.compoundStmt(s)
+		}
+	}
+}
+
+// wholeQuestion reports whether s is a whole-statement `?` — `expr?` or a single
+// `lhs := expr?` / `lhs = expr?` — with its unwrap and whether the value is discarded.
+func wholeQuestion(s ast.Stmt) (*ast.UnwrapExpr, bool, bool) {
+	match s {
+		*ast.ExprStmt(x) => {
+			if u, ok := x.X.(*ast.UnwrapExpr); ok {
+				return u, true, true
+			}
+		}
+		*ast.AssignStmt(x) => {
+			if len(x.Rhs) != 1 {
+				return nil, false, false
+			}
+			if u, ok := x.Rhs[0].(*ast.UnwrapExpr); ok {
+				return u, len(x.Lhs) > 0 && isBlank(x.Lhs[0]), true
+			}
+		}
+		_ => {}
+	}
+	return nil, false, false
+}
+
+// wholeSite records the whole-statement `?` u of s, which stands at ctx, and walks the
+// rest of s: the `?` operand is a hoist root where s stands directly in a block.
+func (w *qwalker) wholeSite(s ast.Stmt, u *ast.UnwrapExpr, discard bool, ctx stmtCtx) {
+	reason := ""
+	if !ctx.whole {
+		reason = misplacedHeader
+	}
+	w.site(u, discard, reason)
+	if as, ok := s.(*ast.AssignStmt); ok {
+		w.exprs(as.Lhs, ctx.reason())
+	}
+	w.root(u.X, ctx)
+}
+
+// ifStmt walks an if statement standing at ctx: its condition is a hoist root where the
+// statement stands directly in a block, and an `else if` stands in no block.
+func (w *qwalker) ifStmt(x *ast.IfStmt, ctx stmtCtx) {
+	if x.Init != nil {
+		w.stmt(x.Init, inHeader)
+	}
+	w.root(x.Cond, ctx)
+	w.block(x.Body)
+	if x.Else != nil {
+		w.stmt(x.Else, inList)
+	}
+}
+
+// compoundStmt walks a statement no `?` lowers in, other than in its nested blocks and
+// case bodies.
+func (w *qwalker) compoundStmt(s ast.Stmt) {
+	match s {
+		*ast.ForStmt(x) => {
+			w.header(x.Init)
+			w.noHoist(x.Cond, misplacedHeader)
+			w.header(x.Post)
+			w.block(x.Body)
+		}
+		*ast.RangeStmt(x) => {
+			w.noHoist(x.Key, misplacedHeader)
+			w.noHoist(x.Value, misplacedHeader)
+			w.noHoist(x.X, misplacedHeader)
+			w.block(x.Body)
+		}
+		*ast.SwitchStmt(x) => {
+			w.header(x.Init)
+			w.noHoist(x.Tag, misplacedHeader)
+			w.clauses(x.Body)
+		}
+		*ast.TypeSwitchStmt(x) => {
+			w.header(x.Init)
+			w.header(x.Assign)
+			w.clauses(x.Body)
+		}
+		*ast.SelectStmt(x) => {
+			w.clauses(x.Body)
+		}
+		_ => {
+			w.noHoist(s, misplacedExpr)
+		}
+	}
+}
+
+// header walks a statement of an if, for or switch header, if any.
+func (w *qwalker) header(s ast.Stmt) {
+	if s != nil {
+		w.stmt(s, inHeader)
+	}
+}
+
+// clauses walks the case or comm clauses of a switch or select body.
+func (w *qwalker) clauses(body *ast.BlockStmt) {
+	if body == nil {
+		return
+	}
+	for _, c := range body.List {
+		match c {
+			*ast.CaseClause(cc) => {
+				w.exprs(cc.List, misplacedExpr)
+				w.list(cc.Body)
+			}
+			*ast.CommClause(cc) => {
+				w.header(cc.Comm)
+				w.list(cc.Body)
+			}
+			_ => {
+				w.stmt(c, inList)
+			}
+		}
+	}
+}
+
+// root walks x, an expression of a statement standing at ctx: a `?` in it is hoisted
+// where ctx hoists, and misplaced elsewhere.
+func (w *qwalker) root(x ast.Expr, ctx stmtCtx) {
+	if ctx.hoists {
+		w.hoist(x)
+		return
+	}
+	w.noHoist(x, ctx.reason())
+}
+
+// hoist walks x along the paths the backend's hoistExpr lifts a nested `?` out of; a
+// `?` off them is misplaced.
+func (w *qwalker) hoist(x ast.Expr) {
+	if x == nil {
+		return
+	}
+	match x {
+		*ast.UnwrapExpr(u) => {
+			w.hoist(u.X)
+			w.site(u, false, "")
+		}
+		*ast.CallExpr(c) => {
+			w.hoist(c.Fun)
+			for _, a := range c.Args {
+				w.hoist(a)
+			}
+		}
+		*ast.BinaryExpr(b) => {
+			w.hoist(b.X)
+			if b.Op == token.LAND || b.Op == token.LOR {
+				w.noHoist(b.Y, misplacedShortCircuit)
+			} else {
+				w.hoist(b.Y)
+			}
+		}
+		*ast.ParenExpr(p) => {
+			w.hoist(p.X)
+		}
+		*ast.UnaryExpr(u) => {
+			w.hoist(u.X)
+		}
+		*ast.StarExpr(s) => {
+			w.hoist(s.X)
+		}
+		*ast.IndexExpr(i) => {
+			w.hoist(i.X)
+			w.hoist(i.Index)
+		}
+		*ast.SelectorExpr(s) => {
+			w.hoist(s.X)
+		}
+		*ast.KeyValueExpr(kv) => {
+			w.noHoist(kv.Key, misplacedExpr)
+			w.hoist(kv.Value)
+		}
+		*ast.CompositeLit(cl) => {
+			w.compositeLit(cl)
+		}
+		*ast.MatchExpr(m) => {
+			w.matches = append(w.matches, msite{node: m, value: true})
+			w.hoist(m.Subject)
+			w.valueArms(m)
+		}
+		_ => {
+			w.noHoist(x, misplacedExpr)
+		}
+	}
+}
+
+// compositeLit walks a composite literal's elements as hoist paths, except in a
+// `...derive(src)` literal, whose overrides the derive lowering emits on their own.
+func (w *qwalker) compositeLit(cl *ast.CompositeLit) {
+	if hasDeriveSpread(cl) {
+		w.noHoist(cl, misplacedExpr)
+		return
+	}
+	for _, el := range cl.Elts {
+		w.hoist(el)
+	}
+}
+
+// noHoist walks n, where no `?` lowers: each `?` in it is misplaced for reason, except
+// in a function literal (a scope of its own), and so is each `match` used as a value.
+func (w *qwalker) noHoist(n ast.Node, reason string) {
+	if n == nil {
+		return
+	}
+	ast.Walk(visitorFunc(func(c ast.Node) bool {
+		match c {
+			*ast.UnwrapExpr(u) => {
+				w.site(u, false, reason)
+				return true
+			}
+			*ast.FuncLit(fl) => {
+				w.funcLit(fl)
+				return false
+			}
+			*ast.MatchExpr(m) => {
+				w.matches = append(w.matches, msite{node: m, value: true, misplaced: matchReason(reason)})
+				w.noHoist(m.Subject, reason)
+				w.valueArms(m)
+				return false
+			}
+			_ => {
+				return true
+			}
+		}
+	}), n)
+}
+
+// exprs walks each of xs where no `?` lowers.
+func (w *qwalker) exprs(xs []ast.Expr, reason string) {
+	for _, x := range xs {
+		w.noHoist(x, reason)
+	}
+}
+
+// arms walks a statement match's arm bodies: a block arm's statements stand in a block,
+// a statement arm stands in a list, an arm that is itself a match is a statement match
+// too, and no `?` lowers in an expression arm.
+//
+// A plain type switch rather than a `match`: it discriminates the sibling interfaces
+// ast.Stmt and ast.Expr, which `match` type patterns (concrete `*T` cases) cannot name.
+func (w *qwalker) arms(m *ast.MatchExpr) {
+	for _, arm := range m.Arms {
+		if arm == nil {
+			continue
+		}
+		switch b := arm.Body.(type) {
+		case *ast.BlockStmt:
+			w.block(b)
+		case ast.Stmt:
+			w.stmt(b, inList)
+		case *ast.MatchExpr:
+			w.matches = append(w.matches, msite{node: b})
+			w.noHoist(b.Subject, misplacedExpr)
+			w.arms(b)
+		case ast.Expr:
+			w.noHoist(b, misplacedArm)
+		}
+	}
+}
+
+// hasDeriveSpread reports whether cl holds a `...derive(…)` spread element.
+func hasDeriveSpread(cl *ast.CompositeLit) bool {
+	for _, el := range cl.Elts {
+		if sp, ok := el.(*ast.SpreadElement); ok && isDeriveCall(sp.X) {
+			return true
+		}
+	}
+	return false
+}

@@ -537,6 +537,14 @@
       "normalize": "none"
     },
     {
+      "id": "testdata-check-01-enums-duplicate_names",
+      "kind": "check",
+      "input": "testdata/check/01-enums/duplicate_names.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
       "id": "testdata-check-01-enums-nil_enum",
       "kind": "check",
       "input": "testdata/check/01-enums/nil_enum.goal",
@@ -585,6 +593,14 @@
       "normalize": "none"
     },
     {
+      "id": "testdata-check-01-enums-unresolved_variant_enum",
+      "kind": "check",
+      "input": "testdata/check/01-enums/unresolved_variant_enum.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
       "id": "testdata-check-02-match-deferred_unknown_enum",
       "kind": "check",
       "input": "testdata/check/02-match/deferred_unknown_enum.goal",
@@ -596,6 +612,14 @@
       "id": "testdata-check-02-match-exhaustive_clean",
       "kind": "check",
       "input": "testdata/check/02-match/exhaustive_clean.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
+      "id": "testdata-check-02-match-match_shape",
+      "kind": "check",
+      "input": "testdata/check/02-match/match_shape.goal",
       "expected": "",
       "mode": "file",
       "normalize": "none"
@@ -660,6 +684,14 @@
       "id": "testdata-check-02-match-result_missing_err",
       "kind": "check",
       "input": "testdata/check/02-match/result_missing_err.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
+      "id": "testdata-check-03-result-constructor_arity",
+      "kind": "check",
+      "input": "testdata/check/03-result/constructor_arity.goal",
       "expected": "",
       "mode": "file",
       "normalize": "none"
@@ -737,6 +769,14 @@
       "normalize": "none"
     },
     {
+      "id": "testdata-check-05-question-prop-funclit_scope",
+      "kind": "check",
+      "input": "testdata/check/05-question-prop/funclit_scope.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
       "id": "testdata-check-05-question-prop-multi_failure_result",
       "kind": "check",
       "input": "testdata/check/05-question-prop/multi_failure_result.goal",
@@ -761,6 +801,14 @@
       "normalize": "none"
     },
     {
+      "id": "testdata-check-05-question-prop-nested_outside_result",
+      "kind": "check",
+      "input": "testdata/check/05-question-prop/nested_outside_result.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
       "id": "testdata-check-05-question-prop-ok_propagation",
       "kind": "check",
       "input": "testdata/check/05-question-prop/ok_propagation.goal",
@@ -772,6 +820,22 @@
       "id": "testdata-check-05-question-prop-outside_result",
       "kind": "check",
       "input": "testdata/check/05-question-prop/outside_result.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
+      "id": "testdata-check-05-question-prop-package_level",
+      "kind": "check",
+      "input": "testdata/check/05-question-prop/package_level.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
+      "id": "testdata-check-05-question-prop-question_position",
+      "kind": "check",
+      "input": "testdata/check/05-question-prop/question_position.goal",
       "expected": "",
       "mode": "file",
       "normalize": "none"
@@ -945,6 +1009,14 @@
       "normalize": "none"
     },
     {
+      "id": "testdata-check-08-no-zero-value-defaults_type",
+      "kind": "check",
+      "input": "testdata/check/08-no-zero-value/defaults_type.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
       "id": "testdata-check-08-no-zero-value-deferred_unknown_type",
       "kind": "check",
       "input": "testdata/check/08-no-zero-value/deferred_unknown_type.goal",
@@ -1057,6 +1129,14 @@
       "normalize": "none"
     },
     {
+      "id": "testdata-check-11-doctests-doctest_content",
+      "kind": "check",
+      "input": "testdata/check/11-doctests/doctest_content.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
       "id": "testdata-check-12-derive-convert-defer_nested_struct",
       "kind": "check",
       "input": "testdata/check/12-derive-convert/defer_nested_struct.goal",
@@ -1081,9 +1161,33 @@
       "normalize": "none"
     },
     {
+      "id": "testdata-check-12-derive-convert-derive_body",
+      "kind": "check",
+      "input": "testdata/check/12-derive-convert/derive_body.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
+      "id": "testdata-check-12-derive-convert-derive_signature",
+      "kind": "check",
+      "input": "testdata/check/12-derive-convert/derive_signature.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
       "id": "testdata-check-12-derive-convert-fallible_in_total",
       "kind": "check",
       "input": "testdata/check/12-derive-convert/fallible_in_total.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
+      "id": "testdata-check-12-derive-convert-inline_spread",
+      "kind": "check",
+      "input": "testdata/check/12-derive-convert/inline_spread.goal",
       "expected": "",
       "mode": "file",
       "normalize": "none"
@@ -1145,16 +1249,24 @@
       "normalize": "none"
     },
     {
-      "id": "testdata-closure_result",
-      "kind": "transpile",
+      "id": "testdata-check-go-types-duplicate_func",
+      "kind": "check",
+      "input": "testdata/check/go-types/duplicate_func.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
+      "id": "testdata-closure_result-doctest",
+      "kind": "doctest",
       "input": "testdata/closure_result.goal",
       "expected": "testdata/closure_result.go.expected",
       "mode": "file",
       "normalize": "gofmt"
     },
     {
-      "id": "testdata-closure_result-doctest",
-      "kind": "doctest",
+      "id": "testdata-closure_result",
+      "kind": "transpile",
       "input": "testdata/closure_result.goal",
       "expected": "testdata/closure_result.go.expected",
       "mode": "file",
@@ -1177,16 +1289,16 @@
       "normalize": "gofmt"
     },
     {
-      "id": "testdata-derive_exact_case-doctest",
-      "kind": "doctest",
+      "id": "testdata-derive_exact_case",
+      "kind": "transpile",
       "input": "testdata/derive_exact_case.goal",
       "expected": "testdata/derive_exact_case.go.expected",
       "mode": "file",
       "normalize": "gofmt"
     },
     {
-      "id": "testdata-derive_exact_case",
-      "kind": "transpile",
+      "id": "testdata-derive_exact_case-doctest",
+      "kind": "doctest",
       "input": "testdata/derive_exact_case.goal",
       "expected": "testdata/derive_exact_case.go.expected",
       "mode": "file",
@@ -1313,16 +1425,16 @@
       "normalize": "gofmt"
     },
     {
-      "id": "testdata-option_some_copy",
-      "kind": "transpile",
+      "id": "testdata-option_some_copy-doctest",
+      "kind": "doctest",
       "input": "testdata/option_some_copy.goal",
       "expected": "testdata/option_some_copy.go.expected",
       "mode": "file",
       "normalize": "gofmt"
     },
     {
-      "id": "testdata-option_some_copy-doctest",
-      "kind": "doctest",
+      "id": "testdata-option_some_copy",
+      "kind": "transpile",
       "input": "testdata/option_some_copy.goal",
       "expected": "testdata/option_some_copy.go.expected",
       "mode": "file",

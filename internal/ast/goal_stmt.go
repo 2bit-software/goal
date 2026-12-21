@@ -70,4 +70,5 @@ type Doctest struct {
 	Input    string
 	Expected []string
 	Line     int
+	Pos      token.Pos
 }

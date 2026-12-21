@@ -1,0 +1,120 @@
+package sema
+
+// This file checks `///` doctests (feature 11). The backend renders each doctest into a
+// goal test function of the `_test.go` sidecar — `got := <input>`, then the expected
+// value as `want := <expected>`, or as an argument of the Option comparison — and
+// lowers that function like any other, so a doctest the rendered test cannot hold
+// fails the whole file's lowering. This check renders each doctest the same way and
+// reports, at its `>>>` line, one that does not parse, or that holds a construct the
+// test function cannot lower.
+
+import (
+	"fmt"
+	"strings"
+
+	"goal/internal/ast"
+	"goal/internal/lexer"
+	"goal/internal/parser"
+	"goal/internal/token"
+)
+
+// CheckDoctests reports each doctest whose rendered test does not parse, and in one
+// that does, each `?` (the test function returns nothing, so it has no failure to
+// propagate) and each construct the sidecar's lowering refuses.
+func CheckDoctests(file *ast.File, info *Info) []Diagnostic {
+	var diags []Diagnostic
+	if file == nil || file.Name == nil {
+		return diags
+	}
+	for _, d := range file.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok || fd.Name == nil || fd.Doc == nil {
+			continue
+		}
+		for _, dt := range fd.Doc.Doctests {
+			diags = append(diags, checkDoctest(file.Name.Name, fd.Name.Name, dt, info)...)
+		}
+	}
+	return diags
+}
+
+// checkDoctest checks one doctest of function fn in package pkg. A doctest without an
+// input or an expected value renders no test, so it is not checked.
+func checkDoctest(pkg, fn string, dt *ast.Doctest, info *Info) []Diagnostic {
+	expr := strings.TrimSpace(dt.Input)
+	want := strings.TrimSpace(strings.Join(dt.Expected, "\n"))
+	if expr == "" || want == "" {
+		return nil
+	}
+	test, ok := parseDoctest(renderDoctest(pkg, fn, expr, want))
+	if !ok {
+		what := fmt.Sprintf("its expected value `%s`", want)
+		if _, inputOK := parseDoctest(renderDoctest(pkg, fn, expr, "0")); !inputOK {
+			what = fmt.Sprintf("its `>>>` expression `%s`", expr)
+		}
+		return []Diagnostic{doctestDiag(dt.Pos, fmt.Sprintf("doctest of `%s` does not parse: %s is not a goal expression", fn, what))}
+	}
+	var diags []Diagnostic
+	for _, scope := range questionScopes(test) {
+		if !scope.lit && len(scope.sites) > 0 {
+			diags = append(diags, doctestDiag(dt.Pos, fmt.Sprintf("doctest of `%s` uses `?`, but the test it runs in returns nothing, so there is no failure to propagate; doctest the value a `match` or a plain-returning helper gives", fn)))
+			break
+		}
+	}
+	for _, d := range doctestConstructDiags(test, info) {
+		d.Pos = dt.Pos
+		d.Message = "doctest of `" + fn + "`: " + d.Message
+		diags = append(diags, d)
+	}
+	return diags
+}
+
+// doctestConstructDiags runs, over a rendered doctest test, the checks of constructs
+// the sidecar's lowering refuses: a wrong-arity builtin constructor, a variant of an
+// enum not in view, a `match` that cannot lower, an inline `...derive`, and a
+// `...defaults` it cannot fill.
+func doctestConstructDiags(test *ast.File, info *Info) []Diagnostic {
+	var diags []Diagnostic
+	diags = append(diags, CheckConstructorArity(test, info)...)
+	diags = append(diags, CheckVariantEnumResolved(test, info)...)
+	diags = append(diags, CheckMatchShape(test, info)...)
+	diags = append(diags, CheckDeriveSpread(test, info)...)
+	diags = append(diags, CheckUnsafeDefaults(test, info)...)
+	return diags
+}
+
+// parseDoctest parses a rendered doctest test, reporting false when it does not lex or
+// parse cleanly: a malformed literal lexes to a token stream the parser accepts, but the
+// lowered sidecar holds it verbatim and does not compile.
+func parseDoctest(src string) (*ast.File, bool) {
+	if _, lexErrs := lexer.Scan(src); len(lexErrs) > 0 {
+		return nil, false
+	}
+	test, err := parser.ParseFile(src)
+	return test, err == nil
+}
+
+// renderDoctest renders a doctest of fn as the backend's sidecar does (writeDoctest), so
+// it parses exactly when the sidecar would.
+func renderDoctest(pkg, fn, expr, want string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "package %s\n\nimport \"testing\"\n", pkg)
+	fmt.Fprintf(&b, "\nfunc TestDoctest_%s_1(t *testing.T) {\n", fn)
+	fmt.Fprintf(&b, "\tgot := %s\n", expr)
+	if want == "Option.None" || strings.HasPrefix(want, "Option.Some") {
+		fmt.Fprintf(&b, "\tif !goalOptionEq(got, %s) {\n", want)
+		fmt.Fprintf(&b, "\t\tt.Errorf(\"doctest %s: got %%v, want %%v\", got, %s)\n", fn, want)
+		fmt.Fprintf(&b, "\t}\n}\n")
+		return b.String()
+	}
+	fmt.Fprintf(&b, "\twant := %s\n", want)
+	fmt.Fprintf(&b, "\tif got != want {\n")
+	fmt.Fprintf(&b, "\t\tt.Errorf(\"doctest %s: got %%v, want %%v\", got, want)\n", fn)
+	fmt.Fprintf(&b, "\t}\n}\n")
+	return b.String()
+}
+
+// doctestDiag builds an [invalid-doctest] Error located at a doctest's `>>>` line.
+func doctestDiag(pos token.Pos, msg string) Diagnostic {
+	return Diagnostic{Pos: pos, Severity: Severity.Error, Feature: "11-doctests", Code: "invalid-doctest", Message: msg}
+}

@@ -1,0 +1,48 @@
+package conv
+
+type Source struct {
+	Name string
+	Note string
+}
+
+type Target struct {
+	Name string
+	Note string
+}
+
+type Other struct {
+	Name string
+}
+
+// extraStatement computes before returning: the lowering would drop the statement.
+derive func extraStatement(s Source) Target {
+	n := s.Name // want "a `derive func` body is a single `return T{…, ...derive(src)}`"
+	return Target{Name: n, ...derive(s)}
+}
+
+// wrongLiteral returns a literal of another type than the target.
+derive func wrongLiteral(s Source) Target {
+	return Other{...derive(s)} // want "returns `Target`, but its literal is a `Other`"
+}
+
+// wrongSource fills from a name that is not the source parameter.
+derive func wrongSource(s Source) Target {
+	return Target{
+		Name: s.Name,
+		...derive(other), // want "fills the remaining fields with `...derive(s)`"
+	}
+}
+
+// fallibleTuple returns the fallible tuple form, which the lowering does not read.
+derive func fallibleTuple(s Source) (Target, error) {
+	return Target{...derive(s)}, nil // want "a `derive func` body is a single `return T{…, ...derive(src)}`"
+}
+
+// overridesOnly is clean: a derive body's spread is implicit, so a literal that
+// overrides every field needs none.
+derive func overridesOnly(s Source) Target {
+	return Target{
+		Name: s.Name,
+		Note: _,
+	}
+}

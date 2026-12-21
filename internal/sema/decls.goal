@@ -1,0 +1,42 @@
+package sema
+
+// This file holds declaration-level checks the lowering depends on before go/types sees
+// the generated Go: the backend reads a function's facts (its closed-E Result type, its
+// `?` arity) from tables keyed by function name, so two functions sharing a name would
+// lower each against the other's signature.
+
+import (
+	"fmt"
+
+	"goal/internal/ast"
+)
+
+// CheckDuplicateFuncs reports a package-level function (plain, `from` or `derive`)
+// declared under a name an earlier function of the file already took. Go rejects the
+// redeclaration too, but only after lowering, which reads each function's signature by
+// name and so mis-lowers the pair first. `init` and `_` may repeat, as in Go; a method
+// belongs to its receiver and is not compared.
+func CheckDuplicateFuncs(file *ast.File, info *Info) []Diagnostic {
+	var diags []Diagnostic
+	if file == nil {
+		return diags
+	}
+	seen := map[string]bool{}
+	for _, d := range file.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok || fd.Recv != nil || fd.Name == nil {
+			continue
+		}
+		name := fd.Name.Name
+		if name == "init" || name == "_" {
+			continue
+		}
+		if seen[name] {
+			diags = append(diags, Diagnostic{Pos: fd.Name.Pos(), Severity: Severity.Error, Feature: "go-types",
+				Code:    "duplicate-func",
+				Message: fmt.Sprintf("function `%s` is declared more than once in this file; give each function its own name", name)})
+		}
+		seen[name] = true
+	}
+	return diags
+}

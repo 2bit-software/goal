@@ -1,0 +1,38 @@
+package qprop
+
+// provide returns a `Result`, so `?` on it propagates a failure.
+func provide() Result[int, error] {
+	return Result.Ok(1)
+}
+
+// litInResult uses `?` in a function literal that returns nothing. The literal
+// lowers against its own signature, not the enclosing Result-returning one, so the
+// `?` has no failure channel.
+func litInResult() Result[int, error] {
+	run := func() {
+		provide()? // want "this function literal returns no value"
+	}
+	run()
+	return Result.Ok(1)
+}
+
+// litNativeTrailing uses `?` in a literal returning `(int, error)`: a literal has no
+// native trailing-error form (only a declared function does), so it needs a Result.
+func litNativeTrailing() (int, error) {
+	get := func() (int, error) {
+		x := provide()? // want "this function literal returns `(int, error)`"
+		return x, nil
+	}
+	return get()
+}
+
+// litCarries is clean: the literal returns a Result, so its `?` propagates through
+// the literal even though the enclosing function returns a plain int.
+func litCarries() int {
+	get := func() Result[int, error] {
+		x := provide()?
+		return Result.Ok(x)
+	}
+	_ = get
+	return 0
+}
