@@ -15,10 +15,14 @@ package typecheck
 import (
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"os"
+	"path/filepath"
+	"strings"
 
 	goalast "goal/internal/ast"
 	"goal/internal/backend"
@@ -53,14 +57,25 @@ type Package struct {
 	// index. The implements check walks these to locate `implements` clauses off the
 	// parse tree rather than re-lexing the source.
 	goalFiles []*goalast.File
+	// imports is the run's goal-aware importer: it holds the sema.Info of each goal
+	// sibling the package imports, for checks that judge a type declared there.
+	imports *goalImporter
 }
 
-// Importers is one check run's go/types resolution cache: a FileSet and the source
-// importer bound to it. The source importer type-checks each imported package from its
-// committed generated .go and caches the result on the importer instance, so sharing one
-// Importers across every package's Load type-checks each sibling once for the whole run
-// rather than once per importing package — recovering the ~2x cost of a fresh importer
-// per Load on a bulk `goal check`.
+// importedSema returns the sema.Info of the goal package at import path, or nil when
+// it was not loaded from goal source.
+func (p *Package) importedSema(path string) *sema.Info {
+	if p.imports == nil {
+		return nil
+	}
+	return p.imports.semas[path]
+}
+
+// Importers is one check run's go/types resolution cache: a FileSet and the
+// goal-aware importer bound to it (goalImporter). It type-checks each imported package
+// once and caches the result, so sharing one Importers across every package's Load
+// type-checks each sibling once for the whole run rather than once per importing
+// package — recovering the ~2x cost of a fresh importer per Load on a bulk `goal check`.
 //
 // Fset is shared with the importer deliberately: an imported object's position must
 // resolve in the same coordinates the checked package's own files use, since the depth
@@ -69,15 +84,152 @@ type Package struct {
 type Importers struct {
 	Fset *token.FileSet
 	Imp  types.Importer
+	goal *goalImporter
 }
 
-// NewImporters builds a fresh per-run cache: a new FileSet and a source importer bound to
-// it. A caller that checks many packages in one run builds this once and reuses it; a
-// single-package caller (the LSP) lets Load build one per call, keeping that pass
+// NewImporters builds a fresh per-run cache: a new FileSet and a goal-aware importer
+// bound to it. A caller that checks many packages in one run builds this once and reuses
+// it; a single-package caller (the LSP) lets Load build one per call, keeping that pass
 // isolated.
 func NewImporters() *Importers {
 	fset := token.NewFileSet()
-	return &Importers{Fset: fset, Imp: importer.ForCompiler(fset, "source", nil)}
+	g := &goalImporter{
+		fset:    fset,
+		src:     importer.ForCompiler(fset, "source", nil),
+		modRoot: "",
+		modPath: "",
+		pkgs:    map[string]*types.Package{},
+		semas:   map[string]*sema.Info{},
+		loading: map[string]bool{},
+	}
+	return &Importers{Fset: fset, Imp: g, goal: g}
+}
+
+// goalImporter is the depth stage's types.ImporterFrom. A module-local import whose
+// directory holds .goal source is type-checked from its transpiled Go, with its files
+// parsed under their absolute names so their //line positions name its .goal files:
+// a goal sibling with no generated Go beside it still resolves, and a stale generated
+// .go never wins over the source. Its sema.Info is kept per import path for the checks
+// that judge its types (nozero's goal field types). Every other import goes to the
+// stdlib source importer, whose `go list` runs in the module root (bindModule), so the
+// result does not depend on the process's working directory.
+type goalImporter struct {
+	fset    *token.FileSet
+	src     types.Importer
+	modRoot string // absolute root of the module being checked, "" when unknown
+	modPath string // its module path
+	pkgs    map[string]*types.Package
+	semas   map[string]*sema.Info
+	loading map[string]bool // import paths being type-checked, to refuse a cycle
+}
+
+// bindModule points the importer at the module enclosing dir. It pins the stdlib
+// source importer's `go list` to the module root: go/build runs `go list` in
+// build.Default.Dir, which is empty — the process's working directory — by default, so
+// a check run from anywhere but the module root resolved imports in the wrong module or
+// none (docs/checker-hardening.md §7.2). build.Default is process-global, which suits
+// the CLI; the LSP binds the module of each package it checks.
+func (g *goalImporter) bindModule(dir string) {
+	root, path, ok := project.FindModule(dir)
+	if !ok {
+		return
+	}
+	g.modRoot, g.modPath = root, path
+	build.Default.Dir = root
+}
+
+// Import implements types.Importer.
+func (g *goalImporter) Import(path string) (*types.Package, error) {
+	return g.ImportFrom(path, "", 0)
+}
+
+// ImportFrom implements types.ImporterFrom.
+func (g *goalImporter) ImportFrom(path, dir string, mode types.ImportMode) (*types.Package, error) {
+	if p, ok := g.pkgs[path]; ok {
+		return p, nil
+	}
+	if gdir, ok := g.goalDir(path); ok {
+		if p, err := g.importGoal(path, gdir); err == nil {
+			return p, nil
+		} else if !hasGoFiles(gdir) {
+			return nil, err
+		}
+		// The sibling does not transpile; fall back to its committed Go.
+	}
+	if from, ok := g.src.(types.ImporterFrom); ok {
+		return from.ImportFrom(path, dir, mode)
+	}
+	return g.src.Import(path)
+}
+
+// goalDir returns the directory of a module-local import path when it holds .goal
+// source.
+func (g *goalImporter) goalDir(path string) (string, bool) {
+	if g.modPath == "" || (path != g.modPath && !strings.HasPrefix(path, g.modPath+"/")) {
+		return "", false
+	}
+	dir := filepath.Join(g.modRoot, filepath.FromSlash(strings.TrimPrefix(strings.TrimPrefix(path, g.modPath), "/")))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", false
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), project.Ext) {
+			return dir, true
+		}
+	}
+	return "", false
+}
+
+// hasGoFiles reports whether dir holds a non-test .go file, a committed form of the
+// package the source importer can read.
+func hasGoFiles(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".go") && !strings.HasSuffix(e.Name(), "_test.go") {
+			return true
+		}
+	}
+	return false
+}
+
+// importGoal transpiles the goal package in dir and type-checks the result as import
+// path, caching the package and its sema.Info. Its own type errors are not reported
+// here: they are the sibling's, reported when it is checked itself.
+func (g *goalImporter) importGoal(path, dir string) (*types.Package, error) {
+	if g.loading[path] {
+		return nil, fmt.Errorf("import cycle through %s", path)
+	}
+	g.loading[path] = true
+	defer delete(g.loading, path)
+	pkg, err := project.ReadDir(dir)
+	if err != nil || pkg == nil {
+		return nil, fmt.Errorf("read %s: %v", dir, err)
+	}
+	a, err := backend.AnalyzePackage(pkg)
+	if err != nil {
+		return nil, fmt.Errorf("transpile %s: %w", path, err)
+	}
+	out, err := backend.EmitAnalyzed(pkg, a)
+	if err != nil {
+		return nil, fmt.Errorf("transpile %s: %w", path, err)
+	}
+	var files []*ast.File
+	for _, gf := range out.Files {
+		f, perr := parser.ParseFile(g.fset, filepath.Join(dir, gf.Name), gf.Go, parser.SkipObjectResolution)
+		if perr != nil {
+			return nil, fmt.Errorf("parse generated %s: %w", gf.Name, perr)
+		}
+		files = append(files, f)
+	}
+	conf := types.Config{Importer: g, Error: func(error) {}}
+	tp, _ := conf.Check(path, g.fset, files, nil)
+	g.pkgs[path] = tp
+	g.semas[path] = a.Info()
+	return tp, nil
 }
 
 // Load transpiles a goal package, parses the lowered Go, and type-checks it with
@@ -114,11 +266,12 @@ func Load(pkg *project.Package, shared *Importers) Result[*Package, error] {
 	}
 	semaInfo := sema.ResolvePackage(goalFiles)
 
-	// Reuse the run-wide FileSet-bound source importer (shared != nil) so each dependency
-	// is type-checked once; a single-package caller (shared == nil) gets a fresh one.
+	// Reuse the run-wide FileSet-bound importer (shared != nil) so each dependency is
+	// type-checked once; a single-package caller (shared == nil) gets a fresh one.
 	if shared == nil {
 		shared = NewImporters()
 	}
+	shared.goal.bindModule(pkg.Dir)
 	fset := shared.Fset
 	var files []*ast.File
 	for _, gf := range out.Files {
@@ -146,7 +299,7 @@ func Load(pkg *project.Package, shared *Importers) Result[*Package, error] {
 	// Check returns a usable (possibly incomplete) package even when Error fires.
 	typesPkg, _ := conf.Check(pkg.Name, fset, files, info)
 	p := &Package{Fset: fset, Info: info, Files: files, Sema: semaInfo, Src: pkg,
-		goalFiles: goalFiles, Types: typesPkg, Errors: typeErrs}
+		goalFiles: goalFiles, Types: typesPkg, Errors: typeErrs, imports: shared.goal}
 	return Result.Ok(p)
 }
 

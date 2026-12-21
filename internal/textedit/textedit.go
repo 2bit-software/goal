@@ -25,9 +25,7 @@ func Splice(src string, lo, hi int, reps []Replacement) (out string, dropped []R
 		/*line textedit.goal:34*/ return reps[a].End < reps[b].End
 	})
 	/*line textedit.goal:36*/ var b strings.Builder
-
-	/*line textedit.goal:37*/
-	prev := lo
+	/*line textedit.goal:37*/ prev := lo
 	/*line textedit.goal:38*/ for _, r := range reps {
 		/*line textedit.goal:39*/ if r.Start < prev {
 			/*line textedit.goal:40*/ dropped = append(dropped, r)

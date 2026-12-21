@@ -21,7 +21,7 @@ func (p *parser) parseCallArg() ast.Expr {
 
 //line goal_construct.goal:38
 func (p *parser) makeVariantLit(fun ast.Expr, lparen token.Pos, args []ast.Expr, rparen token.Pos) *ast.VariantLit {
-	/*line goal_construct.goal:39*/ vl := &ast.VariantLit{Lparen: lparen, Args: args, Rparen: rparen}
+	/*line goal_construct.goal:39*/ vl := &ast.VariantLit{Enum: nil, Variant: nil, Lparen: lparen, Args: args, Rparen: rparen}
 	/*line goal_construct.goal:40*/ switch v := fun.(type) {
 	case *ast.SelectorExpr:
 		{

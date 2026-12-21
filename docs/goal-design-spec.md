@@ -812,7 +812,8 @@ Three cross-cutting strategies govern the whole transpiler:
    interface and the output looks like nothing any Go dev wrote. Highest-leverage lowering.
 2. **The sum-type encoding is the universal fallback.** Domain enums, closed-`E` `Result`,
    `Option[valuetype]`, and any `Result`/`Option` used as a stored *value* all use the
-   sealed-interface-plus-variant-structs encoding. One encoding, reused.
+   sealed-interface-plus-variant-structs encoding. One encoding, reused. A domain enum wraps
+   that interface in a box struct (§8.1), so it can carry methods and codecs.
 3. **Erasure + defensive panic** for all proven invariants (exhaustiveness now; static
    asserts/contracts later).
 
@@ -820,34 +821,66 @@ Hygiene: all generated temporaries use an unlikely-to-collide prefix (e.g. `__go
 
 ### 8.1 Closed sum types (real enums)
 
-Encoding: **sealed interface + one struct per variant.** The unexported marker method keeps the
-set closed *in the generated Go too*, mirroring the Go+ guarantee.
+Encoding: **a box struct holding a sealed variant interface, plus one struct per variant.**
+The unexported marker method keeps the set closed *in the generated Go too*, mirroring the
+Go+ guarantee.
 
 ```goplus
 enum Status { Pending; Active(since Time); Cancelled(reason string, at Time) }
 s := Status.Active(since: now())
 ```
 ```go
-type Status interface{ isStatus() }
+type Status struct{ Variant interface{ isStatus() } }
 
 type Status_Pending struct{}
-type Status_Active struct{ Since time.Time }
-type Status_Cancelled struct{ Reason string; At time.Time }
+type Status_Active struct {
+	Since time.Time `json:"since" yaml:"since"`
+}
+type Status_Cancelled struct {
+	Reason string    `json:"reason" yaml:"reason"`
+	At     time.Time `json:"at" yaml:"at"`
+}
 
 func (Status_Pending) isStatus()   {}
 func (Status_Active) isStatus()    {}
 func (Status_Cancelled) isStatus() {}
 
-s := Status(Status_Active{Since: now()})
+s := Status{Variant: Status_Active{Since: now()}}
 ```
 
 Notes:
 - Unexported `isStatus()` is what makes the encoding genuinely closed in Go — no other package
   can add a variant. Keep it even though the checker already proved closedness; it keeps the
   output honest against hand-edits or separate packages.
+- **Why a box.** Go forbids methods on an interface type, so a bare variant interface could
+  carry neither the enum's own methods nor codecs, and `encoding/json` cannot decode into an
+  interface field. The box is a struct: the enum's methods are ordinary methods on it, and
+  the backend generates its codecs (below). `Variant` is exported so another package can
+  construct (`pkg.Status{Variant: pkg.Status_Pending{}}`) and match it.
 - Per-variant structs (not one all-fields-nullable struct) — each carries exactly its payload.
+  A payload field is exported for Go and tagged with its goal name.
 - Data-less variants (`Pending`) → empty structs; may intern a shared value later (optimization).
-- Both Go+ closedness forms (single-block, sealed-interface) target this **same** Go encoding.
+- The zero box (`Variant == nil`) is no variant at all; the no-zero-value rule (§5) keeps it
+  out of goal code.
+- In an `if`/`for`/`switch` header a construction is parenthesized, as Go requires of a
+  composite literal there.
+
+**Codecs.** Every enum survives `encoding/json` and YAML (`gopkg.in/yaml.v2`/`v3`) in both
+directions, with no dependency:
+- A unit-only enum gets `MarshalText`/`UnmarshalText`: it encodes as its variant name
+  (`"Pending"`), so it is a plain string and can key a JSON map.
+- An enum with a payload variant is **externally tagged**: a unit variant is its bare name, a
+  payload variant a one-key object, `{"Active":{"since":"…"}}`. It gets
+  `MarshalJSON`/`UnmarshalJSON`, plus `MarshalYAML() (any, error)` and the yaml.v2-style
+  `UnmarshalYAML(func(any) error) error`, which yaml.v3 also honours.
+- Encoding a zero enum, and decoding an unknown variant name or a malformed object, are
+  errors. A JSON `null` leaves the enum unset, as `encoding/json` does for every type.
+- The codec method names and `Variant` are reserved: an enum method may not take one
+  (`[enum-reserved-method]`). The variant name is therefore the fixed wire format — an
+  override of the Marshal half alone (the Unmarshal half needs a pointer receiver, which an
+  enum may not have) would encode a form the generated decoder cannot read.
+- In package mode the codecs live in one generated file per package, `goal_enums.go`; a
+  single-file transpile appends them to the file.
 
 ### 8.2 `match` (type switch + erased exhaustiveness)
 
@@ -859,7 +892,7 @@ match s {
 }
 ```
 ```go
-switch v := s.(type) {
+switch v := s.Variant.(type) {
 case Status_Pending:
 	startOnboarding()
 case Status_Active:
@@ -867,14 +900,16 @@ case Status_Active:
 case Status_Cancelled:
 	log(v.Reason, v.At)
 default:
-	// Erased exhaustiveness check; proven unreachable. Loud failure, not silent fall-through.
-	panic("unreachable: non-exhaustive Status (compiler invariant violated)")
+	// Erased exhaustiveness check: every variant is handled, so only a Status holding no
+	// variant (a zero value, from a `var`, a decode or Go code) reaches here. Loud failure,
+	// located at the match by a /*line*/ directive in package mode.
+	panic("goal: a Status with no variant (a zero value) reached the match at status.goal:12")
 }
 ```
 
 Explicit `_` rest-arm → a **real** default (distinct from the panic default above):
 ```go
-switch v := s.(type) {
+switch v := s.Variant.(type) {
 case Status_Active:
 	render(v.Since)
 default:

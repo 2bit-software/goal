@@ -1,0 +1,169 @@
+package typecheck
+
+import (
+	"fmt"
+	"go/ast"
+	"go/token"
+	"go/types"
+	"strings"
+
+	"goal/internal/sema"
+)
+
+// CheckNilMapWrite is R4 of docs/checker-hardening.md gap 6 ([nil-map-write]): a write
+// `x.m[k] = v` (or `op=`, `++`, `--`) to an unexported map field that no code in the
+// package ever sets — no literal gives it a non-nil value, no assignment stores one, and
+// its address is never taken — must panic, since the map is always nil. Only unexported
+// fields are judged: a decoder or another package can fill an exported one without a
+// store this package can see. A lazily initialized map (`if s.m == nil { s.m = … }`) has
+// a store, so it is never reported.
+func CheckNilMapWrite(p *Package) []Diagnostic {
+	var diags []Diagnostic
+	if p.Types == nil || p.Info == nil {
+		return diags
+	}
+	stores := map[*types.Var]bool{}
+	writes := map[*types.Var][]ast.Expr{}
+	for _, f := range p.Files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.CompositeLit:
+				recordLiteralStores(p, x, stores)
+			case *ast.AssignStmt:
+				recordAssign(p, x, stores, writes)
+			case *ast.IncDecStmt:
+				recordWrite(p, x.X, writes)
+			case *ast.UnaryExpr:
+				if x.Op == token.AND {
+					if v := mapField(p, x.X); v != nil {
+						stores[v] = true
+					}
+				}
+			}
+			return true
+		})
+	}
+	for v, ws := range writes {
+		if stores[v] {
+			continue
+		}
+		for _, w := range ws {
+			pos := p.GoalPos(w)
+			if !strings.HasSuffix(pos.Filename, ".goal") {
+				continue
+			}
+			diags = append(diags, Diagnostic{
+				Pos:      pos,
+				Severity: sema.Severity.Error,
+				Feature:  "08-no-zero-value",
+				Code:     "nil-map-write",
+				Message: fmt.Sprintf("write to map field `%s`, which no code in this package ever sets: it is always nil, so this write panics — give it a map where the struct is built, or create it before the first write",
+					v.Name()),
+			})
+		}
+	}
+	return diags
+}
+
+// mapField returns the unexported map field of this package's goal source that x
+// selects (`s.m`), or nil.
+func mapField(p *Package, x ast.Expr) *types.Var {
+	sel, ok := ast.Unparen(x).(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	return judgedMapField(p, p.Info.Uses[sel.Sel])
+}
+
+// judgedMapField returns obj as a field R4 judges: an unexported field of map type,
+// declared in this package's goal source. Otherwise nil.
+func judgedMapField(p *Package, obj types.Object) *types.Var {
+	v, ok := obj.(*types.Var)
+	if !ok {
+		return nil
+	}
+	// A field of a generic struct's instance is its own object; key it by the
+	// declared field, so every instantiation's stores and writes meet.
+	v = v.Origin()
+	if !v.IsField() || v.Exported() || v.Pkg() != p.Types {
+		return nil
+	}
+	if _, ok := v.Type().Underlying().(*types.Map); !ok {
+		return nil
+	}
+	if !strings.HasSuffix(p.Fset.Position(v.Pos()).Filename, ".goal") {
+		return nil
+	}
+	return v
+}
+
+// recordLiteralStores records each judged field a struct literal sets to a non-nil
+// value, by key or by position.
+func recordLiteralStores(p *Package, cl *ast.CompositeLit, stores map[*types.Var]bool) {
+	st := literalStruct(p, cl)
+	for i, elt := range cl.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			if st != nil && i < st.NumFields() && !isNil(elt) {
+				if v := judgedMapField(p, st.Field(i)); v != nil {
+					stores[v] = true
+				}
+			}
+			continue
+		}
+		if isNil(kv.Value) {
+			continue
+		}
+		key, ok := kv.Key.(*ast.Ident)
+		if !ok {
+			continue
+		}
+		if v := judgedMapField(p, p.Info.Uses[key]); v != nil {
+			stores[v] = true
+		}
+	}
+}
+
+// literalStruct returns the struct type a composite literal builds, or nil.
+func literalStruct(p *Package, cl *ast.CompositeLit) *types.Struct {
+	t := p.Info.Types[cl].Type
+	if t == nil {
+		return nil
+	}
+	if ptr, ok := t.Underlying().(*types.Pointer); ok {
+		t = ptr.Elem()
+	}
+	st, _ := t.Underlying().(*types.Struct)
+	return st
+}
+
+// recordAssign records the stores (`s.m = v`, v not nil) and writes (`s.m[k] = v`) of an
+// assignment. In a multi-value assignment from one call each field target is a store.
+func recordAssign(p *Package, a *ast.AssignStmt, stores map[*types.Var]bool, writes map[*types.Var][]ast.Expr) {
+	for i, l := range a.Lhs {
+		if v := mapField(p, l); v != nil {
+			if len(a.Rhs) != len(a.Lhs) || !isNil(a.Rhs[i]) {
+				stores[v] = true
+			}
+			continue
+		}
+		recordWrite(p, l, writes)
+	}
+}
+
+// recordWrite records x when it indexes a judged map field (`s.m[k]`).
+func recordWrite(p *Package, x ast.Expr, writes map[*types.Var][]ast.Expr) {
+	ix, ok := ast.Unparen(x).(*ast.IndexExpr)
+	if !ok {
+		return
+	}
+	if v := mapField(p, ix.X); v != nil {
+		writes[v] = append(writes[v], ix)
+	}
+}
+
+// isNil reports whether x is the identifier nil.
+func isNil(x ast.Expr) bool {
+	id, ok := ast.Unparen(x).(*ast.Ident)
+	return ok && id.Name == "nil"
+}

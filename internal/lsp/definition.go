@@ -14,9 +14,7 @@ import (
 //line definition.goal:16
 func (s *Server) definition(raw json.RawMessage) *Location {
 	/*line definition.goal:17*/ var p DefinitionParams
-
-	/*line definition.goal:18*/
-	if !s.decode(raw, &p, "definition") {
+	/*line definition.goal:18*/ if !s.decode(raw, &p, "definition") {
 		/*line definition.goal:19*/ return nil
 	}
 	/*line definition.goal:21*/ text, _, ok := s.buffer(p.TextDocument.URI)

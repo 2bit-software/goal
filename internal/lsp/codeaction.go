@@ -22,9 +22,7 @@ const quickfixKind = "quickfix"
 func (s *Server) codeActions(raw json.RawMessage) []CodeAction {
 	/*line codeaction.goal:27*/ none := []CodeAction{}
 	/*line codeaction.goal:28*/ var p CodeActionParams
-
-	/*line codeaction.goal:29*/
-	if !s.decode(raw, &p, "codeAction") {
+	/*line codeaction.goal:29*/ if !s.decode(raw, &p, "codeAction") {
 		/*line codeaction.goal:30*/ return none
 	}
 	/*line codeaction.goal:32*/ text, version, ok := s.buffer(p.TextDocument.URI)
@@ -59,9 +57,7 @@ func (s *Server) quickfixActions(p CodeActionParams, text string, version int) [
 	}
 	/*line codeaction.goal:83*/ tokEnd := tokenEnds(text)
 	/*line codeaction.goal:84*/ var actions []CodeAction
-
-	/*line codeaction.goal:85*/
-	for _, d := range diags {
+	/*line codeaction.goal:85*/ for _, d := range diags {
 		/*line codeaction.goal:86*/ if o1 := d.Fix; o1 != nil {
 			f := *o1
 			/*line codeaction.goal:91*/ if !rangesOverlap(toLSP(text, tokEnd, d).Range, p.Range) {

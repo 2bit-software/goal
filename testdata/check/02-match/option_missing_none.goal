@@ -1,0 +1,12 @@
+package app
+
+// An Option has exactly two variants. A match that handles Some but neither None nor a
+// `_` rest-arm is non-exhaustive, exactly as an enum match missing a variant is.
+
+func get(o Option[int]) int {
+	n := 0
+	match o { // want "missing variant `Option.None`"
+		Option.Some(v) => { n = v }
+	}
+	return n
+}

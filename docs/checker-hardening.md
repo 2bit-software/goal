@@ -1,6 +1,8 @@
 # Design: hardening the goal checker — seven gaps found in morse-code
 
-Status: **proposal / for sign-off**. Date: 2026-12-20. Audited at `main` @ `2e31a69`.
+Status: **implemented** — see §13 for what landed, where it departs from this proposal, and
+the audit corrections folded into the text below. Date: 2026-12-20. Audited at `main` @
+`2e31a69`.
 
 This document audits seven checker and transpiler gaps that surfaced while making
 morse-code (an orchestrator written in goal) `goal check`-clean, and proposes how to
@@ -110,7 +112,7 @@ Four shared fixes carry most of the work (§10):
 | Stage | Entry point | What it reads | Run by |
 |---|---|---|---|
 | syntax | `packageSyntaxDiags` (`cmd/goal/main.go:1433`) | parse errors | `goal check`, `goal build` |
-| sema | `sema.AnalyzePackageInDir` (`internal/sema/package.goal:35`) → `sema.Check` (`internal/sema/check.goal:73`) | the goal AST, plus name-keyed facts merged across the package (`ResolvePackage`, `internal/sema/resolve.goal:27`) and enriched from imports (`EnrichForeign`, `internal/sema/foreign.goal:60`) | `goal check`, the LSP, `goalc`; **not** `goal build/run/test` |
+| sema | `sema.AnalyzePackageInDir` (`internal/sema/package.goal:35`) → `sema.Check` (`internal/sema/check.goal:73`) | the goal AST, plus name-keyed facts merged across the package (`ResolvePackage`, `internal/sema/resolve.goal:27`) and enriched from imports (`EnrichForeign`, `internal/sema/foreign.goal:60`) | `goal check`, the LSP, `goalc` (single-file `sema.Analyze`, `cmd/goalc/main.go:75`); **not** `goal build/run/test` |
 | backend | `backend.TranspilePackage` (`internal/backend/package.goal:37`) | the same facts; it runs `ResolvePackage` and `EnrichForeign` itself (`package.goal:47-48`) | every command |
 | depth | `typecheck.GoTypesChecker.Check` (`internal/typecheck/checker.goal:38`) | the lowered Go, in `go/types`, through a source importer (`internal/typecheck/typecheck.goal:78-81`) | `goal check`, the LSP |
 
@@ -315,7 +317,9 @@ The backend shares the blind spot (A.3). With `Reader` and `Index` in a sibling 
   at all.
 - **Backend mirror.** The backend builds the same per-file table:
   `e.typeDecls = e.buildTypeDecls(f)` (`internal/backend/emit.goal:214`; built at
-  `:1891-1919`). It feeds `ZeroSafety` and `zeroLit` (`internal/backend/lower.goal:419`)
+  `:1891-1919`). The shape matches, but the alias text is rendered differently: sema
+  uses `typeString` (`fields.goal:264`), the backend `e.exprText` (`emit.goal:1914`). A
+  single table must pick one renderer. It feeds `ZeroSafety` and `zeroLit` (`internal/backend/lower.goal:419`)
   inside `defaultEntries`.
 
 ### 4.3 Proposed change
@@ -397,7 +401,7 @@ probe3/matchp.Name(...)
 
 - **Build never runs sema.** `cmdBuild` runs the syntax pass, then `transpileAll`, then
   `go build` (`cmd/goal/main.go:1089-1124`). `cmdTest` (`:1133-1142`) and `cmdRun`
-  (`:1144`) do the same.
+  (`:1144`) skip even the syntax pass and go straight to `transpileAll`.
 - **Only sema knows.** `[non-exhaustive-match]` comes only from `sema.CheckExhaustive`
   (`internal/sema/check.goal:186-196` for enums, `:275` for sealed interfaces). That
   runs in `goal check`, the LSP, and `goalc`, which rejects on `HasErrors`
@@ -413,9 +417,9 @@ probe3/matchp.Name(...)
   `:3629-3634`).
 - **`Option`/`Result` are skipped in sema.** Sema skips them on purpose
   (`check.goal:156-161`); only the backend checks their arms, through `e.fail`
-  (`emit.goal:3679`, `:3707`, `:3742`). `cmdBuild` maps every transpile failure to
-  `internalErr`, exit 3 (`main.go:1115-1117`). `cmdRun` returns the same failure
-  untagged, exit 1 (`:1145-1148`).
+  (`emit.goal:3679`, `:3707`, `:3742`). `cmdBuild` and `cmdTest` map every transpile
+  failure to `internalErr`, exit 3 (`main.go:1115-1117`, `:1136-1138`). `cmdRun` returns
+  the same failure untagged, exit 1 (`:1145-1148`).
 - **`_` is not lowered for `Option`/`Result`.** `armByVariant`
   (`emit.goal:3777-3784`) matches only named variant patterns. A `_` arm therefore leaves
   `None` (or `Err`) unfound and reaches the same `e.fail`.
@@ -438,7 +442,8 @@ probe3/matchp.Name(...)
      The compiler has none of these today, so `task generate`, `verify-generated` and
      `bootstrap` are unaffected (all three run `goal build --emit ./internal`).
    - **Step 2.** Block on every sema Error, as the docs promise, with `--nocheck` as the
-     escape hatch (the spelling `goalc` and the docs already use). First fix the
+     escape hatch (`goalc` and the docs spell it `-nocheck`; Go-style flag parsing
+     accepts both). First fix the
      compiler's own four findings: `[unsafe-zero]` at `internal/backend/emit.goal:190`
      and `:1852` (twice), and `[discarded-trailing-error]` at
      `internal/sema/foreign.goal:256`.
@@ -458,8 +463,9 @@ probe3/matchp.Name(...)
    - Emit a `//line` directive for the match's own line before the panic.
    - Change the message to something like
      `goal: nil Kind reached match at matchp.goal:10 (enum value never set)`.
-   - Do the same for the sealed and `Result` defaults (`emit.goal:2988`, `:3633`,
-     `:3733`).
+   - Do the same for the sealed and `Result` match defaults (`emit.goal:3633`,
+     `:3733`), and for the default of the closed-E `?` lowering (`unwrapClosed`,
+     `:2988`), anchored at the `?` site, since that one is not a `match`.
 
 **Diagnostics.** `[non-exhaustive-match]`, Error. Update its catalog meaning
 (`internal/guide/catalog.goal:30`) to cover sealed interfaces, `Option` and `Result`.
@@ -555,9 +561,11 @@ Two "nothing was checked" cases print nothing a gate could catch:
   everything.
 - **Rejected alternative: fail on warnings by default.** That breaks every consumer that
   treats non-zero as failure, and some warnings have no in-package fix.
-  `[unresolved-dropped-field]` on an exported field fires twice in the compiler itself
-  (`internal/lsp/jsonrpc.goal:31`, `internal/sema/check.goal:55`), where the readers are
-  hand-written Go. goal has no comment-directive mechanism today (no `//goal:`
+  `[unresolved-dropped-field]` on an exported field fires twice in the compiler itself.
+  `Diagnostic.Fix` (`internal/sema/check.goal:55`) is read in another package, by goal
+  code (`internal/lsp/codeaction.goal:86`) and by hand-written Go (`cmd/goal/main.go:1302`).
+  `rpcResponse.Error` (`internal/lsp/jsonrpc.goal:31`) is read by nobody in goal: it is
+  serialized by `encoding/json` (`internal/lsp/server.goal:291-298`). goal has no comment-directive mechanism today (no `//goal:`
   directives exist), so an "acknowledge this warning" escape would be new language
   surface (§12, question 5).
 
@@ -586,8 +594,9 @@ and `cmd/goal/testdata/ai-features.golden` (`cmd/goal/ai_test.go:107-137`).
 ### 6.5 Compatibility and performance
 
 - **Opt-in**, so nothing breaks.
-- **morse-code** can drop its `: warning: ` grep at once. This checkout's
-  `goal check ./...`, run from its root, prints `ok` with no errors or warnings (41.9 s).
+- **morse-code** can drop its `: warning: ` grep at once. This checkout's toolchain, run
+  as `goal check ./...` from morse-code's root, prints `ok` with no errors or warnings
+  (41.9 s).
 - **The compiler** cannot adopt `--strict` until its own two warnings are resolved.
 - **Performance:** no cost.
 
@@ -938,6 +947,13 @@ lowers to `type kind struct{ v kindVariant }`, with the variant interface inside
   JSON and yaml.v3, including behind a pointer (the `Option` lowering), in slices and in
   maps. Marshalling a zero enum returns an error ("no variant (zero value)"), and an
   unknown variant name on decode is an error, not garbage.
+- **A.14 is single-package, and its shape does not work across packages.** Another
+  package cannot construct `kindB{v: …}`, because `v` is unexported, and a positional
+  `kindB{…}` is rejected for the same reason. The compiler constructs `sema.Severity` and
+  `sema.Mode` from other packages, so the box's field must be exported. A follow-up
+  prototype with `type Kind struct{ Variant interface{ isKind() } }`, built across two
+  packages, passed construction, `==`, match with a payload binding, map keys and
+  values, `*Kind`, and JSON, yaml.v3 and yaml.v2 round-trips.
 - **Payload wire format.** Externally tagged, with unit variants as bare strings:
   `{"s":{"Circle":{"r":2}},"s2":"Square"}`. This matches serde's default and keeps
   unit-only enums as plain strings. Variant structs get `json:"<goal name>"
@@ -949,9 +965,15 @@ lowers to `type kind struct{ v kindVariant }`, with the variant interface inside
   - foreign-enum reconstruction (`markerEnumName` and `reconstructForeignEnums`,
     `foreign.goal:271-322`);
   - the typed stage's interface fallback (`nozero.goal:174-181`);
-  - at least 8 hand-written Go sites that type-assert or construct variants (a regex
+  - 11 hand-written Go sites in 5 files that type-assert or construct variants (a regex
     count): `cmd/goal/main.go` (4), `cmd/goalc/main.go` (2),
-    `internal/corpus/check_runner.go` (1), `cmd/goal-wasm/main_wasm.go` (1);
+    `internal/corpus/check_runner.go` (1), `cmd/goal-wasm/main_wasm.go` (1),
+    `internal/interp/value_test.go` (3);
+  - 10 sites in the compiler's own `.goal` source that type-assert a variant struct
+    directly, leaking today's lowering into goal code: `internal/interp/interp.goal`
+    (2), `internal/interp/eval.goal` (3), `internal/fix/fix.goal` (3),
+    `internal/lsp/diagnostics.goal` (2). They must become `match` or `==` before the
+    lowering flips, or the second bootstrap stage does not compile;
   - about 20 of the 82 `.go.expected` goldens;
   - the self-host fixpoint, which covers the compiler's 5 enums (`ast.ChanDir`,
     `ast.FuncMod`, `sema.Mode`, `sema.Severity`, `interp.Value`).
@@ -2027,3 +2049,73 @@ goal-aware half of fix B.
 - `[discarded-trailing-error]`: `internal/sema/foreign.goal:256`;
 - `[unresolved-dropped-field]` warnings: `internal/lsp/jsonrpc.goal:31` and
   `internal/sema/check.goal:55`.
+
+---
+
+## 13. Implementation record (2026-12-20)
+
+§12's questions 2–5 took the recommended options. Question 1 went further than recommended:
+both steps of the build gate landed, since the compiler's own findings were fixed in the same
+work. Question 6 was answered by the user: enums must round-trip JSON, so option 1b landed.
+R3, R5 and gap 6 option (a) were left out, as §8.4 holds them for sign-off, and so was the
+untested export-data importer (§10.2).
+
+### 13.1 Audit corrections
+
+All 13 probes in Appendix A reproduced exactly. About 140 line citations were checked; all
+were within ±3 lines. These claims were wrong and are corrected in place above:
+
+- §2: `goalc` runs the single-file `sema.Analyze`, not `AnalyzePackageInDir`.
+- §5.2: `cmdTest` and `cmdRun` skip even the syntax pass, and `cmdTest` also exits 3 on a
+  transpile failure.
+- §5.3 point 4: `emit.goal:2988` is the closed-E `?` lowering's default, not a match default.
+- §6.3: `Diagnostic.Fix` is read by goal code in `internal/lsp`, and `rpcResponse.Error` by
+  `encoding/json`, not by hand-written Go.
+- §9.3: the 1b cost list missed `internal/interp/value_test.go` (11 Go sites in 5 files, not
+  8 in 4) and 10 sites in the compiler's own `.goal` source that type-asserted enum
+  variants. A.14's prototype was single-package: its unexported box field cannot be
+  constructed from another package.
+- §4.2: sema and the backend rendered alias text with different functions.
+
+The implementation surfaced one more:
+
+- **R1's "blocks no legitimate code" (§8.3) does not hold for sealed interfaces.** The
+  compiler's AST uses a nil sealed-interface child (`ast.Stmt`, `ast.Expr`) to mean
+  "absent". R1 therefore covers enums only, where `nil` is not even valid Go any more.
+
+### 13.2 What landed
+
+| Gap / fix | Landed as | Departure from the proposal |
+|---|---|---|
+| 7, option 1b | Enums lower to `type E struct{ Variant interface{ isE() } }`. A unit-only enum gets `MarshalText`/`UnmarshalText`; a payload enum gets externally tagged `MarshalJSON`/`UnmarshalJSON` plus the yaml.v2-style YAML hooks. The codecs go in `goal_enums.go` per package, or are appended to the file in single-file mode. Enum methods are real methods on the box. | The box field is the exported `Variant`, so another package can construct the enum. `Variant` and the codec names are reserved on an enum (`[enum-reserved-method]`), so the variant name is the fixed wire format. `goal ai` and `docs/by-example.md` elide the codecs (`backend.ElideEnumCodecs`); the playground manifest keeps them. |
+| 7, option 2 | `[sum-type-encoding]`, Error: a sema half for tagged fields and a typed half at json/yaml calls. | Covers sealed interfaces and `Result`, since enums now decode — including one inside an enum's payload, which the enum's codecs cannot decode either; hence the name. |
+| 4 | `goal check --strict`; `[depth-unavailable]` (CLI) and `[depth-import]` (Warning, catalogued). | `goal build --strict` landed too. |
+| 3 | Build, run and test run sema on the backend's own enriched facts (`backend.AnalyzePackage` / `EmitAnalyzed`), and block on every AST-stage Error (step 2). `--nocheck` skips the gate; `--strict` also blocks warnings. `Option`/`Result` arms are checked in sema; `_` lowers for them; the default arm names the zero value at the match's own line. | A missing `Option`/`Result` arm lowers to a located panic rather than failing the transpile, so `goal check` reports only the sema error. Run and test now also run the syntax pass. |
+| 5a | Positional literals are credited; `SYNTAX.md` corrected. | — |
+| A, 2 | `Info.TypeDecls`, `Info.GoalPackages` and `Info.GoalStructs`, keyed with qualifiers. Imports are loaded per (path, alias). | Foreign types come only from goal-authored imports: a plain-Go type stays unknown, hence safe. `GoalStructs` holds goal-level field types, apart from the `.go`-derived `Structs`, so an `Option` field is not misread as `*T`. |
+| 1 | The sema half checks `pkg.T{…}` and `...defaults` for goal-authored imports, exported fields only. The typed half covers elided and generic forms through fix B. | — |
+| B, 5b | A goal-aware `types.ImporterFrom` transpiles module-local goal siblings, keeping their Info, and pins `build.Default.Dir` to the module root. A cascade backstop drops "missing type in composite literal". | Falls back to a sibling's committed Go when it does not transpile. |
+| 6 | R1 `[nil-sum-type]`, R2 (extends `[unsafe-zero]`), R4 `[nil-map-write]`. | R1 and R2 judge enums, not sealed interfaces (§13.1). |
+| D | A process-wide cache of `go list` results and of the parsed facts of packages outside the module. | Module-local packages are never cached, so the LSP sees edits. |
+
+Also fixed along the way:
+
+- `...defaults` over an `Option` field emitted `Option[int]{}`; it now emits `nil`. An
+  unknown foreign type now gets `*new(T)`, which is valid for any type.
+- After a `var` statement the next statement's `/*line*/` directive was stranded on its own
+  line, shifting that statement's reported line by one.
+
+### 13.3 Effects to know
+
+- **morse-code.** `goal check ./...` now reports **38 `[unsafe-zero]` errors**, all from
+  gap 1: cross-package literals such as `runs.Result{…}`, `runs.Submission{…}` and
+  `skills.Definition{…}` that leave exported maps, pointers or interfaces unset. They are
+  AST-stage errors, so under step 2 of the gate **`goal build ./...` now fails** there too
+  (exit 1) until they are fixed, or built with `--nocheck`. Shipping this as a Warning for
+  one release (§3.5) was considered and declined: it stays an Error. With them fixed, its enums need
+  no change. Its check time fell from 50.5 s to 38.5 s.
+- **The compiler.** Gap 1 surfaced about 80 such literals in its own tree, mostly
+  parser-built AST nodes. They now name absent children with an explicit `nil` and set
+  `Mode: sema.Mode.ModeNone`. `goal check ./internal` reports no errors and one warning,
+  and runs in 2.4 s instead of 5.4 s.
+- **`%v` of an enum** prints one more level of braces (`{{3}}` rather than `{3}`).

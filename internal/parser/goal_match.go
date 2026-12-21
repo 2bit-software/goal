@@ -12,7 +12,7 @@ import (
 //line goal_match.goal:25
 func (p *parser) parseMatchExpr() *ast.MatchExpr {
 	/*line goal_match.goal:26*/ matchTok := p.expect(token.MATCH)
-	/*line goal_match.goal:27*/ m := &ast.MatchExpr{Match: matchTok.Pos}
+	/*line goal_match.goal:27*/ m := &ast.MatchExpr{Subject: nil, Match: matchTok.Pos}
 	/*line goal_match.goal:29*/ prev := p.exprLev
 	/*line goal_match.goal:30*/ p.exprLev = -1
 	/*line goal_match.goal:31*/ m.Subject = p.parseExpr()
@@ -29,7 +29,7 @@ func (p *parser) parseMatchExpr() *ast.MatchExpr {
 
 //line goal_match.goal:49
 func (p *parser) parseMatchArm() *ast.MatchArm {
-	/*line goal_match.goal:50*/ arm := &ast.MatchArm{Pattern: p.parsePattern()}
+	/*line goal_match.goal:50*/ arm := &ast.MatchArm{Body: nil, Pattern: p.parsePattern()}
 	/*line goal_match.goal:51*/ arrow := p.expect(token.FAT_ARROW)
 	/*line goal_match.goal:52*/ arm.Arrow = arrow.Pos
 	/*line goal_match.goal:53*/ switch {
@@ -69,7 +69,7 @@ func (p *parser) parsePattern() ast.Expr {
 
 //line goal_match.goal:102
 func (p *parser) parseTypePattern() ast.Expr {
-	/*line goal_match.goal:103*/ tp := &ast.TypePattern{Type: p.parseType()}
+	/*line goal_match.goal:103*/ tp := &ast.TypePattern{Binding: nil, Type: p.parseType()}
 	/*line goal_match.goal:104*/ if p.at(token.LPAREN) {
 		/*line goal_match.goal:105*/ lp := p.advance()
 		/*line goal_match.goal:106*/ tp.Lparen = lp.Pos
@@ -84,7 +84,7 @@ func (p *parser) parseTypePattern() ast.Expr {
 
 //line goal_match.goal:120
 func (p *parser) parseVariantPattern() ast.Expr {
-	/*line goal_match.goal:121*/ vp := &ast.VariantPattern{Variant: p.ident()}
+	/*line goal_match.goal:121*/ vp := &ast.VariantPattern{Enum: nil, Binding: nil, Variant: p.ident()}
 	/*line goal_match.goal:122*/ for p.at(token.PERIOD) {
 		/*line goal_match.goal:123*/ p.advance()
 		/*line goal_match.goal:124*/ next := p.ident()

@@ -3738,3 +3738,64 @@ stay as history; this is the current state.
   clean, checkable property of the whole `./internal` tree. Behaviour is preserved: the interpreter
   and corpus behavioural gates pass and `task fixpoint` reports FIXPOINT OK.
 
+
+## checker-hardening — enums, the build gate and the checker gaps (2026-12-20)
+
+Implements `docs/checker-hardening.md`. Its §12 questions 1–5 take the doc's recommended
+options; question 6 was answered by the user: enums must round-trip JSON.
+
+### 2026-12-20 — Enums lower to a box struct with generated JSON/YAML codecs
+- **Kind:** decision. Supersedes the marker-interface encoding of spec §8.1 for single-block
+  `enum`s; sealed interfaces keep it.
+- **Context:** an enum lowered to a bare marker interface. `encoding/json` and yaml cannot
+  decode into an interface field (a unit enum marshalled as `{}`, and yaml.v3 panicked on
+  decode), and Go forbids methods on an interface type, so no codec could be attached.
+- **Chose:** `type E struct{ Variant interface{ isE() } }`, keeping the variant structs and
+  their marker. Construction is `E{Variant: E_V{…}}`, parenthesized in a control-clause
+  header; `match` switches on `x.Variant.(type)`; enum methods are ordinary methods on the box.
+  Every enum gets codecs: a unit-only enum `MarshalText`/`UnmarshalText` (its variant name), an
+  enum with payloads externally tagged JSON (`"Unit"` / `{"V":{fields}}`) plus the yaml.v2-style
+  YAML hooks, which yaml.v3 honours. `Variant` and the codec method names are reserved on an
+  enum (`[enum-reserved-method]`): an enum may not have a pointer receiver, so a user could
+  override only the Marshal half, encoding a form the generated decoder cannot read; the
+  variant name is the fixed wire format. Payload fields are tagged with their goal names. Package
+  mode puts the codecs in `goal_enums.go`; a single-file transpile appends them. Docs that show
+  the lowering (`goal ai`, `docs/by-example.md`) elide them with `backend.ElideEnumCodecs`.
+- **Over:** methods on the variant structs under the interface lowering (decoding still fails:
+  there is no concrete type to allocate, checked in A.14 variant A); a scalar tag for unit-only
+  enums (forks the lowering, payload enums still need a box); a generated `MarshalJSON` on each
+  containing struct (collides with user methods, misses top-level and slice values).
+- **Why `Variant` is exported:** the compiler constructs and matches `sema.Severity`,
+  `sema.Mode` and `ast.FuncMod` from other packages, which an unexported field forbids.
+- **Consequences:** `%v` of an enum prints one more level of braces (`{{3}}`, not `{3}`).
+  Hand-written Go now calls `sema.ErrorSeverity()`/`sema.IsError` instead of naming variant
+  structs, and the compiler's own goal source matches enums instead of type-asserting them.
+  A pointer receiver on an enum stays rejected (`[sum-type-pointer-receiver]`), now because an
+  enum is never mutated in place rather than because of the lowering.
+
+### 2026-12-20 — The build gate blocks every AST-stage error
+- **Kind:** decision (checker-hardening gap 3, steps 1 and 2).
+- **Chose:** `goal build`/`run`/`test` analyze each package once
+  (`backend.AnalyzePackage`, the same enriched facts the lowering uses) and refuse it on any
+  sema Error, before writing Go. `--nocheck` skips the gate; `goal build --strict` also
+  refuses warnings. The typed depth stage stays `goal check`'s alone.
+- **Why:** the README and `docs/ai/diagnostics.md` promised this, and the spec's
+  "exhaustiveness is proven" rests on it. Before, a non-exhaustive match built and panicked.
+
+### 2026-12-20 — R1 and R2 judge enums, not sealed interfaces
+- **Kind:** decision (checker-hardening gap 6).
+- **Chose:** `[nil-sum-type]` (R1) and the read-before-assign rule (R2) apply to enums and
+  to structs holding them, not to sealed interfaces.
+- **Over:** the proposal's "enum or sealed". The compiler's AST uses a nil sealed-interface
+  child as "absent", and an explicit nil is how the no-zero-value rule takes an author at
+  their word (SYNTAX.md); rejecting it would force an `Option` migration of the whole AST.
+
+### 2026-12-20 — Cross-package literals of goal structs are checked, as Errors
+- **Kind:** decision (checker-hardening gap 1).
+- **Chose:** `pkg.T{…}` of a goal-authored import is held to feature 08 for its exported
+  fields, at Error severity, and plain-Go imports stay out of scope.
+- **Consequence:** about 80 literals in the compiler (fixed: explicit `nil` for absent AST
+  children, an explicit `Mode`) and 38 in morse-code, whose `goal build` now fails until
+  they are fixed (or it builds with `--nocheck`).
+- **Over:** §3.5's fallback, a Warning for one release. The user chose the Error on
+  2026-12-20, knowing it breaks morse-code's build until its owner fixes those literals.

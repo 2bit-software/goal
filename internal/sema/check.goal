@@ -30,14 +30,25 @@ enum Severity {
 }
 
 // SeverityLabel returns the lowercase severity label used in rendered diagnostics.
-// It is a free function rather than a `(s Severity) String()` method because a
-// goal enum lowers to a sealed interface (§8.1), and Go forbids declaring a method
-// on an interface type. Callers that previously relied on the Stringer (via `%s`)
-// call SeverityLabel explicitly.
 func SeverityLabel(s Severity) string {
 	return match s {
 		Severity.Warning => "warning"
 		_ => "error"
+	}
+}
+
+// ErrorSeverity returns Severity.Error. Hand-written Go calls it, so that it never
+// spells an enum construction and so never depends on how the backend lowers an enum.
+func ErrorSeverity() Severity {
+	return Severity.Error
+}
+
+// IsError reports whether s is Severity.Error, for hand-written Go callers, which
+// cannot `match`.
+func IsError(s Severity) bool {
+	return match s {
+		Severity.Error => true
+		_ => false
 	}
 }
 
@@ -74,6 +85,7 @@ func Check(file *ast.File, info *Info) []Diagnostic {
 	var diags []Diagnostic
 	diags = append(diags, CheckEnumConstruction(file, info)...)
 	diags = append(diags, CheckEnumReceiver(file, info)...)
+	diags = append(diags, CheckEnumReservedMethod(file, info)...)
 	diags = append(diags, CheckExhaustive(file, info)...)
 	diags = append(diags, CheckFields(file, info)...)
 	diags = append(diags, CheckUnsafeDefaults(file, info)...)
@@ -86,6 +98,9 @@ func Check(file *ast.File, info *Info) []Diagnostic {
 	diags = append(diags, CheckClosed(file, info)...)
 	diags = append(diags, CheckAssert(file, info)...)
 	diags = append(diags, CheckConvert(file, info)...)
+	diags = append(diags, CheckSumTypeEncoding(file, info)...)
+	diags = append(diags, CheckNilEnum(file, info)...)
+	diags = append(diags, CheckZeroEnumRead(file, info)...)
 	return diags
 }
 
@@ -103,8 +118,8 @@ func Check(file *ast.File, info *Info) []Diagnostic {
 // Defer-boundary: when the arms name an enum not declared in this file (its full
 // variant set is unknown), completeness is unprovable, so the check emits a located
 // Warning naming the unresolved enum rather than assume exhaustiveness. The builtin
-// sum types Result/Option are owned by their own features and are skipped silently;
-// a match with no enum-qualified arm is not this guarantee's concern.
+// sum types Result and Option are checked against their fixed variant sets; a match
+// with no enum-qualified arm is not this guarantee's concern.
 func CheckExhaustive(file *ast.File, info *Info) []Diagnostic {
 	var diags []Diagnostic
 	for _, m := range collectMatches(file) {
@@ -153,11 +168,10 @@ func checkOneMatch(m *ast.MatchExpr, info *Info) []Diagnostic {
 		return nil
 	}
 
-	// Result/Option are builtin sum types, not user enums declared in any file; their
-	// match exhaustiveness is owned by their own features (06/04). Checking them here
-	// would only ever fire the unresolved-enum deferral on correct matches — noise.
-	if enumName == "Result" || enumName == "Option" {
-		return nil
+	// Result and Option are builtin sums with fixed variant sets, declared in no file:
+	// check their arms against those sets, with `_` closing the rest as for an enum.
+	if builtin := builtinSum(enumName); builtin != nil {
+		return builtinSumExhaustive(builtin, covered, hasRest, m)
 	}
 
 	enumDecl := info.Enums[enumName]
@@ -193,6 +207,52 @@ func checkOneMatch(m *ast.MatchExpr, info *Info) []Diagnostic {
 			enumDecl.Name, plural(len(missing)), quoteVariants(enumDecl.Name, missing), pronoun(len(missing))),
 		Fix: exhaustiveFix(enumDecl.Name, missing, m),
 	}}
+}
+
+// builtinSum returns the fixed variant set of a builtin sum type — Option is Some or
+// None, Result is Ok or Err — as an Enum, or nil when name is not a builtin sum.
+func builtinSum(name string) *Enum {
+	var variants []string
+	switch name {
+	case "Option":
+		variants = []string{"Some", "None"}
+	case "Result":
+		variants = []string{"Ok", "Err"}
+	default:
+		return nil
+	}
+	en := &Enum{Name: name, VSet: map[string]bool{}, FieldSet: map[string]map[string]bool{}}
+	for _, v := range variants {
+		en.Variants = append(en.Variants, Variant{Name: v})
+		en.VSet[v] = true
+	}
+	return en
+}
+
+// builtinSumExhaustive reports a match on Option or Result that names neither every
+// variant nor a `_` rest-arm. Only a missing Option.None gets a machine-applyable
+// fix: the other variants carry a payload a fix would have to bind.
+func builtinSumExhaustive(builtin *Enum, covered map[string]bool, hasRest bool, m *ast.MatchExpr) []Diagnostic {
+	if hasRest {
+		return nil
+	}
+	missing := missingVariants(builtin, covered)
+	if len(missing) == 0 {
+		return nil
+	}
+	diag := Diagnostic{
+		Pos:      m.Match,
+		Severity: Severity.Error,
+		Feature:  "02-match",
+		Code:     "non-exhaustive-match",
+		Message: fmt.Sprintf("non-exhaustive `match` on `%s`: missing variant%s %s — handle %s, or add a `_` rest-arm to dismiss the rest",
+			builtin.Name, plural(len(missing)), quoteVariants(builtin.Name, missing), pronoun(len(missing))),
+		Fix: Option.None,
+	}
+	if len(missing) == 1 && missing[0] == "None" {
+		diag.Fix = exhaustiveFix(builtin.Name, missing, m)
+	}
+	return []Diagnostic{diag}
 }
 
 // exhaustiveFix builds the machine-applyable repair for a non-exhaustive enum match:

@@ -88,7 +88,7 @@ func use(c dep.Color) dep.Color {
 	return c
 }
 `
-	_, ferrs, err := sema.AnalyzePackageInDirWith([]string{consumerSrc}, filepath.Dir(depDir), resolverTo(importPath, depDir))
+	perFile, ferrs, err := sema.AnalyzePackageInDirWith([]string{consumerSrc, degradedMatchSrc}, filepath.Dir(depDir), resolverTo(importPath, depDir))
 	if err != nil {
 		t.Fatalf("analyze: %v", err)
 	}
@@ -101,4 +101,24 @@ func use(c dep.Color) dep.Color {
 	if !found {
 		t.Fatalf("expected a surfaced warning naming color.goal (parse failure must not be swallowed); got %v", ferrs)
 	}
+	// The enum still resolves, from the .go facts: a match over Red and Green is
+	// exhaustive and draws no unresolved-enum deferral.
+	for _, diags := range perFile {
+		for _, d := range diags {
+			t.Errorf("the degraded .go facts did not resolve dep.Color: [%s] %s", d.Code, d.Message)
+		}
+	}
 }
+
+// degradedMatchSrc matches dep.Color over the two variants its valid .go declares.
+const degradedMatchSrc = `package consumer
+
+import "goal/internal/corpus/testdata/staledep_broken/dep"
+
+func name(c dep.Color) string {
+	return match c {
+		dep.Color.Red => "r"
+		dep.Color.Green => "g"
+	}
+}
+`

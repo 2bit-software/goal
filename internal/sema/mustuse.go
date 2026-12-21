@@ -13,9 +13,7 @@ import (
 //line mustuse.goal:38
 func CheckMustUse(file *ast.File, info *Info) []Diagnostic {
 	/*line mustuse.goal:39*/ var diags []Diagnostic
-
-	/*line mustuse.goal:40*/
-	ast.Walk(visitorFunc(func(n ast.Node) bool {
+	/*line mustuse.goal:40*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
 		/*line mustuse.goal:41*/ switch v := n.(type) {
 		case *ast.ExprStmt:
 			{
@@ -60,32 +58,32 @@ func resultCallName(e ast.Expr, info *Info) (string, bool) {
 //line mustuse.goal:85
 func underscoreDiscard(s *ast.AssignStmt, info *Info) (Diagnostic, bool) {
 	/*line mustuse.goal:86*/ if len(s.Lhs) != 1 || len(s.Rhs) != 1 || !isBlank(s.Lhs[0]) {
-		/*line mustuse.goal:87*/ return Diagnostic{Severity: Severity(Severity_Error{})}, false
+		/*line mustuse.goal:87*/ return Diagnostic{Severity: Severity{Variant: Severity_Error{}}}, false
 	}
 	/*line mustuse.goal:89*/ name, ok := resultCallName(s.Rhs[0], info)
 	/*line mustuse.goal:90*/ if !ok {
-		/*line mustuse.goal:91*/ return Diagnostic{Severity: Severity(Severity_Error{})}, false
+		/*line mustuse.goal:91*/ return Diagnostic{Severity: Severity{Variant: Severity_Error{}}}, false
 	}
-	/*line mustuse.goal:93*/ return Diagnostic{Pos: s.Rhs[0].Pos(), Severity: Severity(Severity_Warning{}), Feature: "03-result", Code: "unresolved-result-discard", Message: fmt.Sprintf("cannot verify the `Result` from `%s(…)` is handled: it is discarded with `_ :=`, but the sanctioned explicit-discard surface for a `Result` is not yet defined — must-use deferred", name)}, true
+	/*line mustuse.goal:93*/ return Diagnostic{Pos: s.Rhs[0].Pos(), Severity: Severity{Variant: Severity_Warning{}}, Feature: "03-result", Code: "unresolved-result-discard", Message: fmt.Sprintf("cannot verify the `Result` from `%s(…)` is handled: it is discarded with `_ :=`, but the sanctioned explicit-discard surface for a `Result` is not yet defined — must-use deferred", name)}, true
 }
 
 //line mustuse.goal:105
 func droppedResult(pos token.Pos, callee string) Diagnostic {
-	/*line mustuse.goal:106*/ return Diagnostic{Pos: pos, Severity: Severity(Severity_Error{}), Feature: "03-result", Code: "dropped-result", Message: fmt.Sprintf("the `Result` returned by `%s(…)` is dropped: a `Result` must be used — consume it with `match %s(…) { Result.Ok(v) => … Result.Err(e) => … }`, propagate it with `%s(…)?`, or bind it with `x := %s(…)`", callee, callee, callee, callee)}
+	/*line mustuse.goal:106*/ return Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Error{}}, Feature: "03-result", Code: "dropped-result", Message: fmt.Sprintf("the `Result` returned by `%s(…)` is dropped: a `Result` must be used — consume it with `match %s(…) { Result.Ok(v) => … Result.Err(e) => … }`, propagate it with `%s(…)?`, or bind it with `x := %s(…)`", callee, callee, callee, callee)}
 }
 
 //line mustuse.goal:127
 func trailingErrorDiscard(s *ast.AssignStmt, info *Info) (Diagnostic, bool) {
 	/*line mustuse.goal:128*/ if len(s.Rhs) != 1 || len(s.Lhs) < 2 {
-		/*line mustuse.goal:129*/ return Diagnostic{Severity: Severity(Severity_Error{})}, false
+		/*line mustuse.goal:129*/ return Diagnostic{Severity: Severity{Variant: Severity_Error{}}}, false
 	}
 	/*line mustuse.goal:131*/ last := s.Lhs[len(s.Lhs)-1]
 	/*line mustuse.goal:132*/ if !isBlank(last) {
-		/*line mustuse.goal:133*/ return Diagnostic{Severity: Severity(Severity_Error{})}, false
+		/*line mustuse.goal:133*/ return Diagnostic{Severity: Severity{Variant: Severity_Error{}}}, false
 	}
 	/*line mustuse.goal:135*/ name, sig, ok := trailingErrorCall(s.Rhs[0], info)
 	/*line mustuse.goal:136*/ if !ok || len(s.Lhs) != sig.Arity {
-		/*line mustuse.goal:137*/ return Diagnostic{Severity: Severity(Severity_Error{})}, false
+		/*line mustuse.goal:137*/ return Diagnostic{Severity: Severity{Variant: Severity_Error{}}}, false
 	}
 	/*line mustuse.goal:139*/ return discardedTrailingError(last.Pos(), name), true
 }
@@ -94,15 +92,15 @@ func trailingErrorDiscard(s *ast.AssignStmt, info *Info) (Diagnostic, bool) {
 func trailingErrorCall(e ast.Expr, info *Info) (name string, sig FuncSig, ok bool) {
 	/*line mustuse.goal:147*/ call, isCall := e.(*ast.CallExpr)
 	/*line mustuse.goal:148*/ if !isCall {
-		/*line mustuse.goal:149*/ return "", FuncSig{Mode: Mode(Mode_ModeNone{})}, false
+		/*line mustuse.goal:149*/ return "", FuncSig{Mode: Mode{Variant: Mode_ModeNone{}}}, false
 	}
 	/*line mustuse.goal:151*/ id, isID := call.Fun.(*ast.Ident)
 	/*line mustuse.goal:152*/ if !isID {
-		/*line mustuse.goal:153*/ return "", FuncSig{Mode: Mode(Mode_ModeNone{})}, false
+		/*line mustuse.goal:153*/ return "", FuncSig{Mode: Mode{Variant: Mode_ModeNone{}}}, false
 	}
 	/*line mustuse.goal:155*/ s, found := info.FuncSignatures[id.Name]
 	/*line mustuse.goal:156*/ if !found || !isTrailingErrorSig(s) {
-		/*line mustuse.goal:157*/ return "", FuncSig{Mode: Mode(Mode_ModeNone{})}, false
+		/*line mustuse.goal:157*/ return "", FuncSig{Mode: Mode{Variant: Mode_ModeNone{}}}, false
 	}
 	/*line mustuse.goal:159*/ return id.Name, s, true
 }
@@ -110,7 +108,7 @@ func trailingErrorCall(e ast.Expr, info *Info) (name string, sig FuncSig, ok boo
 //line mustuse.goal:167
 func isTrailingErrorSig(sig FuncSig) bool {
 	/*line mustuse.goal:168*/ var plain bool
-	switch sig.Mode.(type) {
+	switch sig.Mode.Variant.(type) {
 	case Mode_ModeNone:
 		plain = true
 	case Mode_ModeResult:
@@ -120,14 +118,14 @@ func isTrailingErrorSig(sig FuncSig) bool {
 	case Mode_ModeOption:
 		plain = false
 	default:
-		panic("unreachable: non-exhaustive Mode (compiler invariant violated)")
+		/*line mustuse.goal:168*/ panic("goal: a Mode with no variant (a zero value) reached the match at mustuse.goal:168")
 	}
 	/*line mustuse.goal:174*/ return plain && sig.Arity >= 2 && sig.EndsInError
 }
 
 //line mustuse.goal:180
 func discardedTrailingError(pos token.Pos, callee string) Diagnostic {
-	/*line mustuse.goal:181*/ return Diagnostic{Pos: pos, Severity: Severity(Severity_Error{}), Feature: "03-result", Code: "discarded-trailing-error", Message: fmt.Sprintf("the trailing `error` returned by `%s(…)` is discarded with `_`: a trailing-error multi-return must not drop its failure — propagate it with `x := %s(…)?`, or bind and inspect it with `x, err := %s(…)`", callee, callee, callee)}
+	/*line mustuse.goal:181*/ return Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Error{}}, Feature: "03-result", Code: "discarded-trailing-error", Message: fmt.Sprintf("the trailing `error` returned by `%s(…)` is discarded with `_`: a trailing-error multi-return must not drop its failure — propagate it with `x := %s(…)?`, or bind and inspect it with `x, err := %s(…)`", callee, callee, callee)}
 }
 
 //line mustuse.goal:193
@@ -136,7 +134,7 @@ func isResultFunc(info *Info, name string) bool {
 	/*line mustuse.goal:195*/ if !ok {
 		/*line mustuse.goal:196*/ return false
 	}
-	/*line mustuse.goal:198*/ switch sig.Mode.(type) {
+	/*line mustuse.goal:198*/ switch sig.Mode.Variant.(type) {
 	case Mode_ModeResult:
 		return true
 	case Mode_ModeResultClosed:
@@ -146,7 +144,7 @@ func isResultFunc(info *Info, name string) bool {
 	case Mode_ModeNone:
 		return false
 	default:
-		panic("unreachable: non-exhaustive Mode (compiler invariant violated)")
+		/*line mustuse.goal:198*/ panic("goal: a Mode with no variant (a zero value) reached the match at mustuse.goal:198")
 	}
 }
 

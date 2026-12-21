@@ -47,9 +47,9 @@ DefaultsForm = "..." "defaults" .              (* at most one per literal *)
 
 - `DefaultsForm` may appear at most once in a literal. Conventionally it is **last** (it reads as
   "…and the rest: defaults"); other positions are accepted but discouraged.
-- Positional (unkeyed) literals are **not** part of the goal surface for this feature — required-field
-  construction is expressed with keyed fields so the "which field is missing" diagnostic is precise.
-  (The reference transpiler does not enforce this; it is a checker rule.)
+- A positional (unkeyed) literal, `T{a, b, c}`, is plain Go and is accepted. Go itself rejects one
+  that leaves out a field, so it is complete by construction and the checker does not judge it.
+  Keyed fields remain the idiomatic form: they keep a literal readable when a field is added.
 - `...defaults` nests anywhere a struct literal nests (return position, assignment RHS, an element of
   an outer literal, a call argument), since it is just an element of the literal.
 

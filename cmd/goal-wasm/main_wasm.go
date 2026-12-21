@@ -72,7 +72,7 @@ func checkErrors(source, sourceName string) (string, bool) {
 		for _, e := range pes {
 			lines = append(lines, sema.Diagnostic{
 				Pos:      e.Pos,
-				Severity: sema.Severity(sema.Severity_Error{}),
+				Severity: sema.ErrorSeverity(),
 				Code:     "syntax",
 				Message:  e.Msg,
 			}.Render(sourceName))

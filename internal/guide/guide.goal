@@ -432,7 +432,7 @@ func lower(f byexample.Feature) (out, label string, err error) {
 		if terr != nil {
 			return "", "", fmt.Errorf("live transpile failed: %w", terr)
 		}
-		return res.Go, "transpiles to", nil
+		return backend.ElideEnumCodecs(res.Go), "transpiles to", nil
 	}
 }
 
@@ -510,7 +510,7 @@ func writeStarter(b *strings.Builder) error {
 	if terr != nil {
 		return fmt.Errorf("transpile starter: %w", terr)
 	}
-	fmt.Fprintf(b, "_transpiles to:_\n\n```go\n%s\n```\n\n", strings.TrimRight(res.Go, "\n"))
+	fmt.Fprintf(b, "_transpiles to:_\n\n```go\n%s\n```\n\n", strings.TrimRight(backend.ElideEnumCodecs(res.Go), "\n"))
 	b.WriteString("Drive it:\n\n")
 	b.WriteString("```bash\n")
 	b.WriteString("goal check ./app                                  # located correctness feedback\n")

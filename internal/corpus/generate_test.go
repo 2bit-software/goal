@@ -42,8 +42,8 @@ func TestGenerateCounts(t *testing.T) {
 	if pkg != 3 {
 		t.Errorf("package-mode cases = %d, want 3", pkg)
 	}
-	if check != 71 {
-		t.Errorf("check cases = %d, want 71", check)
+	if check != 79 {
+		t.Errorf("check cases = %d, want 79", check)
 	}
 	// Doctest cases are additive: each transpile pair whose golden is an emitted
 	// _test.go sidecar (the five feature-11 examples, the testdata qprop_assign_eq

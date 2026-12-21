@@ -94,29 +94,93 @@ func packageName(dir string, files []File) (string, error) {
 	/*line project.goal:111*/ return name, nil
 }
 
-//line project.goal:123
-func PackageClause(src string) string {
-	/*line project.goal:124*/ file, _ := parser.ParseFile(src)
-	/*line project.goal:125*/ if file == nil || file.Name == nil {
-		/*line project.goal:126*/ return ""
+//line project.goal:118
+func ReadDir(dir string) (*Package, error) {
+	/*line project.goal:119*/ entries, err := os.ReadDir(dir)
+	/*line project.goal:120*/ if err != nil {
+		/*line project.goal:121*/ return nil, nil
 	}
-	/*line project.goal:128*/ const kw = "package"
-
-	/*line project.goal:129*/
-	off := file.Package.Offset
-	/*line project.goal:130*/ if off < 0 || off+len(kw) > len(src) || src[off:off+len(kw)] != kw {
-		/*line project.goal:131*/ return ""
+	/*line project.goal:123*/ name := ""
+	/*line project.goal:124*/ var files []File
+	/*line project.goal:125*/ for _, e := range entries {
+		/*line project.goal:126*/ if e.IsDir() || !strings.HasSuffix(e.Name(), Ext) {
+			/*line project.goal:127*/ continue
+		}
+		/*line project.goal:129*/ p := filepath.Join(dir, e.Name())
+		/*line project.goal:130*/ src, err := os.ReadFile(p)
+		/*line project.goal:131*/ if err != nil {
+			/*line project.goal:132*/ return nil, err
+		}
+		/*line project.goal:134*/ clause := PackageClause(string(src))
+		/*line project.goal:135*/ if clause == "" {
+			/*line project.goal:136*/ continue
+		}
+		/*line project.goal:138*/ if name == "" {
+			/*line project.goal:139*/ name = clause
+		}
+		/*line project.goal:141*/ files = append(files, File{Path: p, Name: e.Name(), Src: string(src)})
 	}
-	/*line project.goal:133*/ return file.Name.Name
+	/*line project.goal:143*/ if len(files) == 0 {
+		/*line project.goal:144*/ return nil, nil
+	}
+	/*line project.goal:146*/ sort.Slice(files, func(a, b int) bool {
+		/*line project.goal:146*/ return files[a].Path < files[b].Path
+	})
+	/*line project.goal:147*/ return &Package{Dir: dir, Name: name, Files: files}, nil
 }
 
-//line project.goal:139
+//line project.goal:153
+func FindModule(dir string) (root, path string, ok bool) {
+	/*line project.goal:154*/ abs, err := filepath.Abs(dir)
+	/*line project.goal:155*/ if err != nil {
+		/*line project.goal:156*/ return "", "", false
+	}
+	/*line project.goal:158*/ for {
+		/*line project.goal:159*/ if data, err := os.ReadFile(filepath.Join(abs, "go.mod")); err == nil {
+			/*line project.goal:160*/ if mp := modulePath(string(data)); mp != "" {
+				/*line project.goal:161*/ return abs, mp, true
+			}
+			/*line project.goal:163*/ return "", "", false
+		}
+		/*line project.goal:165*/ parent := filepath.Dir(abs)
+		/*line project.goal:166*/ if parent == abs {
+			/*line project.goal:167*/ return "", "", false
+		}
+		/*line project.goal:169*/ abs = parent
+	}
+}
+
+//line project.goal:174
+func modulePath(src string) string {
+	/*line project.goal:175*/ for _, line := range strings.Split(src, "\n") {
+		/*line project.goal:176*/ if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
+			/*line project.goal:177*/ return strings.TrimSpace(rest)
+		}
+	}
+	/*line project.goal:180*/ return ""
+}
+
+//line project.goal:192
+func PackageClause(src string) string {
+	/*line project.goal:193*/ file, _ := parser.ParseFile(src)
+	/*line project.goal:194*/ if file == nil || file.Name == nil {
+		/*line project.goal:195*/ return ""
+	}
+	/*line project.goal:197*/ const kw = "package"
+	/*line project.goal:198*/ off := file.Package.Offset
+	/*line project.goal:199*/ if off < 0 || off+len(kw) > len(src) || src[off:off+len(kw)] != kw {
+		/*line project.goal:200*/ return ""
+	}
+	/*line project.goal:202*/ return file.Name.Name
+}
+
+//line project.goal:208
 func skipDir(name string) bool {
-	/*line project.goal:140*/ if name == "testdata" {
-		/*line project.goal:141*/ return true
+	/*line project.goal:209*/ if name == "testdata" {
+		/*line project.goal:210*/ return true
 	}
-	/*line project.goal:143*/ if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
-		/*line project.goal:144*/ return true
+	/*line project.goal:212*/ if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+		/*line project.goal:213*/ return true
 	}
-	/*line project.goal:146*/ return false
+	/*line project.goal:215*/ return false
 }

@@ -1,0 +1,200 @@
+package sema
+
+// nilsum.go holds the gap-6 rules of docs/checker-hardening.md that guard an enum's
+// "no zero value" beyond struct literals:
+//
+//   - CheckNilEnum (R1, [nil-sum-type]): `nil` used as an enum value. An enum always
+//     holds one of its variants, so `nil` is never one. A sealed interface is not
+//     judged: a nil sealed child is the established "absent" in goal code that builds
+//     trees (the compiler's own AST), and an explicit nil is taken at the author's word.
+//   - CheckZeroEnumRead (R2, [unsafe-zero]): a `var`, a `new(T)` or a named result of an
+//     enum — or of a struct holding one — that is read before it is assigned, so its
+//     enum is read with no variant (and a `match` on it reaches the panicking default).
+
+import (
+	"fmt"
+	"strings"
+
+	"goal/internal/ast"
+	"goal/internal/token"
+)
+
+// CheckNilEnum reports `nil` keyed to an enum field of a struct literal or a variant
+// construction, returned where a function's result is an enum, or initializing an
+// enum-typed `var`.
+func CheckNilEnum(file *ast.File, info *Info) []Diagnostic {
+	var diags []Diagnostic
+	if file == nil || info == nil {
+		return diags
+	}
+	ast.Walk(visitorFunc(func(n ast.Node) bool {
+		match n {
+			*ast.CompositeLit(x) => {
+				diags = append(diags, nilEnumInLiteral(x, info)...)
+			}
+			*ast.VariantLit(x) => {
+				diags = append(diags, nilEnumInVariant(x, info)...)
+			}
+			*ast.FuncDecl(fd) => {
+				diags = append(diags, nilEnumReturns(fd.Type, fd.Body, info)...)
+			}
+			*ast.FuncLit(fl) => {
+				diags = append(diags, nilEnumReturns(fl.Type, fl.Body, info)...)
+			}
+			*ast.ValueSpec(vs) => {
+				diags = append(diags, nilEnumInVar(vs, info)...)
+			}
+			_ => {}
+		}
+		return true
+	}), file)
+	return diags
+}
+
+// enumNamed returns the enum a type spells, or nil.
+func enumNamed(typ string, info *Info) *Enum {
+	typ = strings.TrimSpace(typ)
+	if strings.HasPrefix(typ, "*") {
+		return nil
+	}
+	return info.Enums[NamedTypeKey(typ)]
+}
+
+// nilEnumDiag is the [nil-sum-type] finding for a `nil` at pos where enum en is due.
+func nilEnumDiag(pos token.Pos, en *Enum) Diagnostic {
+	example := ""
+	if len(en.Variants) > 0 {
+		example = fmt.Sprintf(", e.g. `%s.%s`", en.Name, en.Variants[0].Name)
+	}
+	return Diagnostic{
+		Pos:      pos,
+		Severity: Severity.Error,
+		Feature:  "01-enums",
+		Code:     "nil-sum-type",
+		Message:  fmt.Sprintf("`nil` used as a value of enum `%s`, which has none: an enum always holds one of its variants — name one%s", en.Name, example),
+		Fix:      Option.None,
+	}
+}
+
+// isNilIdent reports whether x is the identifier `nil`.
+func isNilIdent(x ast.Expr) bool {
+	id, ok := x.(*ast.Ident)
+	return ok && id.Name == "nil"
+}
+
+func nilEnumInLiteral(lit *ast.CompositeLit, info *Info) []Diagnostic {
+	_, fields, known, _ := literalStruct(lit.Type, info)
+	if !known {
+		return nil
+	}
+	types := map[string]string{}
+	for _, f := range fields {
+		types[f.Name] = f.Type
+	}
+	var diags []Diagnostic
+	for _, elt := range lit.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok || !isNilIdent(kv.Value) {
+			continue
+		}
+		key, ok := kv.Key.(*ast.Ident)
+		if !ok {
+			continue
+		}
+		if en := enumNamed(types[key.Name], info); en != nil {
+			diags = append(diags, nilEnumDiag(kv.Value.Pos(), en))
+		}
+	}
+	return diags
+}
+
+func nilEnumInVariant(lit *ast.VariantLit, info *Info) []Diagnostic {
+	enumDecl := info.Enums[exprName(lit.Enum)]
+	if enumDecl == nil || lit.Variant == nil {
+		return nil
+	}
+	fields, ok := variantFields(enumDecl, lit.Variant.Name)
+	if !ok {
+		return nil
+	}
+	types := map[string]string{}
+	for _, f := range fields {
+		types[f.Name] = f.Type
+	}
+	var diags []Diagnostic
+	for _, a := range lit.Args {
+		la, ok := a.(*ast.LabeledArg)
+		if !ok || la.Label == nil || !isNilIdent(la.Value) {
+			continue
+		}
+		if en := enumNamed(types[la.Label.Name], info); en != nil {
+			diags = append(diags, nilEnumDiag(la.Value.Pos(), en))
+		}
+	}
+	return diags
+}
+
+// nilEnumReturns reports a `return … nil …` whose nil sits where the function returns
+// an enum. A return inside a nested function literal belongs to that literal.
+func nilEnumReturns(ft *ast.FuncType, body *ast.BlockStmt, info *Info) []Diagnostic {
+	results := resultTypes(ft)
+	if body == nil || len(results) == 0 {
+		return nil
+	}
+	var diags []Diagnostic
+	ast.Walk(visitorFunc(func(n ast.Node) bool {
+		match n {
+			*ast.FuncLit(_) => {
+				return false
+			}
+			*ast.ReturnStmt(r) => {
+				if len(r.Results) != len(results) {
+					return true
+				}
+				for i, x := range r.Results {
+					if en := enumNamed(results[i], info); en != nil && isNilIdent(x) {
+						diags = append(diags, nilEnumDiag(x.Pos(), en))
+					}
+				}
+			}
+			_ => {}
+		}
+		return true
+	}), body)
+	return diags
+}
+
+func nilEnumInVar(vs *ast.ValueSpec, info *Info) []Diagnostic {
+	if vs.Type == nil {
+		return nil
+	}
+	en := enumNamed(typeString(vs.Type), info)
+	if en == nil {
+		return nil
+	}
+	var diags []Diagnostic
+	for _, v := range vs.Values {
+		if isNilIdent(v) {
+			diags = append(diags, nilEnumDiag(v.Pos(), en))
+		}
+	}
+	return diags
+}
+
+// resultTypes returns a function type's result types, one per result value.
+func resultTypes(ft *ast.FuncType) []string {
+	var out []string
+	if ft == nil || ft.Results == nil {
+		return out
+	}
+	for _, f := range ft.Results.List {
+		n := len(f.Names)
+		if n == 0 {
+			n = 1
+		}
+		for i := 0; i < n; i++ {
+			out = append(out, typeString(f.Type))
+		}
+	}
+	return out
+}

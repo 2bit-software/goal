@@ -1,5 +1,10 @@
 package status
 
+import (
+	"encoding/json"
+	"fmt"
+)
+
 type Time = int64
 
 func startOnboarding() {
@@ -11,15 +16,15 @@ func render(t Time) {
 func logEvent(reason string, at Time) {
 }
 
-type Status interface{ isStatus() }
+type Status struct{ Variant interface{ isStatus() } }
 
 type Status_Pending struct{}
 type Status_Active struct {
-	Since Time
+	Since Time `json:"since" yaml:"since"`
 }
 type Status_Cancelled struct {
-	Reason string
-	At     Time
+	Reason string `json:"reason" yaml:"reason"`
+	At     Time   `json:"at" yaml:"at"`
 }
 
 func (Status_Pending) isStatus()   {}
@@ -27,7 +32,7 @@ func (Status_Active) isStatus()    {}
 func (Status_Cancelled) isStatus() {}
 
 func handle(s Status) {
-	switch v := s.(type) {
+	switch v := s.Variant.(type) {
 	case Status_Pending:
 		startOnboarding()
 	case Status_Active:
@@ -35,6 +40,115 @@ func handle(s Status) {
 	case Status_Cancelled:
 		logEvent(v.Reason, v.At)
 	default:
-		panic("unreachable: non-exhaustive Status (compiler invariant violated)")
+		panic("goal: a Status with no variant (a zero value) reached the match at line 16")
 	}
+}
+
+func (x Status) goalWire() (any, error) {
+	switch v := x.Variant.(type) {
+	case Status_Pending:
+		return "Pending", nil
+	case Status_Active:
+		return map[string]Status_Active{"Active": v}, nil
+	case Status_Cancelled:
+		return map[string]Status_Cancelled{"Cancelled": v}, nil
+	}
+	return nil, fmt.Errorf("Status: no variant (zero value)")
+}
+
+func (x Status) MarshalJSON() ([]byte, error) {
+	w, err := x.goalWire()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(w)
+}
+
+func (x *Status) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	var name string
+	if json.Unmarshal(b, &name) == nil {
+		switch name {
+		case "Pending":
+			x.Variant = Status_Pending{}
+			return nil
+		}
+		return fmt.Errorf("Status: unknown unit variant %q", name)
+	}
+	var tagged map[string]json.RawMessage
+	if err := json.Unmarshal(b, &tagged); err != nil {
+		return fmt.Errorf("Status: want a variant name or a one-key object: %w", err)
+	}
+	if len(tagged) != 1 {
+		return fmt.Errorf("Status: want a one-key object, got %d keys", len(tagged))
+	}
+	for name, raw := range tagged {
+		switch name {
+		case "Active":
+			var v Status_Active
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return fmt.Errorf("Status.Active: %w", err)
+			}
+			x.Variant = v
+			return nil
+		case "Cancelled":
+			var v Status_Cancelled
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return fmt.Errorf("Status.Cancelled: %w", err)
+			}
+			x.Variant = v
+			return nil
+		}
+		return fmt.Errorf("Status: unknown variant %q", name)
+	}
+	return nil
+}
+
+func (x Status) MarshalYAML() (any, error) {
+	return x.goalWire()
+}
+
+func (x *Status) UnmarshalYAML(unmarshal func(any) error) error {
+	var name string
+	if unmarshal(&name) == nil {
+		switch name {
+		case "Pending":
+			x.Variant = Status_Pending{}
+			return nil
+		}
+		return fmt.Errorf("Status: unknown unit variant %q", name)
+	}
+	var keys map[string]any
+	if err := unmarshal(&keys); err != nil {
+		return fmt.Errorf("Status: want a variant name or a one-key mapping: %w", err)
+	}
+	if len(keys) != 1 {
+		return fmt.Errorf("Status: want a one-key mapping, got %d keys", len(keys))
+	}
+	for name := range keys {
+		switch name {
+		case "Active":
+			var t struct {
+				V Status_Active `yaml:"Active"`
+			}
+			if err := unmarshal(&t); err != nil {
+				return fmt.Errorf("Status.Active: %w", err)
+			}
+			x.Variant = t.V
+			return nil
+		case "Cancelled":
+			var t struct {
+				V Status_Cancelled `yaml:"Cancelled"`
+			}
+			if err := unmarshal(&t); err != nil {
+				return fmt.Errorf("Status.Cancelled: %w", err)
+			}
+			x.Variant = t.V
+			return nil
+		}
+		return fmt.Errorf("Status: unknown variant %q", name)
+	}
+	return nil
 }

@@ -1176,13 +1176,26 @@ func compoundBinOp(tok token.Kind) (token.Kind, bool) {
 	}
 }
 
-// isModeResult / isModeResultClosed / isModeOption test a sema.Mode by concrete
-// variant. The ported internal/sema models Mode as a goal enum, which
-// the goal backend lowers to a sealed interface (sema.Mode_ModeResult, ...), so
-// the legacy `sig.Mode == sema.ModeResult` constant comparisons become type
-// assertions. Behavior is identical: the ported sema always populates Mode with
-// a concrete variant, so the interface is never nil. (Same idiom as
-// internal/fix.)
-func isModeResult(m sema.Mode) bool       { _, ok := m.(sema.Mode_ModeResult); return ok }
-func isModeResultClosed(m sema.Mode) bool { _, ok := m.(sema.Mode_ModeResultClosed); return ok }
-func isModeOption(m sema.Mode) bool       { _, ok := m.(sema.Mode_ModeOption); return ok }
+// isModeResult / isModeResultClosed / isModeOption test a sema.Mode by variant.
+// They match rather than type-assert a variant struct, so they do not depend on
+// how the backend lowers an enum. (Same idiom as internal/fix.)
+func isModeResult(m sema.Mode) bool {
+	return match m {
+		sema.Mode.ModeResult => true
+		_ => false
+	}
+}
+
+func isModeResultClosed(m sema.Mode) bool {
+	return match m {
+		sema.Mode.ModeResultClosed => true
+		_ => false
+	}
+}
+
+func isModeOption(m sema.Mode) bool {
+	return match m {
+		sema.Mode.ModeOption => true
+		_ => false
+	}
+}

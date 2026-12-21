@@ -4,7 +4,7 @@
 package sema
 
 //line sema.goal:16
-type Mode interface{ isMode() }
+type Mode struct{ Variant interface{ isMode() } }
 
 //line sema.go:7
 type Mode_ModeNone struct{}
@@ -83,9 +83,12 @@ type Info struct {
 	ForeignMethods map[string]FuncSig
 	Interfaces     map[string][]Method
 	EmbeddedIfaces map[string][]string
+	TypeDecls      map[string]string
+	GoalPackages   map[string]bool
+	GoalStructs    map[string][]Field
 }
 
-//line sema.goal:143
+//line sema.goal:160
 func New() *Info {
-	/*line sema.goal:144*/ return &Info{FuncSignatures: map[string]FuncSig{}, Enums: map[string]*Enum{}, Sealed: map[string]bool{}, SealedImpls: map[string][]string{}, Structs: map[string][]Field{}, FromRegistry: map[[2]string]ConvEntry{}, Methods: map[string][]Method{}, ForeignMethods: map[string]FuncSig{}, Interfaces: map[string][]Method{}, EmbeddedIfaces: map[string][]string{}}
+	/*line sema.goal:161*/ return &Info{FuncSignatures: map[string]FuncSig{}, Enums: map[string]*Enum{}, Sealed: map[string]bool{}, SealedImpls: map[string][]string{}, Structs: map[string][]Field{}, FromRegistry: map[[2]string]ConvEntry{}, Methods: map[string][]Method{}, ForeignMethods: map[string]FuncSig{}, Interfaces: map[string][]Method{}, EmbeddedIfaces: map[string][]string{}, TypeDecls: map[string]string{}, GoalPackages: map[string]bool{}, GoalStructs: map[string][]Field{}}
 }

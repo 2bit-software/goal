@@ -1,17 +1,19 @@
 package app
 
+import "encoding/json"
+
 import "fmt"
 
-type Value interface{ isValue() }
+type Value struct{ Variant interface{ isValue() } }
 
 type Value_Str struct {
-	S string
+	S string `json:"s" yaml:"s"`
 }
 type Value_Int struct {
-	N int64
+	N int64 `json:"n" yaml:"n"`
 }
 type Value_List struct {
-	Items []Value
+	Items []Value `json:"items" yaml:"items"`
 }
 
 func (Value_Str) isValue()  {}
@@ -31,7 +33,7 @@ func ident(v Value) Value {
 
 func arity(v Value) int64 {
 	var x int64
-	switch v1 := v.(type) {
+	switch v1 := v.Variant.(type) {
 	case Value_Str:
 		x = 1
 	case Value_Int:
@@ -39,14 +41,14 @@ func arity(v Value) int64 {
 	case Value_List:
 		x = int64(len(v1.Items))
 	default:
-		panic("unreachable: non-exhaustive Value (compiler invariant violated)")
+		panic("goal: a Value with no variant (a zero value) reached the match at line 24")
 	}
 	return x
 }
 
 func render(v Value) string {
 	var x string
-	switch v1 := v.(type) {
+	switch v1 := v.Variant.(type) {
 	case Value_Str:
 		x = fmt.Sprintf("%q", v1.S)
 	case Value_Int:
@@ -54,14 +56,14 @@ func render(v Value) string {
 	case Value_List:
 		x = boolLabel(len(v1.Items) == 0)
 	default:
-		panic("unreachable: non-exhaustive Value (compiler invariant violated)")
+		panic("goal: a Value with no variant (a zero value) reached the match at line 35")
 	}
 	return x
 }
 
 func passthru(v Value) Value {
 	var x Value
-	switch v.(type) {
+	switch v.Variant.(type) {
 	case Value_Str:
 		x = ident(v)
 	case Value_Int:
@@ -69,7 +71,122 @@ func passthru(v Value) Value {
 	case Value_List:
 		x = v
 	default:
-		panic("unreachable: non-exhaustive Value (compiler invariant violated)")
+		panic("goal: a Value with no variant (a zero value) reached the match at line 46")
 	}
 	return x
+}
+
+func (x Value) goalWire() (any, error) {
+	switch v := x.Variant.(type) {
+	case Value_Str:
+		return map[string]Value_Str{"Str": v}, nil
+	case Value_Int:
+		return map[string]Value_Int{"Int": v}, nil
+	case Value_List:
+		return map[string]Value_List{"List": v}, nil
+	}
+	return nil, fmt.Errorf("Value: no variant (zero value)")
+}
+
+func (x Value) MarshalJSON() ([]byte, error) {
+	w, err := x.goalWire()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(w)
+}
+
+func (x *Value) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	var name string
+	if json.Unmarshal(b, &name) == nil {
+		return fmt.Errorf("Value: unknown unit variant %q", name)
+	}
+	var tagged map[string]json.RawMessage
+	if err := json.Unmarshal(b, &tagged); err != nil {
+		return fmt.Errorf("Value: want a variant name or a one-key object: %w", err)
+	}
+	if len(tagged) != 1 {
+		return fmt.Errorf("Value: want a one-key object, got %d keys", len(tagged))
+	}
+	for name, raw := range tagged {
+		switch name {
+		case "Str":
+			var v Value_Str
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return fmt.Errorf("Value.Str: %w", err)
+			}
+			x.Variant = v
+			return nil
+		case "Int":
+			var v Value_Int
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return fmt.Errorf("Value.Int: %w", err)
+			}
+			x.Variant = v
+			return nil
+		case "List":
+			var v Value_List
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return fmt.Errorf("Value.List: %w", err)
+			}
+			x.Variant = v
+			return nil
+		}
+		return fmt.Errorf("Value: unknown variant %q", name)
+	}
+	return nil
+}
+
+func (x Value) MarshalYAML() (any, error) {
+	return x.goalWire()
+}
+
+func (x *Value) UnmarshalYAML(unmarshal func(any) error) error {
+	var name string
+	if unmarshal(&name) == nil {
+		return fmt.Errorf("Value: unknown unit variant %q", name)
+	}
+	var keys map[string]any
+	if err := unmarshal(&keys); err != nil {
+		return fmt.Errorf("Value: want a variant name or a one-key mapping: %w", err)
+	}
+	if len(keys) != 1 {
+		return fmt.Errorf("Value: want a one-key mapping, got %d keys", len(keys))
+	}
+	for name := range keys {
+		switch name {
+		case "Str":
+			var t struct {
+				V Value_Str `yaml:"Str"`
+			}
+			if err := unmarshal(&t); err != nil {
+				return fmt.Errorf("Value.Str: %w", err)
+			}
+			x.Variant = t.V
+			return nil
+		case "Int":
+			var t struct {
+				V Value_Int `yaml:"Int"`
+			}
+			if err := unmarshal(&t); err != nil {
+				return fmt.Errorf("Value.Int: %w", err)
+			}
+			x.Variant = t.V
+			return nil
+		case "List":
+			var t struct {
+				V Value_List `yaml:"List"`
+			}
+			if err := unmarshal(&t); err != nil {
+				return fmt.Errorf("Value.List: %w", err)
+			}
+			x.Variant = t.V
+			return nil
+		}
+		return fmt.Errorf("Value: unknown variant %q", name)
+	}
+	return nil
 }

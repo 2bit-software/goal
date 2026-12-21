@@ -1,5 +1,10 @@
 package app
 
+import (
+	"encoding/json"
+	"fmt"
+)
+
 import "errors"
 
 type Result[T, E any] interface{ isResult() }
@@ -9,20 +14,20 @@ type Err[T, E any] struct{ Value E }
 func (Ok[T, E]) isResult()  {}
 func (Err[T, E]) isResult() {}
 
-type DbError interface{ isDbError() }
+type DbError struct{ Variant interface{ isDbError() } }
 
 type DbError_NotFound struct {
-	Key string
+	Key string `json:"key" yaml:"key"`
 }
 type DbError_Timeout struct{}
 
 func (DbError_NotFound) isDbError() {}
 func (DbError_Timeout) isDbError()  {}
 
-type AppError interface{ isAppError() }
+type AppError struct{ Variant interface{ isAppError() } }
 
 type AppError_Db struct {
-	Cause DbError
+	Cause DbError `json:"cause" yaml:"cause"`
 }
 
 func (AppError_Db) isAppError() {}
@@ -32,12 +37,12 @@ type Row struct {
 }
 
 func dbToApp(e DbError) AppError {
-	return AppError(AppError_Db{Cause: e})
+	return AppError{Variant: AppError_Db{Cause: e}}
 }
 
 func fetch(key string) Result[Row, DbError] {
 	if key == "" {
-		return Err[Row, DbError]{Value: DbError(DbError_NotFound{Key: key})}
+		return Err[Row, DbError]{Value: DbError{Variant: DbError_NotFound{Key: key}}}
 	}
 	return Ok[Row, DbError]{Value: Row{ID: key}}
 }
@@ -50,7 +55,7 @@ func load(key string) Result[Row, AppError] {
 	case Err[Row, DbError]:
 		return Err[Row, AppError]{Value: dbToApp(r1.Value)}
 	default:
-		panic("unreachable: non-exhaustive Result[Row, DbError] (compiler invariant violated)")
+		panic("goal: a nil Result[Row, DbError] reached the `?` at line 30")
 	}
 	return Ok[Row, AppError]{Value: r}
 }
@@ -68,4 +73,174 @@ func process(s string) (ok string, err error) {
 		return ok, err
 	}
 	return v, nil
+}
+
+func (x DbError) goalWire() (any, error) {
+	switch v := x.Variant.(type) {
+	case DbError_NotFound:
+		return map[string]DbError_NotFound{"NotFound": v}, nil
+	case DbError_Timeout:
+		return "Timeout", nil
+	}
+	return nil, fmt.Errorf("DbError: no variant (zero value)")
+}
+
+func (x DbError) MarshalJSON() ([]byte, error) {
+	w, err := x.goalWire()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(w)
+}
+
+func (x *DbError) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	var name string
+	if json.Unmarshal(b, &name) == nil {
+		switch name {
+		case "Timeout":
+			x.Variant = DbError_Timeout{}
+			return nil
+		}
+		return fmt.Errorf("DbError: unknown unit variant %q", name)
+	}
+	var tagged map[string]json.RawMessage
+	if err := json.Unmarshal(b, &tagged); err != nil {
+		return fmt.Errorf("DbError: want a variant name or a one-key object: %w", err)
+	}
+	if len(tagged) != 1 {
+		return fmt.Errorf("DbError: want a one-key object, got %d keys", len(tagged))
+	}
+	for name, raw := range tagged {
+		switch name {
+		case "NotFound":
+			var v DbError_NotFound
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return fmt.Errorf("DbError.NotFound: %w", err)
+			}
+			x.Variant = v
+			return nil
+		}
+		return fmt.Errorf("DbError: unknown variant %q", name)
+	}
+	return nil
+}
+
+func (x DbError) MarshalYAML() (any, error) {
+	return x.goalWire()
+}
+
+func (x *DbError) UnmarshalYAML(unmarshal func(any) error) error {
+	var name string
+	if unmarshal(&name) == nil {
+		switch name {
+		case "Timeout":
+			x.Variant = DbError_Timeout{}
+			return nil
+		}
+		return fmt.Errorf("DbError: unknown unit variant %q", name)
+	}
+	var keys map[string]any
+	if err := unmarshal(&keys); err != nil {
+		return fmt.Errorf("DbError: want a variant name or a one-key mapping: %w", err)
+	}
+	if len(keys) != 1 {
+		return fmt.Errorf("DbError: want a one-key mapping, got %d keys", len(keys))
+	}
+	for name := range keys {
+		switch name {
+		case "NotFound":
+			var t struct {
+				V DbError_NotFound `yaml:"NotFound"`
+			}
+			if err := unmarshal(&t); err != nil {
+				return fmt.Errorf("DbError.NotFound: %w", err)
+			}
+			x.Variant = t.V
+			return nil
+		}
+		return fmt.Errorf("DbError: unknown variant %q", name)
+	}
+	return nil
+}
+
+func (x AppError) goalWire() (any, error) {
+	switch v := x.Variant.(type) {
+	case AppError_Db:
+		return map[string]AppError_Db{"Db": v}, nil
+	}
+	return nil, fmt.Errorf("AppError: no variant (zero value)")
+}
+
+func (x AppError) MarshalJSON() ([]byte, error) {
+	w, err := x.goalWire()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(w)
+}
+
+func (x *AppError) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	var name string
+	if json.Unmarshal(b, &name) == nil {
+		return fmt.Errorf("AppError: unknown unit variant %q", name)
+	}
+	var tagged map[string]json.RawMessage
+	if err := json.Unmarshal(b, &tagged); err != nil {
+		return fmt.Errorf("AppError: want a variant name or a one-key object: %w", err)
+	}
+	if len(tagged) != 1 {
+		return fmt.Errorf("AppError: want a one-key object, got %d keys", len(tagged))
+	}
+	for name, raw := range tagged {
+		switch name {
+		case "Db":
+			var v AppError_Db
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return fmt.Errorf("AppError.Db: %w", err)
+			}
+			x.Variant = v
+			return nil
+		}
+		return fmt.Errorf("AppError: unknown variant %q", name)
+	}
+	return nil
+}
+
+func (x AppError) MarshalYAML() (any, error) {
+	return x.goalWire()
+}
+
+func (x *AppError) UnmarshalYAML(unmarshal func(any) error) error {
+	var name string
+	if unmarshal(&name) == nil {
+		return fmt.Errorf("AppError: unknown unit variant %q", name)
+	}
+	var keys map[string]any
+	if err := unmarshal(&keys); err != nil {
+		return fmt.Errorf("AppError: want a variant name or a one-key mapping: %w", err)
+	}
+	if len(keys) != 1 {
+		return fmt.Errorf("AppError: want a one-key mapping, got %d keys", len(keys))
+	}
+	for name := range keys {
+		switch name {
+		case "Db":
+			var t struct {
+				V AppError_Db `yaml:"Db"`
+			}
+			if err := unmarshal(&t); err != nil {
+				return fmt.Errorf("AppError.Db: %w", err)
+			}
+			x.Variant = t.V
+			return nil
+		}
+		return fmt.Errorf("AppError: unknown variant %q", name)
+	}
+	return nil
 }

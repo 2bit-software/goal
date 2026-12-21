@@ -13,9 +13,7 @@ import (
 //line references.goal:15
 func (s *Server) references(raw json.RawMessage) []Location {
 	/*line references.goal:16*/ var p ReferenceParams
-
-	/*line references.goal:17*/
-	if !s.decode(raw, &p, "references") {
+	/*line references.goal:17*/ if !s.decode(raw, &p, "references") {
 		/*line references.goal:18*/ return nil
 	}
 	/*line references.goal:20*/ text, _, ok := s.buffer(p.TextDocument.URI)
@@ -27,9 +25,7 @@ func (s *Server) references(raw json.RawMessage) []Location {
 		/*line references.goal:26*/ return nil
 	}
 	/*line references.goal:28*/ var out []Location
-
-	/*line references.goal:29*/
-	for _, o := range occ {
+	/*line references.goal:29*/ for _, o := range occ {
 		/*line references.goal:30*/ if o.isDecl && !p.Context.IncludeDeclaration {
 			/*line references.goal:31*/ continue
 		}
@@ -41,9 +37,7 @@ func (s *Server) references(raw json.RawMessage) []Location {
 //line references.goal:43
 func (s *Server) rename(raw json.RawMessage) *WorkspaceEdit {
 	/*line references.goal:44*/ var p RenameParams
-
-	/*line references.goal:45*/
-	if !s.decode(raw, &p, "rename") {
+	/*line references.goal:45*/ if !s.decode(raw, &p, "rename") {
 		/*line references.goal:46*/ return nil
 	}
 	/*line references.goal:48*/ if !isIdent(p.NewName) {
@@ -67,7 +61,7 @@ func (s *Server) rename(raw json.RawMessage) *WorkspaceEdit {
 //line references.goal:71
 type symKind int
 
-//line references.go:68
+//line references.go:62
 const (
 	symKindFunc symKind = iota
 	symKindType
@@ -101,9 +95,7 @@ func resolveOccurrences(src string, line, char int) (symKey, []occurrence, bool)
 	/*line references.goal:109*/ idx := buildDeclIndex(src, file)
 	/*line references.goal:110*/ all := collectOccurrences(file, idx)
 	/*line references.goal:111*/ var key symKey
-
-	/*line references.goal:112*/
-	found := false
+	/*line references.goal:112*/ found := false
 	/*line references.goal:113*/ for _, o := range all {
 		/*line references.goal:114*/ if off >= o.start && off < o.end {
 			/*line references.goal:115*/ key = o.key
@@ -115,9 +107,7 @@ func resolveOccurrences(src string, line, char int) (symKey, []occurrence, bool)
 		/*line references.goal:121*/ return symKey{}, nil, false
 	}
 	/*line references.goal:123*/ var out []occurrence
-
-	/*line references.goal:124*/
-	for _, o := range all {
+	/*line references.goal:124*/ for _, o := range all {
 		/*line references.goal:125*/ if o.key == key {
 			/*line references.goal:126*/ out = append(out, o)
 		}

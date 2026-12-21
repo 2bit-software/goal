@@ -1,6 +1,9 @@
 package app
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 import "errors"
 
@@ -34,11 +37,11 @@ func (t Tag) String() string {
 	return t.v
 }
 
-type State interface{ isState() }
+type State struct{ Variant interface{ isState() } }
 
 type State_Idle struct{}
 type State_Running struct {
-	Pid int
+	Pid int `json:"pid" yaml:"pid"`
 }
 
 func (State_Idle) isState()    {}
@@ -68,13 +71,104 @@ func register(name string, age int) (ok User, err error) {
 
 func describe(s State) string {
 	var label string
-	switch s.(type) {
+	switch s.Variant.(type) {
 	case State_Idle:
 		label = "idle"
 	case State_Running:
 		label = "running"
 	default:
-		panic("unreachable: non-exhaustive State (compiler invariant violated)")
+		panic("goal: a State with no variant (a zero value) reached the match at line 54")
 	}
 	return label
+}
+
+func (x State) goalWire() (any, error) {
+	switch v := x.Variant.(type) {
+	case State_Idle:
+		return "Idle", nil
+	case State_Running:
+		return map[string]State_Running{"Running": v}, nil
+	}
+	return nil, fmt.Errorf("State: no variant (zero value)")
+}
+
+func (x State) MarshalJSON() ([]byte, error) {
+	w, err := x.goalWire()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(w)
+}
+
+func (x *State) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	var name string
+	if json.Unmarshal(b, &name) == nil {
+		switch name {
+		case "Idle":
+			x.Variant = State_Idle{}
+			return nil
+		}
+		return fmt.Errorf("State: unknown unit variant %q", name)
+	}
+	var tagged map[string]json.RawMessage
+	if err := json.Unmarshal(b, &tagged); err != nil {
+		return fmt.Errorf("State: want a variant name or a one-key object: %w", err)
+	}
+	if len(tagged) != 1 {
+		return fmt.Errorf("State: want a one-key object, got %d keys", len(tagged))
+	}
+	for name, raw := range tagged {
+		switch name {
+		case "Running":
+			var v State_Running
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return fmt.Errorf("State.Running: %w", err)
+			}
+			x.Variant = v
+			return nil
+		}
+		return fmt.Errorf("State: unknown variant %q", name)
+	}
+	return nil
+}
+
+func (x State) MarshalYAML() (any, error) {
+	return x.goalWire()
+}
+
+func (x *State) UnmarshalYAML(unmarshal func(any) error) error {
+	var name string
+	if unmarshal(&name) == nil {
+		switch name {
+		case "Idle":
+			x.Variant = State_Idle{}
+			return nil
+		}
+		return fmt.Errorf("State: unknown unit variant %q", name)
+	}
+	var keys map[string]any
+	if err := unmarshal(&keys); err != nil {
+		return fmt.Errorf("State: want a variant name or a one-key mapping: %w", err)
+	}
+	if len(keys) != 1 {
+		return fmt.Errorf("State: want a one-key mapping, got %d keys", len(keys))
+	}
+	for name := range keys {
+		switch name {
+		case "Running":
+			var t struct {
+				V State_Running `yaml:"Running"`
+			}
+			if err := unmarshal(&t); err != nil {
+				return fmt.Errorf("State.Running: %w", err)
+			}
+			x.Variant = t.V
+			return nil
+		}
+		return fmt.Errorf("State: unknown variant %q", name)
+	}
+	return nil
 }

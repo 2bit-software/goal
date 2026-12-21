@@ -1,0 +1,49 @@
+package app
+
+// A sealed interface and a Result lower to Go interfaces, which encoding/json and yaml
+// cannot decode, so a field tagged for either codec must not hold one — directly or
+// through a slice, map, Option or nested struct. An enum encodes by variant through its
+// generated codecs, so an enum field is fine; so is a field both codecs skip (`-`), and
+// a field of a struct that carries no codec tags at all.
+
+type Circle struct implements Shape {
+	R float64
+}
+
+sealed interface Shape {}
+
+enum Kind {
+	Alpha
+	Beta
+}
+
+type Inner struct {
+	S Shape
+}
+
+type Doc struct {
+	S     Shape                  `json:"s"` // want "field `Doc.S` is tagged for encoding but holds sealed interface `Shape`"
+	L     []Shape                `yaml:"l"` // want "field `Doc.L` is tagged for encoding but holds sealed interface `Shape`"
+	M     map[string]Shape       `json:"m"` // want "holds sealed interface `Shape`"
+	O     Option[Shape]          `json:"o"` // want "holds sealed interface `Shape`"
+	In    Inner                  `json:"in"` // want "holds sealed interface `Shape`"
+	R     Result[int, error]     `json:"r"` // want "holds `Result[int, error]`"
+	K     Kind                   `json:"k"`
+	Skip  Shape                  `json:"-" yaml:"-"`
+	Plain string                 `json:"plain"`
+}
+
+type Untagged struct {
+	S Shape
+}
+
+// An enum's codecs encode each payload field with the codec too, so a sealed interface
+// inside a payload cannot decode either.
+enum Holding {
+	Empty
+	Full { s: Shape }
+}
+
+type Wrapped struct {
+	H Holding `json:"h"` // want "holds sealed interface `Shape` (in enum `Holding`, variant `Full`)"
+}

@@ -130,7 +130,7 @@ func (s *Server) depthDiags(dir string, views []packageEntry) []typecheck.Diagno
 		return nil
 	}
 	pkg := &project.Package{Dir: dir, Name: name, Files: files}
-	var tc typecheck.TypeChecker = typecheck.GoTypesChecker{}
+	var tc typecheck.TypeChecker = typecheck.GoTypesChecker{Shared: nil}
 	// Tolerate a load failure: a mid-edit buffer that does not transpile returns an
 	// error, which is logged rather than surfaced so the lexical diagnostics still stand.
 	ds, cerr := tc.Check(pkg)
@@ -278,10 +278,7 @@ func toLSP(text string, tokEnd map[int]int, d sema.Diagnostic) Diagnostic {
 		rng.End.Character = rng.Start.Character + 1 // never an empty/inverted range
 	}
 
-	severity := 1 // Error
-	if _, ok := d.Severity.(sema.Severity_Warning); ok {
-		severity = 2 // Warning
-	}
+	severity := lspSeverity(d.Severity)
 	return Diagnostic{
 		Range:    rng,
 		Severity: severity,
@@ -320,10 +317,7 @@ func depthToLSP(text string, d typecheck.Diagnostic) Diagnostic {
 		rng.End.Character = rng.Start.Character + 1 // never an empty/inverted range
 	}
 
-	severity := 1 // Error
-	if _, ok := d.Severity.(sema.Severity_Warning); ok {
-		severity = 2 // Warning
-	}
+	severity := lspSeverity(d.Severity)
 	return Diagnostic{
 		Range:    rng,
 		Severity: severity,
@@ -388,4 +382,12 @@ func utf16Len(s string) int {
 		}
 	}
 	return n
+}
+
+// lspSeverity maps a goal severity to the LSP scale: 1 is Error, 2 is Warning.
+func lspSeverity(s sema.Severity) int {
+	return match s {
+		sema.Severity.Warning => 2
+		_ => 1
+	}
 }

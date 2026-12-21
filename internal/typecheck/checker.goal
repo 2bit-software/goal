@@ -33,7 +33,8 @@ type GoTypesChecker struct {
 }
 
 // Check implements TypeChecker. It loads the package's typed view and concatenates the
-// findings of every depth check in a stable order (implements, must-use, no-zero-value).
+// findings of every depth check in a stable order (implements, must-use, no-zero-value,
+// sum-type encoding, nil-map writes, then go/types' own errors).
 // SEAM-005: Load's pure propagation is now the idiomatic `?`; success is Result.Ok.
 func (c GoTypesChecker) Check(pkg *project.Package) Result[[]Diagnostic, error] {
 	p := Load(pkg, c.Shared)?
@@ -41,6 +42,8 @@ func (c GoTypesChecker) Check(pkg *project.Package) Result[[]Diagnostic, error] 
 	diags = append(diags, CheckImplements(p)...)
 	diags = append(diags, CheckMustUse(p)...)
 	diags = append(diags, CheckNoZeroValue(p)...)
+	diags = append(diags, CheckSumTypeEncoding(p)...)
+	diags = append(diags, CheckNilMapWrite(p)...)
 	diags = append(diags, goTypeDiags(p)...)
 	return Result.Ok(diags)
 }

@@ -53,6 +53,15 @@ Both syntax errors and checker findings appear in the stream; the exit code is
 unchanged by `--json` (1 when any error is present, 0 otherwise). `--json` is
 rejected for `goal build` and `goal test`.
 
+### `goal check --strict`
+
+`goal check --strict` also exits 1 when only **warnings** are reported, in text and
+`--json` modes alike, and prints `ok` only when nothing was reported. Its summary line
+counts both, e.g. `goal: 0 checker error(s), 1 warning(s) (--strict)`. On a single-file
+target whose typed depth stage cannot run (a sibling the file needs is out of view), the
+soft "depth stage unavailable" note becomes a `[depth-unavailable]` error, so a gate never
+passes a file that was not type-checked.
+
 ### Located text format
 
 Without `--json`, every diagnostic — checker or syntax — renders as one line:

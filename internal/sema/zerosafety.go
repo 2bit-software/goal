@@ -6,10 +6,10 @@ package sema
 //line zerosafety.go:4
 import "strings"
 
-//line zerosafety.goal:20
-func ZeroSafety(typ string, decls map[string]string, info *Info, depth int) string {
-	/*line zerosafety.goal:21*/ typ = strings.TrimSpace(typ)
-	/*line zerosafety.goal:22*/ switch TypeShape(typ) {
+//line zerosafety.goal:22
+func ZeroSafety(typ string, info *Info, depth int) string {
+	/*line zerosafety.goal:23*/ typ = strings.TrimSpace(typ)
+	/*line zerosafety.goal:24*/ switch TypeShape(typ) {
 	case "pointer":
 		return "a nil pointer has no safe zero — replace the pointer with `Option[T]` if the field is optional, or set it explicitly"
 	case "map":
@@ -20,7 +20,7 @@ func ZeroSafety(typ string, decls map[string]string, info *Info, depth int) stri
 		return "a nil func panics when called — set it explicitly"
 	case "interface":
 		if strings.TrimSpace(typ[len("interface"):]) == "{}" {
-			/*line zerosafety.goal:35*/ return ""
+			/*line zerosafety.goal:37*/ return ""
 		}
 		return "a nil interface has no safe zero — set it explicitly"
 	case "slice":
@@ -28,35 +28,41 @@ func ZeroSafety(typ string, decls map[string]string, info *Info, depth int) stri
 	case "array":
 		return ""
 	}
-	/*line zerosafety.goal:43*/ switch typ {
+	/*line zerosafety.goal:45*/ switch typ {
 	case "any", "error":
 		return ""
 	case "string", "bool", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr", "byte", "rune", "float32", "float64", "complex64", "complex128":
 		return ""
 	}
-	/*line zerosafety.goal:52*/ base := zeroBaseType(typ)
-	/*line zerosafety.goal:53*/ if info != nil && (info.Enums[base] != nil || info.Sealed[base]) {
-		/*line zerosafety.goal:54*/ return "a sum type has no valid zero variant — set it explicitly"
+	/*line zerosafety.goal:54*/ if strings.HasPrefix(typ, "Option[") {
+		/*line zerosafety.goal:55*/ return ""
 	}
-	/*line zerosafety.goal:56*/ if depth < 8 {
-		/*line zerosafety.goal:57*/ if under, ok := decls[base]; ok {
-			/*line zerosafety.goal:58*/ switch under {
+	/*line zerosafety.goal:57*/ if info == nil {
+		/*line zerosafety.goal:58*/ return ""
+	}
+	/*line zerosafety.goal:60*/ base := NamedTypeKey(typ)
+	/*line zerosafety.goal:61*/ if info.Enums[base] != nil || info.Sealed[base] {
+		/*line zerosafety.goal:62*/ return "a sum type has no valid zero variant — set it explicitly"
+	}
+	/*line zerosafety.goal:64*/ if depth < 8 {
+		/*line zerosafety.goal:65*/ if under, ok := info.TypeDecls[base]; ok {
+			/*line zerosafety.goal:66*/ switch under {
 			case "struct":
 				return ""
 			case "interface":
 				return "a nil interface has no safe zero — set it explicitly"
 			default:
-				return ZeroSafety(under, decls, info, depth+1)
+				return ZeroSafety(under, info, depth+1)
 			}
 		}
 	}
-	/*line zerosafety.goal:69*/ return ""
+	/*line zerosafety.goal:77*/ return ""
 }
 
-//line zerosafety.goal:80
+//line zerosafety.goal:88
 func TypeShape(typ string) string {
-	/*line zerosafety.goal:81*/ typ = strings.TrimSpace(typ)
-	/*line zerosafety.goal:82*/ switch {
+	/*line zerosafety.goal:89*/ typ = strings.TrimSpace(typ)
+	/*line zerosafety.goal:90*/ switch {
 	case strings.HasPrefix(typ, "*"):
 		return "pointer"
 	case strings.HasPrefix(typ, "[]"):
@@ -72,14 +78,14 @@ func TypeShape(typ string) string {
 	case typ == "interface{}" || strings.HasPrefix(typ, "interface{") || strings.HasPrefix(typ, "interface {"):
 		return "interface"
 	}
-	/*line zerosafety.goal:100*/ return "named"
+	/*line zerosafety.goal:108*/ return "named"
 }
 
-//line zerosafety.goal:105
-func zeroBaseType(t string) string {
-	/*line zerosafety.goal:106*/ t = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(t), "*"))
-	/*line zerosafety.goal:107*/ if i := strings.LastIndexByte(t, '.'); i >= 0 {
-		/*line zerosafety.goal:108*/ t = t[i+1:]
+//line zerosafety.goal:115
+func NamedTypeKey(t string) string {
+	/*line zerosafety.goal:116*/ t = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(t), "*"))
+	/*line zerosafety.goal:117*/ if i := strings.IndexByte(t, '['); i > 0 {
+		/*line zerosafety.goal:118*/ t = t[:i]
 	}
-	/*line zerosafety.goal:110*/ return t
+	/*line zerosafety.goal:120*/ return t
 }

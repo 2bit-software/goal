@@ -32,12 +32,10 @@ type emitter struct {
 	// pointerRecv is the set of type names with a pointer-receiver method, used to
 	// address an `implements` assertion as `(*T)(nil)` rather than `T{}`.
 	pointerRecv map[string]bool
-	// enumMethods groups the receiver methods declared on each enum, keyed by the
-	// enum's name, in source order. It drives the sum-type method lowering: enumDecl
-	// folds each method's signature into the enum interface, and funcDecl lowers each
-	// method to one shared free function plus one per-variant forwarder. Empty when no
-	// enum in the file carries a receiver method (so ordinary enums are unaffected).
-	enumMethods map[string][]*ast.FuncDecl
+	// inHeader is set while the emitter writes an if/for/switch header (and a match
+	// scrutinee, which lowers into a switch header). An enum construction lowers to a
+	// composite literal, which Go misparses there unless it is parenthesized.
+	inHeader bool
 	// fnKind is the enclosing function's Result/Option kind, so a `return
 	// Result.Ok/Err` / `return Option.Some/None` constructor lowers to the native
 	// (T, error) pair / pointer form. roNone outside a Result/Option function.
@@ -78,11 +76,6 @@ type emitter struct {
 	// constructors and `?` propagation render `Ok[closedT, closedE]{…}` /
 	// `Err[closedT, closedE]{…}` from them; empty outside a closed-E function.
 	closedT, closedE string
-	// typeDecls maps each in-file `type X …` name to its underlying form ("struct",
-	// "interface", or an alias's underlying type text), so the §8.5 `...defaults`
-	// zero recovery can resolve a field type through alias chains. Built once per
-	// file by buildTypeDecls; the AST-native replacement for analyze's TypeDecls.
-	typeDecls map[string]string
 	// suppressPrelude tells file() not to emit the closed-E Result prelude inline.
 	// The package driver sets it so the shared prelude is emitted once for the whole
 	// package (in goal_prelude.go) rather than once per file. False for single-file.
@@ -190,7 +183,6 @@ func emitFileProbe(f *ast.File, info *sema.Info, suppressPrelude bool, srcFile, 
 	e := emitter{
 		info:               info,
 		pointerRecv:        pointerReceiverSet(f),
-		enumMethods:        buildEnumMethods(f, info),
 		fileIdents:         fileIdentSet(f),
 		suppressPrelude:    suppressPrelude,
 		srcFile:            srcFile,
@@ -200,18 +192,17 @@ func emitFileProbe(f *ast.File, info *sema.Info, suppressPrelude bool, srcFile, 
 		// Map fields set explicitly at construction so the literal carries no
 		// unsafe nil map (a nil map panics on write). renames/armFields/taken/
 		// recvTypes/curParams start empty and are (re)seeded per funcDecl or per
-		// match arm; typeDecls is overwritten by buildTypeDecls on the next line.
+		// match arm.
 		renames:       map[string]string{},
 		bindingFields: map[string]map[string]bool{},
 		taken:         map[string]bool{},
-		typeDecls: map[string]string{},
+		hoisted:       map[ast.Expr]string{},
 		recvTypes: map[string]string{},
 		curParams: map[string]string{},
 		// arity is a required (never-nil) resolver — set it in the literal rather
 		// than assigning it after, so the construction omits no unsafe pointer.
 		arity: newArityResolver(f),
 	}
-	e.typeDecls = e.buildTypeDecls(f)
 	e.file(f)
 	if e.err != nil {
 		return "", false, nil, nil, e.err
@@ -268,11 +259,32 @@ func (e *emitter) file(f *ast.File) {
 	e.p("package ")
 	e.p(f.Name.Name)
 	e.p("\n\n")
-	// A printf-message `assert` lowers to `fmt.Sprintf`, so the file needs the fmt
-	// import. Inject it once, right after the package clause (imports must precede
-	// other declarations), when the file uses fmt but does not already import it.
-	if needsFmtImport(f) && !importsPkg(f, "fmt") {
-		e.p("import \"fmt\"\n\n")
+	// A printf-message `assert` lowers to `fmt.Sprintf`, and single-file mode appends
+	// each enum's codecs (genEnumCodecs) to the file, so the file may need fmt, plus
+	// encoding/json for an enum with a payload variant. Inject each import once,
+	// right after the package clause (imports must precede other declarations), when
+	// the file does not already import it under a usable name.
+	var codecEnums []*sema.Enum
+	if !e.suppressPrelude {
+		codecEnums = fileEnums([]*ast.File{f}, e.info)
+	}
+	var inject []string
+	jsonQ, haveJSON := importName(f, "encoding/json")
+	if !haveJSON && anyEnumHasPayload(codecEnums) {
+		inject = append(inject, "\"encoding/json\"")
+		jsonQ = "json"
+	}
+	fmtQ, haveFmt := importName(f, "fmt")
+	if (needsFmtImport(f) && !importsPkg(f, "fmt")) || (len(codecEnums) > 0 && !haveFmt) {
+		inject = append(inject, "\"fmt\"")
+		fmtQ = "fmt"
+	}
+	switch len(inject) {
+	case 0:
+	case 1:
+		e.p("import " + inject[0] + "\n\n")
+	default:
+		e.p("import (\n" + strings.Join(inject, "\n") + "\n)\n\n")
 	}
 	// When any function returns a closed-E Result, the generic sum encoding
 	// (resultPrelude, §8.1) must be in scope. It is emitted once, after the import
@@ -299,6 +311,10 @@ func (e *emitter) file(f *ast.File) {
 	if !e.suppressPrelude && e.usedOptionHelper {
 		e.p(optionPrelude)
 		e.p("\n\n")
+	}
+	for _, en := range codecEnums {
+		e.p(genEnumCodecs(en, fmtQ, jsonQ))
+		e.p("\n")
 	}
 }
 
@@ -333,10 +349,9 @@ func (e *emitter) decl(d ast.Decl) {
 	}
 }
 
-// enumDecl lowers a goal `enum` to the §8.1 closed-sum encoding: a marker
-// interface, one struct per variant, and a marker method per variant. The
-// variants come from the resolved sema.Enum so a field type carrying an embedded
-// comma is rendered correctly.
+// enumDecl lowers a goal `enum` to the §8.1 boxed encoding (genEnum). The enum's
+// receiver methods become ordinary methods on the box, emitted by funcDecl; its
+// codecs are appended by file() or, in package mode, by the package driver.
 func (e *emitter) enumDecl(d *ast.EnumDecl) {
 	if d.Name == nil {
 		e.fail("enum declaration has no name")
@@ -347,28 +362,7 @@ func (e *emitter) enumDecl(d *ast.EnumDecl) {
 		e.fail("enum %s not resolved", d.Name.Name)
 		return
 	}
-	methods := e.enumMethods[en.Name]
-	if len(methods) == 0 {
-		// No receiver methods: emit the byte-identical marker-only encoding so the
-		// self-host fixpoint over existing enums is unaffected.
-		e.p(genEnum(en))
-		return
-	}
-	// Fold each method's signature into the enum's Go interface (mirror
-	// sealedInterfaceDecl), then emit the variant structs and marker methods. The
-	// shared free function and per-variant forwarders are emitted by funcDecl.
-	e.p("type " + en.Name + " interface {\n")
-	for _, m := range methods {
-		if m.Name == nil {
-			e.fail("enum %s has a receiver method with no name", en.Name)
-			return
-		}
-		e.p(m.Name.Name)
-		e.funcSig(m.Type)
-		e.p("\n")
-	}
-	e.p("is" + en.Name + "()\n}\n\n")
-	e.p(genEnumVariants(en))
+	e.p(genEnum(en))
 }
 
 // sealedInterfaceDecl lowers `sealed interface Name { methods }` to a Go interface
@@ -470,9 +464,15 @@ func (e *emitter) genDecl(d *ast.GenDecl) {
 	if multi {
 		e.p("(\n")
 	}
+	// A single-spec declaration ends without a newline: its caller separates
+	// statements, and inside a body a second newline would put a blank line before
+	// the next statement's /*line*/ directive, which gofmt then strands on a line of
+	// its own — shifting that statement's reported line by one.
 	for _, s := range d.Specs {
 		e.spec(s)
-		e.p("\n")
+		if multi {
+			e.p("\n")
+		}
 	}
 	if multi {
 		e.p(")")
@@ -596,28 +596,17 @@ func (e *emitter) funcDecl(d *ast.FuncDecl) {
 		e.nativeErr, e.leadNames = prevNativeErr, prevLeadNames
 	}()
 
-	// A value-receiver method on an enum (sum type) cannot lower to a Go method —
-	// the enum's Go type is an interface, and Go rejects a method with an interface
-	// receiver. Route it to enumMethodDecl, which emits a shared free function
-	// (holding the body) plus one forwarding method per variant. The scope setup
-	// above (recvTypes/curParams/gensym) already covers the free function's body.
+	// A pointer receiver on an enum (`func (v *E) m()`) is not a supported form
+	// (sema.CheckEnumReceiver reports it, located); this guard keeps `goal build` from
+	// emitting it for the same form. A value receiver lowers to an ordinary method on
+	// the §8.1 box.
 	if d.Recv != nil && len(d.Recv.List) > 0 {
 		recvType := d.Recv.List[0].Type
-		// A POINTER receiver on an enum (`func (v *E) m()`) is not a supported form:
-		// the enum lowers to a Go interface, and Go forbids a pointer-to-interface
-		// receiver. Routing it through enumMethodDecl would emit forwarders that fail
-		// go/types, so reject it here with a clear transpile error instead of shipping
-		// broken Go. sema.CheckEnumReceiver surfaces the located goal diagnostic; this
-		// guard keeps `goal build` from emitting non-compiling output for the same form.
 		if _, isPtr := recvType.(*ast.StarExpr); isPtr {
 			if en := enumOf(e.info, recvBaseType(recvType)); en != nil {
-				e.fail("method on sum type %s has a pointer receiver, which is not supported: a sum type lowers to a Go interface and cannot carry a pointer receiver; use a value receiver", en.Name)
+				e.fail("method on sum type %s has a pointer receiver, which is not supported; use a value receiver", en.Name)
 				return
 			}
-		}
-		if en := enumOf(e.info, recvBaseType(recvType)); en != nil {
-			e.enumMethodDecl(d, en)
-			return
 		}
 	}
 	e.p("func ")
@@ -633,89 +622,6 @@ func (e *emitter) funcDecl(d *ast.FuncDecl) {
 		e.p(" ")
 		e.block(d.Body)
 	}
-}
-
-// enumMethodDecl lowers a value-receiver method on an enum to (1) a shared free
-// function `E_M(recv E, params...) results { body }` — the receiver becomes the
-// first parameter, so the body copies over verbatim — and (2) one forwarding
-// method per variant `func (recv E_V) M(params...) results { return E_M(recv,
-// args...) }`. The interface method signature itself is folded into the enum's
-// Go interface by enumDecl, so all three agree. Value receivers only (a pointer
-// receiver on an enum is diagnosed by a later story).
-func (e *emitter) enumMethodDecl(d *ast.FuncDecl, en *sema.Enum) {
-	if d.Name == nil {
-		e.fail("enum %s has a receiver method with no name", en.Name)
-		return
-	}
-	if d.Body == nil {
-		e.fail("enum method %s.%s has no body", en.Name, d.Name.Name)
-		return
-	}
-	recvField := d.Recv.List[0]
-	// The receiver name binds the body's `recv.field` accesses; synthesize one when
-	// the source left the receiver unnamed (then the body cannot reference it, so any
-	// fresh name is safe) or named it `_`.
-	recvName := ""
-	if len(recvField.Names) > 0 && recvField.Names[0] != nil && recvField.Names[0].Name != "_" {
-		recvName = recvField.Names[0].Name
-	}
-	if recvName == "" {
-		recvName = e.gensym("recv")
-	}
-	free := en.Name + "_" + d.Name.Name
-	// (1) shared free function: receiver-as-first-parameter, then the method's params.
-	e.p("func " + free + "(" + recvName + " ")
-	e.expr(recvField.Type)
-	if d.Type != nil && d.Type.Params != nil {
-		for _, f := range d.Type.Params.List {
-			e.p(", ")
-			e.field(f)
-		}
-	}
-	e.p(")")
-	e.funcResults(d.Type)
-	e.p(" ")
-	e.block(d.Body)
-	// (2) one forwarding method per variant that delegates to the free function.
-	hasResults := d.Type != nil && d.Type.Results != nil && len(d.Type.Results.List) > 0
-	args := enumMethodArgNames(d.Type)
-	for _, v := range en.Variants {
-		e.p("\n\n")
-		e.p("func (" + recvName + " " + en.Name + "_" + v.Name + ") " + d.Name.Name)
-		e.funcSig(d.Type)
-		e.p(" {\n")
-		if hasResults {
-			e.p("return ")
-		}
-		e.p(free + "(" + recvName)
-		for _, a := range args {
-			e.p(", " + a)
-		}
-		e.p(")\n}")
-	}
-}
-
-// enumMethodArgNames returns the call arguments a forwarder passes to the shared
-// free function: the method's parameter names in order, with a trailing `...` on a
-// variadic final parameter so the spread is preserved.
-func enumMethodArgNames(t *ast.FuncType) []string {
-	if t == nil || t.Params == nil {
-		return nil
-	}
-	var out []string
-	n := len(t.Params.List)
-	for i, f := range t.Params.List {
-		spread := ""
-		if _, isVariadic := f.Type.(*ast.Ellipsis); isVariadic && i == n-1 {
-			spread = "..."
-		}
-		for _, id := range f.Names {
-			if id != nil && id.Name != "" {
-				out = append(out, id.Name+spread)
-			}
-		}
-	}
-	return out
 }
 
 // closedResultTE reports the T and E type texts of a closed-E Result[T, E] return
@@ -1089,11 +995,14 @@ func (e *emitter) assertStmt(s *ast.AssertStmt) {
 
 func (e *emitter) ifStmt(s *ast.IfStmt) {
 	e.p("if ")
+	prevHeader := e.inHeader
+	e.inHeader = true
 	if s.Init != nil {
 		e.stmt(s.Init)
 		e.p("; ")
 	}
 	e.expr(s.Cond)
+	e.inHeader = prevHeader
 	e.p(" ")
 	e.block(s.Body)
 	if s.Else != nil {
@@ -1104,6 +1013,8 @@ func (e *emitter) ifStmt(s *ast.IfStmt) {
 
 func (e *emitter) forStmt(s *ast.ForStmt) {
 	e.p("for ")
+	prevHeader := e.inHeader
+	e.inHeader = true
 	if s.Init != nil || s.Post != nil {
 		if s.Init != nil {
 			e.stmt(s.Init)
@@ -1121,6 +1032,7 @@ func (e *emitter) forStmt(s *ast.ForStmt) {
 		e.expr(s.Cond)
 		e.p(" ")
 	}
+	e.inHeader = prevHeader
 	e.block(s.Body)
 }
 
@@ -1130,6 +1042,8 @@ func (e *emitter) forStmt(s *ast.ForStmt) {
 // statement lists; gofmt normalizes the layout afterward.
 func (e *emitter) switchStmt(s *ast.SwitchStmt) {
 	e.p("switch ")
+	prevHeader := e.inHeader
+	e.inHeader = true
 	if s.Init != nil {
 		e.stmt(s.Init)
 		e.p("; ")
@@ -1138,6 +1052,7 @@ func (e *emitter) switchStmt(s *ast.SwitchStmt) {
 		e.expr(s.Tag)
 		e.p(" ")
 	}
+	e.inHeader = prevHeader
 	e.p("{\n")
 	if s.Body != nil {
 		for _, c := range s.Body.List {
@@ -1175,11 +1090,14 @@ func (e *emitter) caseClause(c *ast.CaseClause) {
 // the asserted types.
 func (e *emitter) typeSwitchStmt(s *ast.TypeSwitchStmt) {
 	e.p("switch ")
+	prevHeader := e.inHeader
+	e.inHeader = true
 	if s.Init != nil {
 		e.stmt(s.Init)
 		e.p("; ")
 	}
 	e.stmt(s.Assign)
+	e.inHeader = prevHeader
 	e.p(" {\n")
 	if s.Body != nil {
 		for _, c := range s.Body.List {
@@ -1239,7 +1157,10 @@ func (e *emitter) rangeStmt(s *ast.RangeStmt) {
 		e.p(" ")
 	}
 	e.p("range ")
+	prevHeader := e.inHeader
+	e.inHeader = true
 	e.expr(s.X)
+	e.inHeader = prevHeader
 	e.p(" ")
 	e.block(s.Body)
 }
@@ -1782,15 +1703,15 @@ func containsCall(x ast.Expr) bool {
 
 // selectorExpr emits a selector, lowering a data-less enum variant reference —
 // local (`Status.Pending`) or package-qualified (`pkg.Enum.Variant`), both of which
-// parse to a SelectorExpr — to its construction encoding `key(key_Variant{})`. The
+// parse to a SelectorExpr — to its construction encoding `key{Variant: key_Variant{}}`. The
 // guard (enumRef) requires the base to name a resolved enum whose variant set contains
 // the selector, so ordinary selectors (`io.Writer`, `c.n`) are emitted unchanged.
 func (e *emitter) selectorExpr(x *ast.SelectorExpr) {
 	if key, ok := enumRef(x.X); ok && x.Sel != nil {
 		// A data-less variant reference, local (`Status.Pending`) or package-qualified
-		// (`pkg.Enum.Variant`), lowers to its §8.1 construction `key(key_Variant{})`.
+		// (`pkg.Enum.Variant`), lowers to its §8.1 construction.
 		if en := enumOf(e.info, key); en != nil && en.VSet[x.Sel.Name] {
-			e.p(fmt.Sprintf("%s(%s_%s{})", key, key, x.Sel.Name))
+			e.p(e.enumBoxOpen(key, x.Sel.Name) + "{}" + e.enumBoxClose())
 			return
 		}
 	}
@@ -1812,8 +1733,8 @@ func (e *emitter) selectorExpr(x *ast.SelectorExpr) {
 }
 
 // variantLit emits a payload variant construction `Enum.V(label: x)` as its
-// encoding `Enum(Enum_V{Label: x})`: labels are exported and argument values are
-// emitted recursively, so a nested construction in a payload lowers for free.
+// encoding `Enum{Variant: Enum_V{Label: x}}`: labels are exported and argument values
+// are emitted recursively, so a nested construction in a payload lowers for free.
 func (e *emitter) variantLit(x *ast.VariantLit) {
 	key, ok := enumRef(x.Enum)
 	if !ok || enumOf(e.info, key) == nil {
@@ -1824,7 +1745,12 @@ func (e *emitter) variantLit(x *ast.VariantLit) {
 		e.fail("variant construction has no variant tag")
 		return
 	}
-	e.p(fmt.Sprintf("%s(%s_%s{", key, key, x.Variant.Name))
+	e.p(e.enumBoxOpen(key, x.Variant.Name) + "{")
+	// The arguments sit inside the variant's braces, where a composite literal is
+	// never ambiguous, so they need no header parentheses.
+	prevHeader := e.inHeader
+	e.inHeader = false
+	defer func() { e.inHeader = prevHeader }()
 	for i, a := range x.Args {
 		if i > 0 {
 			e.p(", ")
@@ -1840,13 +1766,34 @@ func (e *emitter) variantLit(x *ast.VariantLit) {
 		}
 		e.expr(la.Value)
 	}
-	e.p("})")
+	e.inHeader = prevHeader
+	e.p("}" + e.enumBoxClose())
+}
+
+// enumBoxOpen opens the §8.1 construction of variant v of the enum named key:
+// `key{Variant: key_v`, which the caller completes with the variant struct's braces
+// and enumBoxClose. In an if/for/switch header the construction is parenthesized,
+// since Go would otherwise read its brace as the start of the statement's block.
+func (e *emitter) enumBoxOpen(key, v string) string {
+	open := key + "{Variant: " + key + "_" + v
+	if e.inHeader {
+		return "(" + open
+	}
+	return open
+}
+
+// enumBoxClose closes a construction opened by enumBoxOpen.
+func (e *emitter) enumBoxClose() string {
+	if e.inHeader {
+		return "})"
+	}
+	return "}"
 }
 
 // exprText renders an expression to its Go source text without writing it to the
 // main output — used for the `assert` panic message (the source-expression text)
 // and an alias's underlying type. It renders through a fresh sub-emitter that shares
-// the lowering context (info/renames/typeDecls), so a copied-Builder panic from
+// the lowering context (info/renames), so a copied-Builder panic from
 // swapping e.b is avoided and any lowering inside the expression is applied.
 func (e *emitter) exprText(x ast.Expr) string {
 	sub := &emitter{
@@ -1855,8 +1802,6 @@ func (e *emitter) exprText(x ast.Expr) string {
 		renames:       e.renames,
 		bindingFields: e.bindingFields,
 		fileIdents:    e.fileIdents,
-		typeDecls:   e.typeDecls,
-		enumMethods: e.enumMethods,
 		// Share the gensym reservation set by reference so a name minted while
 		// re-emitting the sub-expression (e.g. the goalSome temp) cannot collide
 		// with a parent temp. fnKind/closedT/closedE are intentionally NOT copied:
@@ -1871,6 +1816,10 @@ func (e *emitter) exprText(x ast.Expr) string {
 		// nil map; every lookup then reports "not found" exactly as nil would.
 		recvTypes: map[string]string{},
 		curParams: map[string]string{},
+		// The sub-emitter starts with nothing hoisted, and on no probe pass: a nil
+		// resolvedMatchTypes means no match result type has been recovered.
+		hoisted:            map[ast.Expr]string{},
+		resolvedMatchTypes: nil,
 	}
 	sub.expr(x)
 	// Mirror emitFileWith's contract: the sub-emitter produces a usedOption flag and
@@ -1882,41 +1831,6 @@ func (e *emitter) exprText(x ast.Expr) string {
 		e.err = sub.err
 	}
 	return sub.b.String()
-}
-
-// buildTypeDecls maps each in-file `type X …` to its underlying form: "struct",
-// "interface", or — for an alias — the rendered underlying type text. The §8.5
-// `...defaults` zero recovery resolves a field type through these alias chains. It
-// is the AST-native replacement for analyze.Tables.TypeDecls (token-scanned).
-func (e *emitter) buildTypeDecls(f *ast.File) map[string]string {
-	m := map[string]string{}
-	if f == nil {
-		return m
-	}
-	for _, d := range f.Decls {
-		gd, ok := d.(*ast.GenDecl)
-		if !ok || gd.Tok.String() != "type" {
-			continue
-		}
-		for _, s := range gd.Specs {
-			ts, ok := s.(*ast.TypeSpec)
-			if !ok || ts.Name == nil {
-				continue
-			}
-			match ts.Type {
-				*ast.StructType => {
-					m[ts.Name.Name] = "struct"
-				}
-				*ast.InterfaceType => {
-					m[ts.Name.Name] = "interface"
-				}
-				_ => {
-					m[ts.Name.Name] = e.exprText(ts.Type)
-				}
-			}
-		}
-	}
-	return m
 }
 
 // compositeLit emits a composite literal, expanding a `...defaults` spread element
@@ -1965,14 +1879,8 @@ func (e *emitter) compositeLit(x *ast.CompositeLit) {
 // a sum type, or a method-bearing interface) is a located error, not a silent zero.
 // Mirrors internal/pass.Defaults over the resolved AST + sema facts.
 func (e *emitter) defaultEntries(x *ast.CompositeLit, pos token.Pos) []string {
-	id, ok := x.Type.(*ast.Ident)
+	fields, ok := e.defaultsFields(x.Type)
 	if !ok {
-		e.fail("`...defaults` is not inside a named struct literal")
-		return nil
-	}
-	fields, ok := structFieldsOf(e.info, id.Name)
-	if !ok {
-		e.fail("`...defaults` for unknown struct type %q (no `type %s struct{…}` in this file)", id.Name, id.Name)
 		return nil
 	}
 	present := presentFieldNames(x.Elts)
@@ -1981,13 +1889,43 @@ func (e *emitter) defaultEntries(x *ast.CompositeLit, pos token.Pos) []string {
 		if present[f.Name] {
 			continue
 		}
-		if reason := sema.ZeroSafety(f.Type, e.typeDecls, e.info, 0); reason != "" {
+		if reason := sema.ZeroSafety(f.Type, e.info, 0); reason != "" {
 			e.fail("`...defaults` at %s cannot default field `%s` of type `%s`: %s", pos, f.Name, f.Type, reason)
 			return nil
 		}
-		entries = append(entries, fmt.Sprintf("%s: %s", f.Name, zeroLit(f.Type, e.typeDecls, 0)))
+		entries = append(entries, fmt.Sprintf("%s: %s", f.Name, zeroLit(f.Type, e.info, 0)))
 	}
 	return entries
+}
+
+// defaultsFields resolves the struct a `...defaults` literal names: a local struct
+// (`T`), or an exported struct of a goal-authored import (`pkg.T`), whose exported
+// fields the spread fills. Any other type fails the transpile.
+func (e *emitter) defaultsFields(t ast.Expr) ([]sema.Field, bool) {
+	match t {
+		*ast.Ident(id) => {
+			fields, ok := structFieldsOf(e.info, id.Name)
+			if !ok {
+				e.fail("`...defaults` for unknown struct type %q (no `type %s struct{…}` in this package)", id.Name, id.Name)
+			}
+			return fields, ok
+		}
+		*ast.SelectorExpr(sel) => {
+			name := typeExprString(sel)
+			alias, isIdent := sel.X.(*ast.Ident)
+			if isIdent && e.info != nil && e.info.GoalPackages[alias.Name] {
+				if fields, ok := e.info.GoalStructs[name]; ok {
+					return fields, true
+				}
+			}
+			e.fail("`...defaults` for %s: the fields of a struct from a plain-Go package (or an unexported one) are unknown", name)
+			return nil, false
+		}
+		_ => {
+			e.fail("`...defaults` is not inside a named struct literal")
+			return nil, false
+		}
+	}
 }
 
 // deriveOverride is one entry of a bodied derive func's returned composite
@@ -2072,7 +2010,7 @@ func overridesFromLit(cl *ast.CompositeLit) []deriveOverride {
 			continue
 		}
 		if id, ok := kv.Value.(*ast.Ident); ok && id.Name == "_" {
-			out = append(out, deriveOverride{Name: key.Name, Skip: true})
+			out = append(out, deriveOverride{Value: nil, Name: key.Name, Skip: true})
 			continue
 		}
 		out = append(out, deriveOverride{Name: key.Name, Value: kv.Value})
@@ -2985,7 +2923,9 @@ func (e *emitter) unwrapClosed(name string, u *ast.UnwrapExpr, discard bool, tok
 	e.p(".(type) {\n")
 	e.p(fmt.Sprintf("case Ok[%s, %s]:\n%s = %s.Value\n", sig.T, sig.E, lhs, guard))
 	e.p(fmt.Sprintf("case Err[%s, %s]:\nreturn Err[%s, %s]{Value: %s}\n", sig.T, sig.E, e.closedT, e.closedE, errValue))
-	e.p(fmt.Sprintf("default:\npanic(%q)\n}", fmt.Sprintf("unreachable: non-exhaustive Result[%s, %s] (compiler invariant violated)", sig.T, sig.E)))
+	e.p("default:\n")
+	e.unreachableDefault(u.Pos(), fmt.Sprintf("a nil Result[%s, %s] reached the `?`", sig.T, sig.E))
+	e.p("\n}")
 }
 
 // bodyHasUnwrap reports whether a function body contains any `?` site, so the
@@ -3241,12 +3181,12 @@ var stdlibErrorOnly = map[string]bool{
 func (e *emitter) calleeSig(x ast.Expr) (sema.FuncSig, bool) {
 	call, ok := x.(*ast.CallExpr)
 	if !ok {
-		return sema.FuncSig{}, false
+		return sema.FuncSig{Mode: sema.Mode.ModeNone}, false
 	}
 	match call.Fun {
 		*ast.Ident(fn) => {
 			if e.info == nil || e.info.FuncSignatures == nil {
-				return sema.FuncSig{}, false
+				return sema.FuncSig{Mode: sema.Mode.ModeNone}, false
 			}
 			sig, ok := e.info.FuncSignatures[fn.Name]
 			return sig, ok
@@ -3254,7 +3194,7 @@ func (e *emitter) calleeSig(x ast.Expr) (sema.FuncSig, bool) {
 		*ast.SelectorExpr(fn) => {
 			pkg, ok := fn.X.(*ast.Ident)
 			if !ok || fn.Sel == nil {
-				return sema.FuncSig{}, false
+				return sema.FuncSig{Mode: sema.Mode.ModeNone}, false
 			}
 		// A `recv.M(...)` whose `recv` is a receiver/parameter resolves through the
 		// receiver's type method set — so a `?` on a method returning a Result (or a
@@ -3271,11 +3211,11 @@ func (e *emitter) calleeSig(x ast.Expr) (sema.FuncSig, bool) {
 		if stdlibErrorOnly[pkg.Name+"."+fn.Sel.Name] {
 			return sema.FuncSig{Mode: sema.Mode.ModeResult, Arity: 1, EndsInError: true}, true
 		}
-		return sema.FuncSig{}, false
+		return sema.FuncSig{Mode: sema.Mode.ModeNone}, false
 		}
 		_ => {}
 	}
-	return sema.FuncSig{}, false
+	return sema.FuncSig{Mode: sema.Mode.ModeNone}, false
 }
 
 // methodCalleeSig resolves the `?`-relevant signature of method `method` called on
@@ -3287,11 +3227,11 @@ func (e *emitter) calleeSig(x ast.Expr) (sema.FuncSig, bool) {
 // keeps the two-value default).
 func (e *emitter) methodCalleeSig(recv, method string) (sema.FuncSig, bool) {
 	if e.info == nil || e.recvTypes == nil {
-		return sema.FuncSig{}, false
+		return sema.FuncSig{Mode: sema.Mode.ModeNone}, false
 	}
 	typ, ok := e.recvTypes[recv]
 	if !ok || typ == "" {
-		return sema.FuncSig{}, false
+		return sema.FuncSig{Mode: sema.Mode.ModeNone}, false
 	}
 	for _, m := range e.info.Methods[typ] {
 		if m.Name == method {
@@ -3303,7 +3243,7 @@ func (e *emitter) methodCalleeSig(recv, method string) (sema.FuncSig, bool) {
 			return m.Return, true
 		}
 	}
-	return sema.FuncSig{}, false
+	return sema.FuncSig{Mode: sema.Mode.ModeNone}, false
 }
 
 // buildRecvTypes maps each receiver/parameter identifier of d to its base type name
@@ -3427,8 +3367,8 @@ const (
 	posVar                    // `var name T = match …`: each arm becomes `name = <body>`
 )
 
-// enumMatch lowers a `match` over an enum to a Go type-switch on the scrutinee's
-// dynamic type, over the §8.1 sum encoding (spec §8.2). It mirrors
+// enumMatch lowers a `match` over an enum to a Go type-switch on the dynamic type
+// of the box's Variant field, over the §8.1 sum encoding (spec §8.2). It mirrors
 // internal/pass.lowerMatch but reads the parsed arms and the variant field sets
 // off the AST / sema.Info instead of scanning tokens. A proven-exhaustive match
 // (no `_` arm) lowers to a panicking default; an explicit `_` rest arm becomes a
@@ -3452,8 +3392,8 @@ func (e *emitter) enumMatch(m *ast.MatchExpr, pos matchPos, name string) {
 		guard = e.gensym("v")
 		e.p(guard + " := ")
 	}
-	e.expr(m.Subject)
-	e.p(".(type) {\n")
+	e.enumScrutinee(m.Subject)
+	e.p(".Variant.(type) {\n")
 
 	var restArm *ast.MatchArm
 	for _, arm := range m.Arms {
@@ -3477,9 +3417,53 @@ func (e *emitter) enumMatch(m *ast.MatchExpr, pos matchPos, name string) {
 	if restArm != nil {
 		e.emitEnumArm(restArm, nil, en, guard, pos, name)
 	} else {
-		e.p(fmt.Sprintf("panic(%q)", fmt.Sprintf("unreachable: non-exhaustive %s (compiler invariant violated)", enumName)))
+		e.unreachableDefault(m.Match, fmt.Sprintf("a %s with no variant (a zero value) reached the match", enumName))
 	}
 	e.p("\n}")
+}
+
+// enumScrutinee emits a match subject as the operand of the box's `.Variant`
+// selector. It sits in the switch header, so an enum construction is parenthesized
+// there; any other operand that is not a primary expression is parenthesized so the
+// selector binds to the whole subject.
+func (e *emitter) enumScrutinee(x ast.Expr) {
+	prevHeader := e.inHeader
+	e.inHeader = true
+	defer func() { e.inHeader = prevHeader }()
+	if isPrimaryExpr(x) {
+		e.expr(x)
+		return
+	}
+	e.p("(")
+	e.expr(x)
+	e.p(")")
+}
+
+// isPrimaryExpr reports whether x can take a `.field` selector without parentheses.
+func isPrimaryExpr(x ast.Expr) bool {
+	match x {
+		*ast.Ident(_) => {
+			return true
+		}
+		*ast.SelectorExpr(_) => {
+			return true
+		}
+		*ast.CallExpr(_) => {
+			return true
+		}
+		*ast.IndexExpr(_) => {
+			return true
+		}
+		*ast.ParenExpr(_) => {
+			return true
+		}
+		*ast.VariantLit(_) => {
+			return true
+		}
+		_ => {
+			return false
+		}
+	}
 }
 
 // emitEnumArm emits one type-switch clause body: it renames the arm's payload
@@ -3630,7 +3614,7 @@ func (e *emitter) sealedMatch(m *ast.MatchExpr, pos matchPos, name string) {
 	if restArm != nil {
 		e.emitSealedArm(restArm, nil, guard, pos, name)
 	} else {
-		e.p(fmt.Sprintf("panic(%q)", "unreachable: non-exhaustive sealed match (compiler invariant violated)"))
+		e.unreachableDefault(m.Match, "a nil sealed-interface value reached the match")
 	}
 	e.p("\n}")
 }
@@ -3674,13 +3658,12 @@ func (e *emitter) resultMatch(m *ast.MatchExpr, pos matchPos, name string) {
 		e.closedResultMatch(m, pos, name)
 		return
 	}
-	okArm, errArm := armByVariant(m, "Ok"), armByVariant(m, "Err")
-	if okArm == nil || errArm == nil {
-		e.fail("Result match must have both Result.Ok and Result.Err arms")
-		return
-	}
+	okArm, errArm := armOrRest(m, "Ok"), armOrRest(m, "Err")
 	val, errVar := e.gensym("v"), e.gensym("err")
-	okBinding := bindingName(okArm.Pattern)
+	okBinding := ""
+	if okArm != nil {
+		okBinding = bindingName(okArm.Pattern)
+	}
 	okLHS := "_"
 	if okBinding != "" && usesIdent(okArm.Body, okBinding) {
 		okLHS = val
@@ -3688,9 +3671,17 @@ func (e *emitter) resultMatch(m *ast.MatchExpr, pos matchPos, name string) {
 	e.p(okLHS + ", " + errVar + " := ")
 	e.expr(m.Subject)
 	e.p("\nif " + errVar + " != nil {\n")
-	e.armBodyRenamedWrap(errArm.Body, bindingName(errArm.Pattern), errVar, pos, name)
+	if errArm == nil {
+		e.missingArm(m, "Result.Err")
+	} else {
+		e.armBodyRenamedWrap(errArm.Body, bindingName(errArm.Pattern), errVar, pos, name)
+	}
 	e.p("\n} else {\n")
-	e.armBodyRenamedWrap(okArm.Body, okBinding, val, pos, name)
+	if okArm == nil {
+		e.missingArm(m, "Result.Ok")
+	} else {
+		e.armBodyRenamedWrap(okArm.Body, okBinding, val, pos, name)
+	}
 	e.p("\n}")
 }
 
@@ -3702,12 +3693,14 @@ func (e *emitter) resultMatch(m *ast.MatchExpr, pos matchPos, name string) {
 // callee's signature, and the impossible third case panics (§8.2 wording).
 func (e *emitter) closedResultMatch(m *ast.MatchExpr, pos matchPos, name string) {
 	sig, _ := e.calleeSig(m.Subject)
-	okArm, errArm := armByVariant(m, "Ok"), armByVariant(m, "Err")
-	if okArm == nil || errArm == nil {
-		e.fail("Result match must have both Result.Ok and Result.Err arms")
-		return
+	okArm, errArm := armOrRest(m, "Ok"), armOrRest(m, "Err")
+	okBinding, errBinding := "", ""
+	if okArm != nil {
+		okBinding = bindingName(okArm.Pattern)
 	}
-	okBinding, errBinding := bindingName(okArm.Pattern), bindingName(errArm.Pattern)
+	if errArm != nil {
+		errBinding = bindingName(errArm.Pattern)
+	}
 	okUse := okBinding != "" && usesIdent(okArm.Body, okBinding)
 	errUse := errBinding != "" && usesIdent(errArm.Body, errBinding)
 
@@ -3724,35 +3717,74 @@ func (e *emitter) closedResultMatch(m *ast.MatchExpr, pos matchPos, name string)
 	if okUse {
 		e.p(okBinding + " := " + guard + ".Value\n")
 	}
-	e.stmtInlineArm(okArm.Body, pos, name)
+	if okArm == nil {
+		e.missingArm(m, "Result.Ok")
+	} else {
+		e.stmtInlineArm(okArm.Body, pos, name)
+	}
 	e.p(fmt.Sprintf("\ncase Err[%s, %s]:\n", sig.T, sig.E))
 	if errUse {
 		e.p(errBinding + " := " + guard + ".Value\n")
 	}
-	e.stmtInlineArm(errArm.Body, pos, name)
-	e.p(fmt.Sprintf("\ndefault:\npanic(%q)\n}", fmt.Sprintf("unreachable: non-exhaustive Result[%s, %s] (compiler invariant violated)", sig.T, sig.E)))
+	if errArm == nil {
+		e.missingArm(m, "Result.Err")
+	} else {
+		e.stmtInlineArm(errArm.Body, pos, name)
+	}
+	e.p("\ndefault:\n")
+	e.unreachableDefault(m.Match, fmt.Sprintf("a nil Result[%s, %s] reached the match", sig.T, sig.E))
+	e.p("\n}")
 }
 
 // optionMatch lowers `match opt { Option.Some(b) => …; Option.None => … }` to
 // `if o := opt; o != nil { b := *o; someBody } else { noneBody }`, where `o` is a
 // fresh local gensym. The Some binding keeps its name (declared only when used).
 func (e *emitter) optionMatch(m *ast.MatchExpr, pos matchPos, name string) {
-	someArm, noneArm := armByVariant(m, "Some"), armByVariant(m, "None")
-	if someArm == nil || noneArm == nil {
-		e.fail("Option match must have both Option.Some and Option.None arms")
-		return
-	}
+	someArm, noneArm := armOrRest(m, "Some"), armOrRest(m, "None")
 	o := e.gensym("o")
 	e.p("if " + o + " := ")
 	e.expr(m.Subject)
 	e.p("; " + o + " != nil {\n")
-	if b := bindingName(someArm.Pattern); b != "" && usesIdent(someArm.Body, b) {
-		e.p(b + " := *" + o + "\n")
+	if someArm == nil {
+		e.missingArm(m, "Option.Some")
+	} else {
+		if b := bindingName(someArm.Pattern); b != "" && usesIdent(someArm.Body, b) {
+			e.p(b + " := *" + o + "\n")
+		}
+		e.stmtInlineArm(someArm.Body, pos, name)
 	}
-	e.stmtInlineArm(someArm.Body, pos, name)
 	e.p("\n} else {\n")
-	e.stmtInlineArm(noneArm.Body, pos, name)
+	if noneArm == nil {
+		e.missingArm(m, "Option.None")
+	} else {
+		e.stmtInlineArm(noneArm.Body, pos, name)
+	}
 	e.p("\n}")
+}
+
+// unreachableDefault emits the panicking body of a lowered match's default clause
+// (or of the closed-E `?` type switch). The checker proved the match exhaustive, so
+// the clause is reached only by a value that holds no variant: a zero enum, or a nil
+// sealed interface or Result — possible through a `var`, a decode, or Go code. what
+// says which, and at is the match (or `?`) it names. In package mode a /*line*/
+// directive also points the panic's stack frame at the match, not at the last
+// statement directive before it.
+func (e *emitter) unreachableDefault(at token.Pos, what string) {
+	loc := fmt.Sprintf("line %d", at.Line)
+	if e.srcFile != "" {
+		e.p(fmt.Sprintf("/*line %s:%d*/", e.srcFile, at.Line))
+		loc = fmt.Sprintf("%s:%d", e.srcFile, at.Line)
+	}
+	e.p(fmt.Sprintf("panic(%q)", fmt.Sprintf("goal: %s at %s", what, loc)))
+}
+
+// missingArm emits the body of an Option or Result branch the match has no arm for,
+// not even a `_` rest-arm. The checker reports such a match ([non-exhaustive-match])
+// and the build refuses it, so this body runs only in a program built with
+// --nocheck; it is emitted rather than failing the transpile so that `goal check`'s
+// typed stage can still load the package.
+func (e *emitter) missingArm(m *ast.MatchExpr, variant string) {
+	e.unreachableDefault(m.Match, "a value this match has no arm for ("+variant+") reached the match")
 }
 
 // stmtInlineArm emits a match arm body into an enclosing scope (an if/else split or a
@@ -3771,6 +3803,21 @@ func (e *emitter) stmtInlineArm(body ast.Node, pos matchPos, name string) {
 		}
 	}
 	e.armWrap(body, pos, name)
+}
+
+// armOrRest returns the arm whose variant-pattern tag is variant, else the match's `_`
+// rest-arm, else nil. It is how an Option or Result match lowers a `_` arm, which
+// covers the builtin variant the match does not name, as it does for an enum.
+func armOrRest(m *ast.MatchExpr, variant string) *ast.MatchArm {
+	if arm := armByVariant(m, variant); arm != nil {
+		return arm
+	}
+	for _, arm := range m.Arms {
+		if _, ok := arm.Pattern.(*ast.RestPattern); ok {
+			return arm
+		}
+	}
+	return nil
 }
 
 // armByVariant returns the arm whose variant-pattern tag is variant, or nil.

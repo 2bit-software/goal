@@ -1,0 +1,21 @@
+package app
+
+import "errors"
+
+// A Result has exactly two variants. A match that handles Ok but neither Err nor a `_`
+// rest-arm is non-exhaustive.
+
+func parse(s string) Result[int, error] {
+	if s == "" {
+		return Result.Err(errors.New("empty"))
+	}
+	return Result.Ok(1)
+}
+
+func use(s string) int {
+	n := 0
+	match parse(s) { // want "missing variant `Result.Err`"
+		Result.Ok(v) => { n = v }
+	}
+	return n
+}

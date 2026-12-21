@@ -30,15 +30,18 @@ func AnalyzePackageInDirWith(srcs []string, dir string, resolve DirResolver) ([]
 	}
 	/*line package.goal:63*/ info := ResolvePackage(files)
 	/*line package.goal:64*/ var imports []*ast.ImportSpec
-
-	/*line package.goal:65*/
-	for _, f := range files {
+	/*line package.goal:65*/ for _, f := range files {
 		/*line package.goal:66*/ imports = append(imports, f.Imports...)
 	}
 	/*line package.goal:68*/ ferrs := EnrichForeign(info, imports, dir, resolve)
-	/*line package.goal:70*/ out := make([][]Diagnostic, len(files))
-	/*line package.goal:71*/ for i, f := range files {
-		/*line package.goal:72*/ out[i] = append(lexDiagnostics(srcs[i]), Check(f, info)...)
+	/*line package.goal:69*/ return CheckPackageFiles(srcs, files, info), ferrs, nil
+}
+
+//line package.goal:77
+func CheckPackageFiles(srcs []string, files []*ast.File, info *Info) [][]Diagnostic {
+	/*line package.goal:78*/ out := make([][]Diagnostic, len(files))
+	/*line package.goal:79*/ for i, f := range files {
+		/*line package.goal:80*/ out[i] = append(lexDiagnostics(srcs[i]), Check(f, info)...)
 	}
-	/*line package.goal:74*/ return out, ferrs, nil
+	/*line package.goal:82*/ return out
 }

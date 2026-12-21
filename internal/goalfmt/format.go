@@ -34,9 +34,7 @@ func expandMatchArms(src string, file *ast.File) string {
 		/*line format.goal:63*/ return src
 	}
 	/*line format.goal:65*/ var b strings.Builder
-
-	/*line format.goal:66*/
-	for i := 0; i < len(src); i++ {
+	/*line format.goal:66*/ for i := 0; i < len(src); i++ {
 		/*line format.goal:67*/ if inserts[i] {
 			/*line format.goal:68*/ b.WriteByte('\n')
 		}
@@ -60,9 +58,7 @@ func markNewline(src string, off int, inserts map[int]bool) {
 //line format.goal:93
 func collectMatches(file *ast.File) []*ast.MatchExpr {
 	/*line format.goal:94*/ var matches []*ast.MatchExpr
-
-	/*line format.goal:95*/
-	ast.Walk(matchCollector(func(n ast.Node) {
+	/*line format.goal:95*/ ast.Walk(matchCollector(func(n ast.Node) {
 		/*line format.goal:96*/ if m, ok := n.(*ast.MatchExpr); ok {
 			/*line format.goal:97*/ matches = append(matches, m)
 		}

@@ -15,9 +15,7 @@ import (
 //line propagate.goal:34
 func fixPropagate(src string, file *ast.File, info *sema.Info, decls map[string]string, changes *[]Change, reports *[]Report) []textedit.Replacement {
 	/*line propagate.goal:35*/ var reps []textedit.Replacement
-
-	/*line propagate.goal:36*/
-	for _, fn := range resultOptionFuncs(file, info) {
+	/*line propagate.goal:36*/ for _, fn := range resultOptionFuncs(file, info) {
 		/*line propagate.goal:37*/ isResult := isModeResult(info.FuncSignatures[fn.Name.Name].Mode)
 		/*line propagate.goal:38*/ sigT := info.FuncSignatures[fn.Name.Name].T
 		/*line propagate.goal:39*/ forEachBlock(fn.Body, func(list []ast.Stmt) {
@@ -91,9 +89,7 @@ func tryCollapseBinding(src string, fn *ast.FuncDecl, as *ast.AssignStmt, ifs *a
 //line propagate.goal:139
 func fixPropagateInit(src string, file *ast.File, info *sema.Info, decls map[string]string, changes *[]Change, reports *[]Report) []textedit.Replacement {
 	/*line propagate.goal:140*/ var reps []textedit.Replacement
-
-	/*line propagate.goal:141*/
-	for _, fn := range resultOptionFuncs(file, info) {
+	/*line propagate.goal:141*/ for _, fn := range resultOptionFuncs(file, info) {
 		/*line propagate.goal:142*/ if !isModeResult(info.FuncSignatures[fn.Name.Name].Mode) {
 			/*line propagate.goal:143*/ continue
 		}
@@ -140,9 +136,7 @@ func fixPropagateInit(src string, file *ast.File, info *sema.Info, decls map[str
 //line propagate.goal:194
 func resultOptionFuncs(file *ast.File, info *sema.Info) []*ast.FuncDecl {
 	/*line propagate.goal:195*/ var fns []*ast.FuncDecl
-
-	/*line propagate.goal:196*/
-	for _, d := range file.Decls {
+	/*line propagate.goal:196*/ for _, d := range file.Decls {
 		/*line propagate.goal:197*/ fn, ok := d.(*ast.FuncDecl)
 		/*line propagate.goal:198*/ if !ok || fn.Name == nil || fn.Body == nil {
 			/*line propagate.goal:199*/ continue
@@ -226,9 +220,7 @@ func propagationLHS(as *ast.AssignStmt, condVar string, isResult bool) (value st
 func optionDerefRewrites(fn *ast.FuncDecl, optVar string, from int) (reps []textedit.Replacement, ok bool) {
 	/*line propagate.goal:292*/ derefAt := map[int]*ast.StarExpr{}
 	/*line propagate.goal:293*/ var uses []*ast.Ident
-
-	/*line propagate.goal:294*/
-	ast.Walk(visitFn(func(n ast.Node) bool {
+	/*line propagate.goal:294*/ ast.Walk(visitFn(func(n ast.Node) bool {
 		/*line propagate.goal:295*/ switch x := n.(type) {
 		case *ast.StarExpr:
 			if id, ok := x.X.(*ast.Ident); ok && id.Name == optVar && id.Pos().Offset >= from {

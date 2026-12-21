@@ -244,20 +244,23 @@ func (ip *Interp) registerImports() {
 // `from func` keeps its ordinary registration: it has a real body and is invoked
 // by name as the registry conversion for bridged fields.
 //
-// isFuncDerive reports whether a FuncDecl modifier is `derive`. The ported
-// internal/ast models FuncMod as a goal `enum`, which lowers to a sealed
-// interface (ast.FuncMod_FuncDerive, ...), so the legacy `mod == ast.FuncDerive`
-// constant comparison becomes a type assertion — the same idiom eval.goal uses
-// for sema.Mode. The ported ast always populates Mod with a concrete variant, so
-// the interface is never nil.
-func isFuncDerive(m ast.FuncMod) bool { _, ok := m.(ast.FuncMod_FuncDerive); return ok }
+// isFuncDerive reports whether a FuncDecl modifier is `derive`. It matches rather
+// than type-asserting a variant struct, so it does not depend on how the backend
+// lowers an enum.
+func isFuncDerive(m ast.FuncMod) bool {
+	return match m {
+		ast.FuncMod.FuncDerive => true
+		_ => false
+	}
+}
 
-// isSeverityError reports whether a diagnostic severity is Error. The ported
-// internal/sema models Severity as a goal `enum` (sealed interface:
-// sema.Severity_Error / sema.Severity_Warning), so the legacy `d.Severity ==
-// sema.Error` comparison becomes a type assertion. sema.Check always sets a
-// concrete severity, so the interface is never nil.
-func isSeverityError(s sema.Severity) bool { _, ok := s.(sema.Severity_Error); return ok }
+// isSeverityError reports whether a diagnostic severity is Error.
+func isSeverityError(s sema.Severity) bool {
+	return match s {
+		sema.Severity.Error => true
+		_ => false
+	}
+}
 
 func (ip *Interp) registerFuncs() {
 	if ip.file == nil {
@@ -457,7 +460,7 @@ func (ip *Interp) callMethod(decl *ast.FuncDecl, recv Value, args []Value) ([]Va
 	// A method pushes a none-shaped signature: a `?` inside a method body is out
 	// of scope for this story and is the loud "outside a Result/Option function"
 	// refusal rather than a silent propagation.
-	ip.fnStack = append(ip.fnStack, sema.FuncSig{})
+	ip.fnStack = append(ip.fnStack, sema.FuncSig{Mode: sema.Mode.ModeNone})
 	defer func() { ip.fnStack = ip.fnStack[:len(ip.fnStack)-1] }()
 	if err := ip.execBlock(decl.Body, scope); err != nil {
 		var ret returnSignal
@@ -516,7 +519,7 @@ func (ip *Interp) findMain() *ast.FuncDecl {
 // unknown. It is the nil-safe gate the function-signature stack consults.
 func (ip *Interp) sigFor(name string) sema.FuncSig {
 	if ip.info == nil || ip.info.FuncSignatures == nil {
-		return sema.FuncSig{}
+		return sema.FuncSig{Mode: sema.Mode.ModeNone}
 	}
 	return ip.info.FuncSignatures[name]
 }
@@ -526,7 +529,7 @@ func (ip *Interp) sigFor(name string) sema.FuncSig {
 // no enclosing call boundary is the loud refusal rather than a panic).
 func (ip *Interp) curSig() (sema.FuncSig, bool) {
 	if len(ip.fnStack) == 0 {
-		return sema.FuncSig{}, false
+		return sema.FuncSig{Mode: sema.Mode.ModeNone}, false
 	}
 	return ip.fnStack[len(ip.fnStack)-1], true
 }

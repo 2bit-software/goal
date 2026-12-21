@@ -13,7 +13,7 @@ import (
 //line goal_stmt.goal:26
 func (p *parser) parseAssertStmt() *ast.AssertStmt {
 	/*line goal_stmt.goal:27*/ kw := p.expect(token.ASSERT)
-	/*line goal_stmt.goal:28*/ s := &ast.AssertStmt{Assert: kw.Pos}
+	/*line goal_stmt.goal:28*/ s := &ast.AssertStmt{Cond: nil, Msg: nil, Assert: kw.Pos}
 	/*line goal_stmt.goal:29*/ s.Cond = p.parseExpr()
 	/*line goal_stmt.goal:30*/ if p.at(token.COMMA) {
 		/*line goal_stmt.goal:31*/ comma := p.advance()
@@ -43,9 +43,7 @@ func (p *parser) collectDoc() *ast.DocComment {
 	}
 	/*line goal_stmt.goal:63*/ doc := &ast.DocComment{Slash: p.cur().Pos}
 	/*line goal_stmt.goal:64*/ var lineNums []int
-
-	/*line goal_stmt.goal:65*/
-	for p.at(token.DOC_COMMENT) {
+	/*line goal_stmt.goal:65*/ for p.at(token.DOC_COMMENT) {
 		/*line goal_stmt.goal:66*/ t := p.advance()
 		/*line goal_stmt.goal:67*/ doc.Lines = append(doc.Lines, stripDocPrefix(t.Lit))
 		/*line goal_stmt.goal:68*/ lineNums = append(lineNums, t.Pos.Line)
@@ -64,12 +62,8 @@ func stripDocPrefix(lit string) string {
 //line goal_stmt.goal:89
 func extractDoctests(lines []string, lineNums []int) []*ast.Doctest {
 	/*line goal_stmt.goal:90*/ var out []*ast.Doctest
-
-	/*line goal_stmt.goal:91*/
-	var cur *ast.Doctest
-
-	/*line goal_stmt.goal:92*/
-	for i, ln := range lines {
+	/*line goal_stmt.goal:91*/ var cur *ast.Doctest
+	/*line goal_stmt.goal:92*/ for i, ln := range lines {
 		/*line goal_stmt.goal:93*/ t := strings.TrimSpace(ln)
 		/*line goal_stmt.goal:94*/ if rest, ok := strings.CutPrefix(t, ">>>"); ok {
 			/*line goal_stmt.goal:95*/ cur = &ast.Doctest{Input: strings.TrimSpace(rest)}

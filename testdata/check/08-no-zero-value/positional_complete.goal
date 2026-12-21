@@ -1,0 +1,18 @@
+package app
+
+// A positional struct literal sets every field by position; Go rejects one that leaves
+// a field out, so it is complete by construction. Its unsafe map and interface fields
+// are therefore never reported as omitted (gap 5a of docs/checker-hardening.md).
+
+type Reader interface {
+	Read() string
+}
+
+type holder struct {
+	m      map[string]int
+	remote Reader
+}
+
+func positional(r Reader) holder {
+	return holder{map[string]int{}, r}
+}

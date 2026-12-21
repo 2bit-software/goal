@@ -57,7 +57,7 @@ match parse(input) {
 ```go
 func parse(s string) Result[Config, ParseError] {
 	if s == "" {
-		return Err[Config, ParseError]{Value: ParseError(ParseError_Empty{})}
+		return Err[Config, ParseError]{Value: ParseError{Variant: ParseError_Empty{}}}
 	}
 	return Ok[Config, ParseError]{Value: Config{Raw: s}}
 }
@@ -71,13 +71,13 @@ func handle(input string) {
 		e := __goal_e.Value
 		report(e)
 	default:
-		panic("unreachable: non-exhaustive Result[Config, ParseError] (compiler invariant violated)")
+		panic("goal: a nil Result[Config, ParseError] reached the `?` at line N")
 	}
 }
 ```
 
 `Result.Err(ParseError.Empty)` lowers in two composed steps: the `Result.Err(…)` wrap, and the
-inner enum construction `ParseError.Empty` → `ParseError(ParseError_Empty{})` (feature 01).
+inner enum construction `ParseError.Empty` → `ParseError{Variant: ParseError_Empty{}}` (feature 01).
 
 ### 2.2 `?` with matching error type (`examples/qclosed_prop_same`)
 
@@ -97,7 +97,7 @@ func loadFirst(a string) Result[Config, ParseError] {
 	case Err[Config, ParseError]:
 		return Err[Config, ParseError]{Value: __goal_e.Value}
 	default:
-		panic("unreachable: non-exhaustive Result[Config, ParseError] (compiler invariant violated)")
+		panic("goal: a nil Result[Config, ParseError] reached the `?` at line N")
 	}
 	return Ok[Config, ParseError]{Value: cfg}
 }
@@ -127,7 +127,7 @@ func load(s string) Result[Config, AppError] {
 	case Err[Config, ParseError]:
 		return Err[Config, AppError]{Value: toApp(__goal_e.Value)}
 	default:
-		panic("unreachable: non-exhaustive Result[Config, ParseError] (compiler invariant violated)")
+		panic("goal: a nil Result[Config, ParseError] reached the `?` at line N")
 	}
 	return Ok[Config, AppError]{Value: cfg}
 }

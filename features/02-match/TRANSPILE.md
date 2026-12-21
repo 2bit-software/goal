@@ -9,22 +9,22 @@ per-variant structs.
 
 ## 1. The lowering (§8.2)
 
-`match` lowers to a **Go type switch** over the variant structs:
+`match` lowers to a **Go type switch** on the enum box's `Variant` field, over the variant structs:
 
 ```go
-switch __goal_v := <scrutinee>.(type) {
+switch __goal_v := <scrutinee>.Variant.(type) {
 case <Enum>_<Variant>:
     <arm body, with bound fields rewritten to __goal_v.Field>
 ...
 default:
     // proven-exhaustive -> defensive panic (erasure-with-defensive-panic, §8.0)
-    panic("unreachable: non-exhaustive <Enum> (compiler invariant violated)")
+    panic("goal: a <Enum> with no variant (a zero value) reached the match at <file>:<line>")
 }
 ```
 
 - The type-switch guard variable is the hygienic `__goal_v` (§8 prefix). It is emitted **only when
   some arm actually references its binding**; otherwise the guard is omitted
-  (`switch <scrutinee>.(type)`) so no unused variable is produced.
+  (`switch <scrutinee>.Variant.(type)`) so no unused variable is produced.
 - **Payload binding maps onto type-switch narrowing.** The bound name (`a` in `Status.Active(a)`)
   *is* the narrowed value, so it is rewritten to `__goal_v`, and field reads on it are exported:
   `a.since` → `__goal_v.Since` (the goal field name capitalized to the exported Go field from §8.1).
@@ -48,7 +48,7 @@ match s {
 ```
 
 ```go
-switch __goal_v := s.(type) {
+switch __goal_v := s.Variant.(type) {
 case Status_Pending:
 	startOnboarding()
 case Status_Active:
@@ -56,7 +56,7 @@ case Status_Active:
 case Status_Cancelled:
 	logEvent(__goal_v.Reason, __goal_v.At)
 default:
-	panic("unreachable: non-exhaustive Status (compiler invariant violated)")
+	panic("goal: a Status with no variant (a zero value) reached the match at line N")
 }
 ```
 
@@ -70,7 +70,7 @@ match s {
 ```
 
 ```go
-switch __goal_v := s.(type) {
+switch __goal_v := s.Variant.(type) {
 case Status_Active:
 	render(__goal_v.Since)
 default:
@@ -89,7 +89,7 @@ return match s {
 ```
 
 ```go
-switch __goal_v := s.(type) {
+switch __goal_v := s.Variant.(type) {
 case Status_Pending:
 	return "pending"
 case Status_Active:
@@ -97,7 +97,7 @@ case Status_Active:
 case Status_Cancelled:
 	return __goal_v.Reason
 default:
-	panic("unreachable: non-exhaustive Status (compiler invariant violated)")
+	panic("goal: a Status with no variant (a zero value) reached the match at line N")
 }
 ```
 
@@ -116,7 +116,7 @@ var d string = match s {
 
 ```go
 var d string
-switch __goal_v := s.(type) {
+switch __goal_v := s.Variant.(type) {
 case Status_Pending:
 	d = "pending"
 case Status_Active:
@@ -124,7 +124,7 @@ case Status_Active:
 case Status_Cancelled:
 	d = __goal_v.Reason
 default:
-	panic("unreachable: non-exhaustive Status (compiler invariant violated)")
+	panic("goal: a Status with no variant (a zero value) reached the match at line N")
 }
 ```
 
@@ -136,7 +136,7 @@ assignment per arm — no closure.
 ## 3. Lowering rules (the general algorithm)
 
 1. **Scrutinee.** The text between `match` and the arm-block `{` becomes the type-switch operand:
-   `<scrutinee>.(type)`.
+   `<scrutinee>.Variant.(type)`.
 2. **Arm patterns.** `Enum.Variant` → `case Enum_Variant:` (the §8.1 struct name). `Enum.Variant(b)`
    additionally binds `b` (see 4). `_` → `default:` (real default; suppresses the panic).
 3. **Arm bodies.** Each body is rewritten (binding/field rewrite, below) and wrapped per position:
@@ -148,9 +148,11 @@ assignment per arm — no closure.
    `__goal_v.F` (exported). Non-field selectors on `b` keep their selector, only the base is
    renamed.
 5. **Default.** If a `_` arm exists, its body is the `default`. Otherwise emit the defensive
-   `panic("unreachable: non-exhaustive <Enum> (compiler invariant violated)")`.
+   `panic("goal: a <Enum> with no variant (a zero value) reached the match at <file>:<line>")`. Every
+   variant is handled, so only an enum holding no variant (a zero value) reaches it; in package mode a
+   `/*line*/` directive also locates the panic at the match. A single-file transpile names `line N`.
 6. **Guard variable.** Emit `__goal_v :=` only if step 4 produced at least one `__goal_v` reference;
-   else `switch <scrutinee>.(type)`.
+   else `switch <scrutinee>.Variant.(type)`.
 
 Everything outside a `match` (and the `enum` declarations, lowered via the reused §8.1 path) is
 passed through verbatim and the whole output is `go/format`-ed.

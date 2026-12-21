@@ -1,0 +1,198 @@
+package typecheck
+
+import (
+	"fmt"
+	"go/ast"
+	"go/types"
+	"strings"
+
+	"goal/internal/sema"
+)
+
+// CheckSumTypeEncoding is the typed half of the sum-type encoding check
+// (docs/checker-hardening.md, gap 7). sema's half flags a struct field tagged for
+// encoding/json or YAML; this one flags the call itself, so a value of an untagged
+// struct is caught too. It reports a call to an encoding/json or gopkg.in/yaml.v2/v3
+// encode or decode entry point whose value reaches — through pointers, slices, arrays,
+// maps and exported struct fields — a sealed interface or a Result: both lower to Go
+// interfaces, which those codecs cannot decode. The walk stops at a type with its own
+// codec (MarshalJSON or MarshalText), which is how a goal enum's box is left alone.
+func CheckSumTypeEncoding(p *Package) []Diagnostic {
+	var diags []Diagnostic
+	if p.Types == nil {
+		return diags
+	}
+	for _, f := range p.Files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			fn, idx, ok := encodingCall(p, call)
+			if !ok || idx >= len(call.Args) {
+				return true
+			}
+			t := p.Info.Types[call.Args[idx]].Type
+			if t == nil {
+				return true
+			}
+			held := undecodableIn(t, map[types.Type]bool{}, 0)
+			pos := p.GoalPos(call)
+			// A call outside goal source is generated (an enum's own codecs), not the
+			// author's.
+			if held == "" || !strings.HasSuffix(pos.Filename, ".goal") {
+				return true
+			}
+			diags = append(diags, Diagnostic{
+				Pos:      pos,
+				Severity: sema.Severity.Error,
+				Feature:  "01-enums",
+				Code:     "sum-type-encoding",
+				Message: fmt.Sprintf("`%s.%s` of a `%s` reaches %s, which encoding/json and yaml cannot decode (it lowers to a Go interface: there is no concrete type to decode into, and it encodes without saying which type it held) — store an enum, which encodes by variant, or a plain value",
+					fn.Pkg().Name(), fn.Name(), types.TypeString(t, qualifyForeign(p.Types)), held),
+			})
+			return true
+		})
+	}
+	return diags
+}
+
+// encodingCall reports whether call is an encode or decode entry point of encoding/json
+// or gopkg.in/yaml.v2/v3, with the callee and the index of the argument it encodes or
+// decodes: Marshal, MarshalIndent and Encode take the value first, Unmarshal second,
+// and Decode its only argument.
+func encodingCall(p *Package, call *ast.CallExpr) (*types.Func, int, bool) {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return nil, 0, false
+	}
+	fn, ok := p.Info.Uses[sel.Sel].(*types.Func)
+	if !ok || fn.Pkg() == nil {
+		return nil, 0, false
+	}
+	switch fn.Pkg().Path() {
+	case "encoding/json", "gopkg.in/yaml.v2", "gopkg.in/yaml.v3":
+	default:
+		return nil, 0, false
+	}
+	switch fn.Name() {
+	case "Marshal", "MarshalIndent", "Encode", "Decode":
+		return fn, 0, true
+	case "Unmarshal":
+		return fn, 1, true
+	}
+	return nil, 0, false
+}
+
+// undecodableIn returns a description of the sealed interface or Result that values of
+// t reach, or "" when they reach none. seen guards against a type that contains itself;
+// depth bounds the walk.
+func undecodableIn(t types.Type, seen map[types.Type]bool, depth int) string {
+	t = types.Unalias(t)
+	if t == nil || depth > 32 || seen[t] {
+		return ""
+	}
+	seen[t] = true
+	switch u := t.(type) {
+	case *types.Pointer:
+		return undecodableIn(u.Elem(), seen, depth+1)
+	case *types.Slice:
+		return undecodableIn(u.Elem(), seen, depth+1)
+	case *types.Array:
+		return undecodableIn(u.Elem(), seen, depth+1)
+	case *types.Map:
+		if held := undecodableIn(u.Key(), seen, depth+1); held != "" {
+			return held
+		}
+		return undecodableIn(u.Elem(), seen, depth+1)
+	case *types.Struct:
+		return undecodableField(u, seen, depth)
+	case *types.Named:
+		return undecodableNamed(u, seen, depth)
+	}
+	return ""
+}
+
+// undecodableNamed is undecodableIn for a named type: a goal sum type is itself the
+// answer, a type with its own codec ends the walk, and any other is judged by its
+// underlying type.
+func undecodableNamed(n *types.Named, seen map[types.Type]bool, depth int) string {
+	if isEnumBox(n) {
+		return undecodableVariants(n, seen, depth)
+	}
+	if hasCodec(n) {
+		return ""
+	}
+	if it, ok := n.Underlying().(*types.Interface); ok {
+		name := n.Obj().Name()
+		for i := 0; i < it.NumMethods(); i++ {
+			if it.Method(i).Name() == "is"+name {
+				if name == "Result" {
+					return "a Result"
+				}
+				return "sealed interface `" + name + "`"
+			}
+		}
+		return ""
+	}
+	return undecodableIn(n.Underlying(), seen, depth+1)
+}
+
+// undecodableVariants walks a goal enum's variant structs (`E_V`, declared beside the
+// box and carrying its marker): its generated codecs encode each payload field with
+// the codec too, so a sealed interface or Result there cannot decode either.
+func undecodableVariants(box *types.Named, seen map[types.Type]bool, depth int) string {
+	pkg := box.Obj().Pkg()
+	if pkg == nil {
+		return ""
+	}
+	prefix := box.Obj().Name() + "_"
+	for _, name := range pkg.Scope().Names() {
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		tn, ok := pkg.Scope().Lookup(name).(*types.TypeName)
+		if !ok {
+			continue
+		}
+		v, ok := tn.Type().(*types.Named)
+		if !ok {
+			continue
+		}
+		st, ok := v.Underlying().(*types.Struct)
+		if !ok {
+			continue
+		}
+		if held := undecodableField(st, seen, depth+1); held != "" {
+			return held + " (in enum `" + box.Obj().Name() + "`, variant `" + strings.TrimPrefix(name, prefix) + "`)"
+		}
+	}
+	return ""
+}
+
+// undecodableField walks a struct's exported fields, the only ones the codecs see.
+func undecodableField(st *types.Struct, seen map[types.Type]bool, depth int) string {
+	for i := 0; i < st.NumFields(); i++ {
+		f := st.Field(i)
+		if !f.Exported() {
+			continue
+		}
+		if held := undecodableIn(f.Type(), seen, depth+1); held != "" {
+			return held
+		}
+	}
+	return ""
+}
+
+// hasCodec reports whether n, or a pointer to it, has a MarshalJSON or MarshalText
+// method: its encoding is its own, so the walk stops there.
+func hasCodec(n *types.Named) bool {
+	ms := types.NewMethodSet(types.NewPointer(n))
+	codecs := []string{"MarshalJSON", "MarshalText"}
+	for _, name := range codecs {
+		if ms.Lookup(nil, name) != nil {
+			return true
+		}
+	}
+	return false
+}

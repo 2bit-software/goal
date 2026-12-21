@@ -1,0 +1,188 @@
+package sema
+
+// encoding.go is the sema half of the sum-type encoding check (docs/checker-hardening.md,
+// gap 7). An enum encodes and decodes by variant through its generated codecs, but a
+// sealed interface and a Result lower to Go interfaces: encoding/json and yaml marshal
+// whatever concrete value sits in one, without saying which type it was, and cannot
+// decode into one at all, having no concrete type to allocate. A struct whose fields are
+// tagged for one of those codecs therefore cannot round-trip such a field.
+
+import (
+	"fmt"
+	"reflect"
+	"strconv"
+	"strings"
+
+	"goal/internal/ast"
+	"goal/internal/token"
+)
+
+// encodingCodecs are the struct-tag keys of the codecs that cannot decode an interface.
+var encodingCodecs = []string{"json", "yaml"}
+
+// CheckSumTypeEncoding reports each struct field tagged for encoding/json or YAML whose
+// type holds a sealed interface or a Result — directly, or through a pointer, slice,
+// array, map key or value, Option, alias, or nested goal struct. A field every codec
+// tag of which is `-` is skipped by those codecs, so it is exempt.
+func CheckSumTypeEncoding(file *ast.File, info *Info) []Diagnostic {
+	var diags []Diagnostic
+	if file == nil || info == nil {
+		return diags
+	}
+	for _, d := range file.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.TYPE {
+			continue
+		}
+		for _, sp := range gd.Specs {
+			ts, ok := sp.(*ast.TypeSpec)
+			if !ok || ts.Name == nil {
+				continue
+			}
+			st, ok := ts.Type.(*ast.StructType)
+			if !ok || st.Fields == nil {
+				continue
+			}
+			for _, f := range st.Fields.List {
+				diags = append(diags, checkEncodedField(ts.Name.Name, f, info)...)
+			}
+		}
+	}
+	return diags
+}
+
+// checkEncodedField reports one tagged struct field whose type holds a sum type no
+// codec can decode.
+func checkEncodedField(structName string, f *ast.Field, info *Info) []Diagnostic {
+	if f == nil || f.Tag == nil || len(f.Names) == 0 || !encodedByCodec(f.Tag.Value) {
+		return nil
+	}
+	held := undecodableSum(typeString(f.Type), info, map[string]bool{}, 0)
+	if held == "" {
+		return nil
+	}
+	var diags []Diagnostic
+	for _, n := range f.Names {
+		diags = append(diags, Diagnostic{
+			Pos:      n.Pos(),
+			Severity: Severity.Error,
+			Feature:  "01-enums",
+			Code:     "sum-type-encoding",
+			Message: fmt.Sprintf("field `%s.%s` is tagged for encoding but holds %s, which encoding/json and yaml cannot decode (it lowers to a Go interface: there is no concrete type to decode into, and it encodes without saying which type it held) — store an enum, which encodes by variant, or a plain value",
+				structName, n.Name, held),
+			Fix: Option.None,
+		})
+	}
+	return diags
+}
+
+// encodedByCodec reports whether a struct tag (its source literal, quotes included)
+// names a json or yaml key whose field name is not `-`.
+func encodedByCodec(lit string) bool {
+	raw, err := strconv.Unquote(lit)
+	if err != nil {
+		return false
+	}
+	tag := reflect.StructTag(raw)
+	for _, codec := range encodingCodecs {
+		v, ok := tag.Lookup(codec)
+		if !ok {
+			continue
+		}
+		name, _, _ := strings.Cut(v, ",")
+		if name != "-" {
+			return true
+		}
+	}
+	return false
+}
+
+// undecodableSum returns a description of the sealed interface or Result that typ
+// holds, or "" when it holds none. seen guards against a struct that contains itself;
+// depth guards alias chains.
+func undecodableSum(typ string, info *Info, seen map[string]bool, depth int) string {
+	typ = strings.TrimSpace(typ)
+	if depth > 16 || typ == "" {
+		return ""
+	}
+	switch {
+	case strings.HasPrefix(typ, "*"):
+		return undecodableSum(typ[1:], info, seen, depth+1)
+	case strings.HasPrefix(typ, "[]"):
+		return undecodableSum(typ[2:], info, seen, depth+1)
+	case strings.HasPrefix(typ, "map["):
+		key, val, ok := splitMapType(typ)
+		if !ok {
+			return ""
+		}
+		if held := undecodableSum(key, info, seen, depth+1); held != "" {
+			return held
+		}
+		return undecodableSum(val, info, seen, depth+1)
+	case strings.HasPrefix(typ, "["):
+		if i := strings.IndexByte(typ, ']'); i > 0 {
+			return undecodableSum(typ[i+1:], info, seen, depth+1)
+		}
+		return ""
+	case strings.HasPrefix(typ, "Option[") && strings.HasSuffix(typ, "]"):
+		return undecodableSum(typ[len("Option["):len(typ)-1], info, seen, depth+1)
+	case strings.HasPrefix(typ, "Result["):
+		return "`" + typ + "`"
+	}
+	base := NamedTypeKey(typ)
+	if info.Sealed[base] {
+		return "sealed interface `" + base + "`"
+	}
+	if seen[base] {
+		return "" // a type already being walked adds nothing
+	}
+	if en := info.Enums[base]; en != nil {
+		// An enum has codecs, but they encode each payload field with the codec too.
+		seen[base] = true
+		for _, v := range en.Variants {
+			for _, f := range v.Fields {
+				if held := undecodableSum(f.Type, info, seen, depth+1); held != "" {
+					return held + " (in enum `" + base + "`, variant `" + v.Name + "`)"
+				}
+			}
+		}
+		return ""
+	}
+	under, ok := info.TypeDecls[base]
+	if !ok || under == "interface" {
+		return ""
+	}
+	if under != "struct" {
+		return undecodableSum(under, info, seen, depth+1)
+	}
+	seen[base] = true
+	fields, ok := info.Structs[base]
+	if !ok {
+		fields = info.GoalStructs[base]
+	}
+	for _, f := range fields {
+		if held := undecodableSum(f.Type, info, seen, depth+1); held != "" {
+			return held
+		}
+	}
+	return ""
+}
+
+// splitMapType splits `map[K]V` into K and V, matching K's brackets so a key type that
+// itself contains brackets (`map[[2]int]V`) splits correctly.
+func splitMapType(typ string) (string, string, bool) {
+	rest := typ[len("map["):]
+	depth := 1
+	for i, c := range rest {
+		switch c {
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return rest[:i], rest[i+1:], true
+			}
+		}
+	}
+	return "", "", false
+}

@@ -102,10 +102,8 @@ func (s *Server) depthDiags(dir string, views []packageEntry) []typecheck.Diagno
 		/*line diagnostics.goal:130*/ return nil
 	}
 	/*line diagnostics.goal:132*/ pkg := &project.Package{Dir: dir, Name: name, Files: files}
-	/*line diagnostics.goal:133*/ var tc typecheck.TypeChecker = typecheck.GoTypesChecker{}
-
-	/*line diagnostics.goal:136*/
-	ds, cerr := tc.Check(pkg)
+	/*line diagnostics.goal:133*/ var tc typecheck.TypeChecker = typecheck.GoTypesChecker{Shared: nil}
+	/*line diagnostics.goal:136*/ ds, cerr := tc.Check(pkg)
 	/*line diagnostics.goal:137*/ if cerr != nil {
 		/*line diagnostics.goal:138*/ s.logf("depth stage %s: %v", dir, cerr)
 		/*line diagnostics.goal:139*/ return nil
@@ -230,85 +228,89 @@ func toLSP(text string, tokEnd map[int]int, d sema.Diagnostic) Diagnostic {
 	/*line diagnostics.goal:277*/ if rng.End.Line == rng.Start.Line && rng.End.Character <= rng.Start.Character {
 		/*line diagnostics.goal:278*/ rng.End.Character = rng.Start.Character + 1
 	}
-	/*line diagnostics.goal:281*/ severity := 1
-	/*line diagnostics.goal:282*/ if _, ok := d.Severity.(sema.Severity_Warning); ok {
-		/*line diagnostics.goal:283*/ severity = 2
-	}
-	/*line diagnostics.goal:285*/ return Diagnostic{Range: rng, Severity: severity, Code: d.Code, Source: "goal", Message: d.Message}
+	/*line diagnostics.goal:281*/ severity := lspSeverity(d.Severity)
+	/*line diagnostics.goal:282*/ return Diagnostic{Range: rng, Severity: severity, Code: d.Code, Source: "goal", Message: d.Message}
 }
 
-//line diagnostics.goal:298
+//line diagnostics.goal:295
 func dedupKey(file string, line int, feature string) string {
-	/*line diagnostics.goal:299*/ return fmt.Sprintf("%s:%d:%s", filepath.Base(file), line, feature)
+	/*line diagnostics.goal:296*/ return fmt.Sprintf("%s:%d:%s", filepath.Base(file), line, feature)
 }
 
-//line diagnostics.goal:306
+//line diagnostics.goal:303
 func depthToLSP(text string, d typecheck.Diagnostic) Diagnostic {
-	/*line diagnostics.goal:307*/ line := d.Pos.Line
-	/*line diagnostics.goal:308*/ if line < 1 {
-		/*line diagnostics.goal:309*/ line = 1
+	/*line diagnostics.goal:304*/ line := d.Pos.Line
+	/*line diagnostics.goal:305*/ if line < 1 {
+		/*line diagnostics.goal:306*/ line = 1
 	}
-	/*line diagnostics.goal:311*/ col := d.Pos.Column
-	/*line diagnostics.goal:312*/ if col < 1 {
-		/*line diagnostics.goal:313*/ col = 1
+	/*line diagnostics.goal:308*/ col := d.Pos.Column
+	/*line diagnostics.goal:309*/ if col < 1 {
+		/*line diagnostics.goal:310*/ col = 1
 	}
-	/*line diagnostics.goal:315*/ rng := Range{Start: Position{Line: line - 1, Character: col - 1}, End: Position{Line: line - 1, Character: lineLength(text, line)}}
-	/*line diagnostics.goal:319*/ if rng.End.Character <= rng.Start.Character {
-		/*line diagnostics.goal:320*/ rng.End.Character = rng.Start.Character + 1
+	/*line diagnostics.goal:312*/ rng := Range{Start: Position{Line: line - 1, Character: col - 1}, End: Position{Line: line - 1, Character: lineLength(text, line)}}
+	/*line diagnostics.goal:316*/ if rng.End.Character <= rng.Start.Character {
+		/*line diagnostics.goal:317*/ rng.End.Character = rng.Start.Character + 1
 	}
-	/*line diagnostics.goal:323*/ severity := 1
-	/*line diagnostics.goal:324*/ if _, ok := d.Severity.(sema.Severity_Warning); ok {
-		/*line diagnostics.goal:325*/ severity = 2
-	}
-	/*line diagnostics.goal:327*/ return Diagnostic{Range: rng, Severity: severity, Code: d.Code, Source: "goal", Message: d.Message}
+	/*line diagnostics.goal:320*/ severity := lspSeverity(d.Severity)
+	/*line diagnostics.goal:321*/ return Diagnostic{Range: rng, Severity: severity, Code: d.Code, Source: "goal", Message: d.Message}
 }
 
-//line diagnostics.goal:339
+//line diagnostics.goal:333
 func tokenEnds(text string) map[int]int {
-	/*line diagnostics.goal:340*/ toks := lexer.Tokens(text)
-	/*line diagnostics.goal:341*/ m := make(map[int]int, len(toks))
-	/*line diagnostics.goal:342*/ for _, t := range toks {
-		/*line diagnostics.goal:343*/ m[t.Pos.Offset] = t.Pos.Offset + len(t.Lit)
+	/*line diagnostics.goal:334*/ toks := lexer.Tokens(text)
+	/*line diagnostics.goal:335*/ m := make(map[int]int, len(toks))
+	/*line diagnostics.goal:336*/ for _, t := range toks {
+		/*line diagnostics.goal:337*/ m[t.Pos.Offset] = t.Pos.Offset + len(t.Lit)
 	}
-	/*line diagnostics.goal:345*/ return m
+	/*line diagnostics.goal:339*/ return m
 }
 
-//line diagnostics.goal:350
+//line diagnostics.goal:344
 func lineLength(src string, line1 int) int {
-	/*line diagnostics.goal:351*/ idx := line1 - 1
-	/*line diagnostics.goal:352*/ if idx < 0 {
-		/*line diagnostics.goal:353*/ return 0
+	/*line diagnostics.goal:345*/ idx := line1 - 1
+	/*line diagnostics.goal:346*/ if idx < 0 {
+		/*line diagnostics.goal:347*/ return 0
 	}
-	/*line diagnostics.goal:355*/ lines := strings.Split(src, "\n")
-	/*line diagnostics.goal:356*/ if idx >= len(lines) {
-		/*line diagnostics.goal:357*/ return 0
+	/*line diagnostics.goal:349*/ lines := strings.Split(src, "\n")
+	/*line diagnostics.goal:350*/ if idx >= len(lines) {
+		/*line diagnostics.goal:351*/ return 0
 	}
-	/*line diagnostics.goal:359*/ return utf16Len(strings.TrimRight(lines[idx], "\r"))
+	/*line diagnostics.goal:353*/ return utf16Len(strings.TrimRight(lines[idx], "\r"))
 }
 
-//line diagnostics.goal:367
+//line diagnostics.goal:361
 func utf16Char(text string, off int) int {
-	/*line diagnostics.goal:368*/ if off > len(text) {
-		/*line diagnostics.goal:369*/ off = len(text)
+	/*line diagnostics.goal:362*/ if off > len(text) {
+		/*line diagnostics.goal:363*/ off = len(text)
 	}
-	/*line diagnostics.goal:371*/ lineStart := 0
-	/*line diagnostics.goal:372*/ for i := 0; i < off; i++ {
-		/*line diagnostics.goal:373*/ if text[i] == '\n' {
-			/*line diagnostics.goal:374*/ lineStart = i + 1
+	/*line diagnostics.goal:365*/ lineStart := 0
+	/*line diagnostics.goal:366*/ for i := 0; i < off; i++ {
+		/*line diagnostics.goal:367*/ if text[i] == '\n' {
+			/*line diagnostics.goal:368*/ lineStart = i + 1
 		}
 	}
-	/*line diagnostics.goal:377*/ return utf16Len(text[lineStart:off])
+	/*line diagnostics.goal:371*/ return utf16Len(text[lineStart:off])
 }
 
-//line diagnostics.goal:381
+//line diagnostics.goal:375
 func utf16Len(s string) int {
-	/*line diagnostics.goal:382*/ n := 0
-	/*line diagnostics.goal:383*/ for _, r := range s {
-		/*line diagnostics.goal:384*/ if r >= 0x10000 {
-			/*line diagnostics.goal:385*/ n += 2
+	/*line diagnostics.goal:376*/ n := 0
+	/*line diagnostics.goal:377*/ for _, r := range s {
+		/*line diagnostics.goal:378*/ if r >= 0x10000 {
+			/*line diagnostics.goal:379*/ n += 2
 		} else {
-			/*line diagnostics.goal:387*/ n++
+			/*line diagnostics.goal:381*/ n++
 		}
 	}
-	/*line diagnostics.goal:390*/ return n
+	/*line diagnostics.goal:384*/ return n
+}
+
+//line diagnostics.goal:388
+func lspSeverity(s sema.Severity) int {
+	/*line diagnostics.goal:389*/ switch s.Variant.(type) {
+	case sema.Severity_Warning:
+		return 2
+	default:
+		return 1
+	}
 }

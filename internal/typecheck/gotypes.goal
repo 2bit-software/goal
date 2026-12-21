@@ -1,6 +1,9 @@
 package typecheck
 
 import (
+	"fmt"
+	"go/ast"
+	"go/token"
 	"go/types"
 	"strings"
 
@@ -18,9 +21,13 @@ import (
 // Three filters keep it free of false positives:
 //   - te.Soft: Go "soft" errors (e.g. an unused import or variable) are advisory,
 //     not compile-blocking, so they are not surfaced here.
-//   - "could not import" messages: importer.Default cannot resolve uncompiled
-//     intra-module dependencies, which would otherwise false-positive on every
-//     multi-package module even though those imports are fine.
+//   - "could not import" messages: a third-party import the source importer cannot
+//     load (a cgo package, say) is not the author's error. A module-local goal import
+//     that still fails to load is surfaced instead, as a [depth-import] Warning, since
+//     every use of it then goes unchecked.
+//   - "missing type in composite literal" inside a literal whose own type did not
+//     resolve: an elided element has no type to infer then, so the error is always a
+//     cascade of the unresolved type, not a fault of the element.
 //   - a position outside a .goal file: an error whose //line-resolved filename is
 //     not user-authored goal source (the injected prelude goal_prelude.go, or
 //     lowered-only code) maps to no source the author can fix, so it is dropped.
@@ -30,6 +37,7 @@ import (
 // position (line-accurate via //line; column is generated-file best-effort).
 func goTypeDiags(p *Package) []Diagnostic {
 	var diags []Diagnostic
+	cascades := cascadeLitPositions(p)
 	for _, e := range p.Errors {
 		te, ok := e.(types.Error)
 		if !ok {
@@ -39,6 +47,15 @@ func goTypeDiags(p *Package) []Diagnostic {
 			continue
 		}
 		if strings.HasPrefix(te.Msg, "could not import") {
+			match depthImportDiag(p, te) {
+				Option.Some(d) => {
+					diags = append(diags, d)
+				}
+				Option.None => {}
+			}
+			continue
+		}
+		if te.Msg == "missing type in composite literal" && cascades[te.Pos] {
 			continue
 		}
 		pos := te.Fset.Position(te.Pos)
@@ -54,4 +71,72 @@ func goTypeDiags(p *Package) []Diagnostic {
 		})
 	}
 	return diags
+}
+
+// depthImportDiag reports a failed import of a module-local goal package as a
+// [depth-import] Warning: the typed stage could not load the sibling, so this package's
+// uses of it are unchecked. Any other failed import (a third-party one) yields None.
+func depthImportDiag(p *Package, te types.Error) Option[Diagnostic] {
+	rest := strings.TrimPrefix(te.Msg, "could not import ")
+	path, _, _ := strings.Cut(rest, " ")
+	if p.imports == nil {
+		return Option.None
+	}
+	if _, ok := p.imports.goalDir(path); !ok {
+		return Option.None
+	}
+	pos := te.Fset.Position(te.Pos)
+	if !strings.HasSuffix(pos.Filename, ".goal") && p.Src != nil && len(p.Src.Files) > 0 {
+		pos = token.Position{Filename: p.Src.Files[0].Name, Line: 1, Column: 1}
+	}
+	return Option.Some(Diagnostic{
+		Pos:      pos,
+		Severity: sema.Severity.Warning,
+		Feature:  "go-types",
+		Code:     "depth-import",
+		Message:  fmt.Sprintf("the typed depth stage could not load goal package %q, so this package's uses of it are unchecked: %s", path, rest),
+	})
+}
+
+// cascadeLitPositions returns the positions of the elided composite literals (`{…}`
+// with no type) nested in a composite literal whose own type go/types could not
+// resolve. go/types reports each such element as "missing type in composite literal",
+// a cascade of the unresolved outer type.
+func cascadeLitPositions(p *Package) map[token.Pos]bool {
+	out := map[token.Pos]bool{}
+	if p.Info == nil {
+		return out
+	}
+	for _, f := range p.Files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			cl, ok := n.(*ast.CompositeLit)
+			if !ok || cl.Type == nil || !invalidType(p.Info.Types[cl].Type) {
+				return true
+			}
+			markElidedElts(cl, out)
+			return true
+		})
+	}
+	return out
+}
+
+// invalidType reports whether t is missing or the invalid type.
+func invalidType(t types.Type) bool {
+	return t == nil || t == types.Typ[types.Invalid]
+}
+
+// markElidedElts records the elided composite literals among cl's elements (a keyed
+// element's value included), and theirs in turn.
+func markElidedElts(cl *ast.CompositeLit, out map[token.Pos]bool) {
+	for _, elt := range cl.Elts {
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			elt = kv.Value
+		}
+		inner, ok := elt.(*ast.CompositeLit)
+		if !ok || inner.Type != nil {
+			continue
+		}
+		out[inner.Pos()] = true
+		markElidedElts(inner, out)
+	}
 }

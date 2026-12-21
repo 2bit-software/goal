@@ -359,12 +359,26 @@ func addChange(changes *[]Change, c Change) {
 }
 
 
-// isModeNone / isModeResult / isModeOption test a sema.Mode by concrete variant.
-// The ported sema models Mode as a sealed interface (Mode_ModeNone, Mode_ModeResult,
-// Mode_ModeOption, ...) rather than the legacy int enum, so the legacy
-// `m == sema.ModeResult` comparisons become type assertions. Behavior is identical:
-// sema always populates FuncSig.Mode with a concrete variant (ModeNone by default),
-// so these never see a nil interface.
-func isModeNone(m sema.Mode) bool   { _, ok := m.(sema.Mode_ModeNone); return ok }
-func isModeResult(m sema.Mode) bool { _, ok := m.(sema.Mode_ModeResult); return ok }
-func isModeOption(m sema.Mode) bool { _, ok := m.(sema.Mode_ModeOption); return ok }
+// isModeNone / isModeResult / isModeOption test a sema.Mode by variant. They match
+// rather than type-assert a variant struct, so they do not depend on how the backend
+// lowers an enum.
+func isModeNone(m sema.Mode) bool {
+	return match m {
+		sema.Mode.ModeNone => true
+		_ => false
+	}
+}
+
+func isModeResult(m sema.Mode) bool {
+	return match m {
+		sema.Mode.ModeResult => true
+		_ => false
+	}
+}
+
+func isModeOption(m sema.Mode) bool {
+	return match m {
+		sema.Mode.ModeOption => true
+		_ => false
+	}
+}

@@ -84,7 +84,7 @@ func transpile(testMode, noCheck bool, files []string, stdin io.Reader, out, err
 			for _, e := range pes {
 				fmt.Fprintln(errOut, sema.Diagnostic{
 					Pos:      e.Pos,
-					Severity: sema.Severity(sema.Severity_Error{}),
+					Severity: sema.ErrorSeverity(),
 					Code:     "syntax",
 					Message:  e.Msg,
 				}.Render(files[0]))
@@ -124,7 +124,7 @@ func transpile(testMode, noCheck bool, files []string, stdin io.Reader, out, err
 func countErrors(diags []sema.Diagnostic) int {
 	n := 0
 	for _, d := range diags {
-		if _, ok := d.Severity.(sema.Severity_Error); ok {
+		if sema.IsError(d.Severity) {
 			n++
 		}
 	}

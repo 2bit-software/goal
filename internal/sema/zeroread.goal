@@ -1,0 +1,395 @@
+package sema
+
+// zeroread.go is R2 of docs/checker-hardening.md gap 6: a `var x T`, an `x := new(T)`
+// or a named result where T is an enum, or a struct holding one, starts out with that
+// enum unset; reading it before it is assigned reads an enum with no variant. The pass
+// is intraprocedural and in source order — the first use of the variable decides — so
+// a loop-carried variable assigned before it is read stays quiet. A use as `&x` (a
+// decode target or setter), `x = …`, or field assignments covering every enum-holding
+// field count as assignment. The zero value returned beside an error (`return x, err`,
+// or a bare `return` from a function whose last result is error) is goal-legal native
+// Go and is exempt.
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"goal/internal/ast"
+	"goal/internal/token"
+)
+
+// zeroVar is a variable whose enum is still unset.
+type zeroVar struct {
+	pos     token.Pos
+	typ     string
+	pending map[string]string // enum-holding field -> its enum, still unassigned; empty for a bare enum
+	ofEnum  string            // the enum itself, for a variable of enum type
+}
+
+// CheckZeroEnumRead reports each variable of an enum, or of a struct holding one, that
+// is read before it is assigned.
+func CheckZeroEnumRead(file *ast.File, info *Info) []Diagnostic {
+	var diags []Diagnostic
+	if file == nil || info == nil {
+		return diags
+	}
+	// A function literal is walked as part of the function enclosing it (its uses of
+	// that function's variables count there); only a package-level one is a body of its
+	// own.
+	ast.Walk(visitorFunc(func(n ast.Node) bool {
+		match n {
+			*ast.FuncDecl(fd) => {
+				diags = append(diags, zeroReadsIn(fd.Type, fd.Body, info)...)
+				return false
+			}
+			*ast.FuncLit(fl) => {
+				diags = append(diags, zeroReadsIn(fl.Type, fl.Body, info)...)
+				return false
+			}
+			_ => {}
+		}
+		return true
+	}), file)
+	return diags
+}
+
+// zeroVarOf returns the tracking record for a variable of type typ declared at pos,
+// when typ is an enum or a struct holding one.
+func zeroVarOf(typ string, pos token.Pos, info *Info) Option[*zeroVar] {
+	typ = strings.TrimSpace(typ)
+	if en := enumNamed(typ, info); en != nil {
+		return Option.Some(&zeroVar{pos: pos, typ: typ, pending: map[string]string{}, ofEnum: en.Name})
+	}
+	pending := enumFields(typ, info)
+	if len(pending) == 0 {
+		return Option.None
+	}
+	return Option.Some(&zeroVar{pos: pos, typ: typ, pending: pending, ofEnum: ""})
+}
+
+// enumFields maps each field of struct typ whose zero holds an unset enum — an enum
+// field, or a nested struct holding one — to that enum's name.
+func enumFields(typ string, info *Info) map[string]string {
+	out := map[string]string{}
+	key := NamedTypeKey(typ)
+	if info.TypeDecls[key] != "struct" || strings.HasPrefix(strings.TrimSpace(typ), "*") {
+		return out
+	}
+	fields, ok := info.Structs[key]
+	if !ok {
+		fields = info.GoalStructs[key]
+	}
+	for _, f := range fields {
+		if en := enumNamed(f.Type, info); en != nil {
+			out[f.Name] = en.Name
+			continue
+		}
+		if inner := enumFields(f.Type, info); len(inner) > 0 && NamedTypeKey(f.Type) != key {
+			for _, en := range inner {
+				out[f.Name] = en
+				break
+			}
+		}
+	}
+	return out
+}
+
+// zeroReads tracks one function body's unset enum variables in source order.
+type zeroReads struct {
+	info     *Info
+	vars     map[string]*zeroVar
+	diags    []Diagnostic
+	errLast  bool             // the function's last result is error
+	named    []string         // the function's named results, in order
+	assigned map[*ast.Ident]bool // identifiers in an assignment or address-of position
+	inLit    int                 // depth of function literals being walked
+	fields   map[*ast.Ident]string // identifiers whose field (the value) is assigned
+	decls    map[*ast.Ident]bool  // identifiers being declared, not used
+}
+
+func zeroReadsIn(ft *ast.FuncType, body *ast.BlockStmt, info *Info) []Diagnostic {
+	if body == nil {
+		return nil
+	}
+	z := &zeroReads{
+		info:     info,
+		vars:     map[string]*zeroVar{},
+		diags:    nil,
+		errLast:  false,
+		named:    nil,
+		assigned: map[*ast.Ident]bool{},
+		fields:   map[*ast.Ident]string{},
+		decls:    map[*ast.Ident]bool{},
+		inLit:    0,
+	}
+	results := resultTypes(ft)
+	z.errLast = len(results) > 0 && results[len(results)-1] == "error"
+	if ft != nil && ft.Results != nil {
+		for _, f := range ft.Results.List {
+			for _, n := range f.Names {
+				z.named = append(z.named, n.Name)
+				match zeroVarOf(typeString(f.Type), n.Pos(), info) {
+					Option.Some(v) => {
+						z.vars[n.Name] = v
+					}
+					Option.None => {}
+				}
+			}
+		}
+	}
+	z.markContexts(body)
+	z.walk(body)
+	return z.diags
+}
+
+// markContexts records, before the source-order walk, which identifier occurrences are
+// assignments (`x = …`, `&x`), field assignments (`x.F = …`) or declarations.
+func (z *zeroReads) markContexts(body *ast.BlockStmt) {
+	ast.Walk(visitorFunc(func(n ast.Node) bool {
+		match n {
+			*ast.AssignStmt(a) => {
+				for _, l := range a.Lhs {
+					z.markLHS(l)
+				}
+			}
+			*ast.UnaryExpr(u) => {
+				if u.Op == token.AND {
+					if id, ok := u.X.(*ast.Ident); ok {
+						z.assigned[id] = true
+					}
+				}
+			}
+			*ast.RangeStmt(r) => {
+				// `for k, v := range …` declares k and v afresh: a tracked variable of
+				// the same name is shadowed, and this pass stops tracking it.
+				if r.Tok == token.DEFINE {
+					declared := []ast.Expr{r.Key, r.Value}
+					for _, x := range declared {
+						if id, ok := x.(*ast.Ident); ok {
+							z.assigned[id] = true
+						}
+					}
+				}
+			}
+			*ast.ValueSpec(vs) => {
+				for _, id := range vs.Names {
+					z.decls[id] = true
+				}
+			}
+			*ast.KeyValueExpr(kv) => {
+				// A literal's key names a field (or a map key, whose use this pass
+				// forgoes), never the variable.
+				if id, ok := kv.Key.(*ast.Ident); ok {
+					z.decls[id] = true
+				}
+			}
+			*ast.LabeledArg(la) => {
+				if la.Label != nil {
+					z.decls[la.Label] = true
+				}
+			}
+			_ => {}
+		}
+		return true
+	}), body)
+}
+
+func (z *zeroReads) markLHS(l ast.Expr) {
+	match l {
+		*ast.Ident(id) => {
+			z.assigned[id] = true
+		}
+		*ast.SelectorExpr(sel) => {
+			if id, ok := sel.X.(*ast.Ident); ok && sel.Sel != nil {
+				z.fields[id] = sel.Sel.Name
+			}
+		}
+		_ => {}
+	}
+}
+
+// walk visits the body in evaluation order: an assignment's right side before its
+// left, so `x = f(x)` reads x first.
+func (z *zeroReads) walk(n ast.Node) {
+	ast.Walk(visitorFunc(func(n ast.Node) bool {
+		match n {
+			*ast.AssignStmt(a) => {
+				for _, r := range a.Rhs {
+					z.walk(r)
+				}
+				z.declareNew(a)
+				for _, l := range a.Lhs {
+					z.walk(l)
+				}
+				return false
+			}
+			*ast.DeclStmt(d) => {
+				z.declareVars(d)
+			}
+			*ast.ReturnStmt(r) => {
+				z.visitReturn(r)
+				return false
+			}
+			*ast.FuncLit(fl) => {
+				// A return inside the literal is the literal's, not the function's.
+				z.inLit++
+				z.walk(fl.Body)
+				z.inLit--
+				return false
+			}
+			*ast.SelectorExpr(sel) => {
+				// Only the operand is a use: the selected name is a field or method,
+				// never a variable.
+				if id, ok := sel.X.(*ast.Ident); ok && sel.Sel != nil {
+					z.useField(id, sel.Sel.Name)
+				} else {
+					z.walk(sel.X)
+				}
+				return false
+			}
+			*ast.Ident(id) => {
+				z.use(id)
+			}
+			_ => {}
+		}
+		return true
+	}), n)
+}
+
+// declareVars starts tracking each `var x T` with no initializer.
+func (z *zeroReads) declareVars(d *ast.DeclStmt) {
+	gd, ok := d.Decl.(*ast.GenDecl)
+	if !ok || gd.Tok != token.VAR {
+		return
+	}
+	for _, sp := range gd.Specs {
+		vs, ok := sp.(*ast.ValueSpec)
+		if !ok || vs.Type == nil || len(vs.Values) > 0 {
+			continue
+		}
+		for _, id := range vs.Names {
+			match zeroVarOf(typeString(vs.Type), id.Pos(), z.info) {
+				Option.Some(v) => {
+					z.vars[id.Name] = v
+				}
+				Option.None => {}
+			}
+		}
+	}
+}
+
+// declareNew starts tracking `x := new(T)`.
+func (z *zeroReads) declareNew(a *ast.AssignStmt) {
+	if a.Tok != token.DEFINE || len(a.Lhs) != 1 || len(a.Rhs) != 1 {
+		return
+	}
+	call, ok := a.Rhs[0].(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 || exprName(call.Fun) != "new" {
+		return
+	}
+	id, ok := a.Lhs[0].(*ast.Ident)
+	if !ok {
+		return
+	}
+	match zeroVarOf(typeString(call.Args[0]), id.Pos(), z.info) {
+		Option.Some(v) => {
+			z.vars[id.Name] = v
+			z.decls[id] = true
+		}
+		Option.None => {}
+	}
+}
+
+// use classifies one identifier occurrence of a tracked variable.
+func (z *zeroReads) use(id *ast.Ident) {
+	v, ok := z.vars[id.Name]
+	if !ok || z.decls[id] {
+		return
+	}
+	if z.assigned[id] {
+		delete(z.vars, id.Name)
+		return
+	}
+	z.report(id, v)
+}
+
+// useField classifies `x.F`: an assignment to an enum-holding field settles that
+// field; reading a still-unset one is a read of the hazard; any other field is not.
+func (z *zeroReads) useField(id *ast.Ident, field string) {
+	v, ok := z.vars[id.Name]
+	if !ok {
+		return
+	}
+	if z.fields[id] == field {
+		delete(v.pending, field)
+		if len(v.pending) == 0 && v.ofEnum == "" {
+			delete(z.vars, id.Name)
+		}
+		return
+	}
+	if _, pending := v.pending[field]; pending || v.ofEnum != "" {
+		z.report(id, v)
+	}
+}
+
+// visitReturn handles a return: the zero value returned beside an error is exempt. A
+// return inside a function literal reads its results plainly.
+func (z *zeroReads) visitReturn(r *ast.ReturnStmt) {
+	if z.inLit > 0 {
+		for _, x := range r.Results {
+			z.walk(x)
+		}
+		return
+	}
+	if len(r.Results) == 0 {
+		if z.errLast {
+			return
+		}
+		for _, name := range z.named {
+			if v, ok := z.vars[name]; ok {
+				z.reportAt(r.Pos(), name, v)
+			}
+		}
+		return
+	}
+	if z.errLast && len(r.Results) > 1 && !isNilIdent(r.Results[len(r.Results)-1]) {
+		z.walk(r.Results[len(r.Results)-1])
+		return
+	}
+	for _, x := range r.Results {
+		z.walk(x)
+	}
+}
+
+func (z *zeroReads) report(id *ast.Ident, v *zeroVar) {
+	z.reportAt(id.Pos(), id.Name, v)
+}
+
+// reportAt records the finding, located at the declaration, and stops tracking name.
+func (z *zeroReads) reportAt(read token.Pos, name string, v *zeroVar) {
+	delete(z.vars, name)
+	what := fmt.Sprintf("enum `%s`", v.ofEnum)
+	if v.ofEnum == "" {
+		var parts []string
+		for f, en := range v.pending {
+			parts = append(parts, fmt.Sprintf("`%s` (enum `%s`)", f, en))
+		}
+		what = strings.Join(sortedStrings(parts), ", ")
+	}
+	z.diags = append(z.diags, Diagnostic{
+		Pos:      v.pos,
+		Severity: Severity.Error,
+		Feature:  "08-no-zero-value",
+		Code:     "unsafe-zero",
+		Message: fmt.Sprintf("`%s` of type `%s` leaves %s without a variant and is read at line %d before it is assigned — assign it first",
+			name, v.typ, what, read.Line),
+		Fix: Option.None,
+	})
+}
+
+// sortedStrings returns ss sorted, for a stable message.
+func sortedStrings(ss []string) []string {
+	sort.Strings(ss)
+	return ss
+}

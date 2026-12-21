@@ -80,29 +80,21 @@ func File(src string) (out string, changes []Change, reports []Report, err error
 		/*line fix.goal:110*/ info := sema.Resolve(file)
 		/*line fix.goal:111*/ decls := typeDecls(out, file)
 		/*line fix.goal:113*/ var reps []textedit.Replacement
-
-		/*line fix.goal:114*/
-		var iterReports []Report
-
-		/*line fix.goal:115*/
-		reps = append(reps, fixPropagate(out, file, info, decls, &changes, &iterReports)...)
+		/*line fix.goal:114*/ var iterReports []Report
+		/*line fix.goal:115*/ reps = append(reps, fixPropagate(out, file, info, decls, &changes, &iterReports)...)
 		/*line fix.goal:116*/ reps = append(reps, fixPropagateInit(out, file, info, decls, &changes, &iterReports)...)
 		/*line fix.goal:117*/ reps = append(reps, fixResultSig(out, file, info, decls, &changes, &iterReports)...)
 		/*line fix.goal:118*/ reps = append(reps, fixSwitchToMatch(out, file, info, &changes, &iterReports)...)
 		/*line fix.goal:120*/ if len(reps) == 0 {
 			/*line fix.goal:127*/ add(iterReports)
 			/*line fix.goal:128*/ var cs []Report
-
-			/*line fix.goal:129*/
-			reportCallSites(out, file, info, &cs)
+			/*line fix.goal:129*/ reportCallSites(out, file, info, &cs)
 			/*line fix.goal:130*/ add(cs)
 			/*line fix.goal:131*/ break
 		}
 		/*line fix.goal:139*/ pre := out
 		/*line fix.goal:140*/ var dropped []textedit.Replacement
-
-		/*line fix.goal:141*/
-		out, dropped = textedit.Splice(out, 0, len(out), reps)
+		/*line fix.goal:141*/ out, dropped = textedit.Splice(out, 0, len(out), reps)
 		/*line fix.goal:142*/ for _, r := range dropped {
 			/*line fix.goal:143*/ add([]Report{{lineOf(pre, r.Start), Warn, "edit-conflict", "overlapping rewrite dropped: " + r.Text}})
 		}
@@ -304,26 +296,32 @@ func addChange(changes *[]Change, c Change) {
 	/*line fix.goal:358*/ *changes = append(*changes, c)
 }
 
-//line fix.goal:368
+//line fix.goal:365
 func isModeNone(m sema.Mode) bool {
-	/*line fix.goal:368*/ _, ok := m.(sema.Mode_ModeNone)
-	/*line fix.goal:368*/
-	/*line fix.goal:368*/
-	return ok
+	/*line fix.goal:366*/ switch m.Variant.(type) {
+	case sema.Mode_ModeNone:
+		return true
+	default:
+		return false
+	}
 }
 
-//line fix.goal:369
+//line fix.goal:372
 func isModeResult(m sema.Mode) bool {
-	/*line fix.goal:369*/ _, ok := m.(sema.Mode_ModeResult)
-	/*line fix.goal:369*/
-	/*line fix.goal:369*/
-	return ok
+	/*line fix.goal:373*/ switch m.Variant.(type) {
+	case sema.Mode_ModeResult:
+		return true
+	default:
+		return false
+	}
 }
 
-//line fix.goal:370
+//line fix.goal:379
 func isModeOption(m sema.Mode) bool {
-	/*line fix.goal:370*/ _, ok := m.(sema.Mode_ModeOption)
-	/*line fix.goal:370*/
-	/*line fix.goal:370*/
-	return ok
+	/*line fix.goal:380*/ switch m.Variant.(type) {
+	case sema.Mode_ModeOption:
+		return true
+	default:
+		return false
+	}
 }

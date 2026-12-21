@@ -12,12 +12,14 @@ import "strings"
 
 // ZeroSafety reports why a field of type typ has no safe zero to fill via
 // `...defaults`, or "" when its zero is safe. It reads sum-type membership off
-// info (Enums / Sealed) and alias chains off decls. A type whose nil zero
-// panics/deadlocks on normal use (pointer, map, chan, func, method-bearing
-// interface) or a sum type with no valid zero variant (enum / sealed interface)
-// is rejected; a primitive, struct, array, nil slice, error, or bare interface
-// is safe. depth guards alias chains.
-func ZeroSafety(typ string, decls map[string]string, info *Info, depth int) string {
+// info (Enums / Sealed) and named types and alias chains off info.TypeDecls, by the
+// type's spelling at the use site — a bare local name, or `alias.T` for a
+// goal-authored import. A type whose nil zero panics/deadlocks on normal use
+// (pointer, map, chan, func, method-bearing interface) or a sum type with no valid
+// zero variant (enum / sealed interface) is rejected; a primitive, struct, array,
+// nil slice, error, bare interface, or Option is safe, and so is a named type this
+// package knows nothing about (one from a plain-Go import). depth guards alias chains.
+func ZeroSafety(typ string, info *Info, depth int) string {
 	typ = strings.TrimSpace(typ)
 	switch TypeShape(typ) {
 	case "pointer":
@@ -49,23 +51,29 @@ func ZeroSafety(typ string, decls map[string]string, info *Info, depth int) stri
 		"byte", "rune", "float32", "float64", "complex64", "complex128":
 		return ""
 	}
-	base := zeroBaseType(typ)
-	if info != nil && (info.Enums[base] != nil || info.Sealed[base]) {
+	if strings.HasPrefix(typ, "Option[") {
+		return "" // the builtin Option: its zero is None, whatever a package names Option
+	}
+	if info == nil {
+		return "" // no facts: every named type is unknown, so treated as safe
+	}
+	base := NamedTypeKey(typ)
+	if info.Enums[base] != nil || info.Sealed[base] {
 		return "a sum type has no valid zero variant — set it explicitly"
 	}
 	if depth < 8 {
-		if under, ok := decls[base]; ok {
+		if under, ok := info.TypeDecls[base]; ok {
 			switch under {
 			case "struct":
 				return ""
 			case "interface":
 				return "a nil interface has no safe zero — set it explicitly"
 			default:
-				return ZeroSafety(under, decls, info, depth+1)
+				return ZeroSafety(under, info, depth+1)
 			}
 		}
 	}
-	// Unknown external named type: assume struct-like (as zeroLit does) — treat as safe.
+	// Unknown named type (Option, or one from a plain-Go import): treated as safe.
 	return ""
 }
 
@@ -100,12 +108,14 @@ func TypeShape(typ string) string {
 	return "named"
 }
 
-// zeroBaseType strips a leading "*" and any "pkg." qualifier, yielding the bare
-// type name (used to look up a local type). Mirrors backend baseType.
-func zeroBaseType(t string) string {
+// NamedTypeKey is the key a named type is filed under in Info's type tables: t with
+// any leading "*" and type arguments stripped, and its package qualifier kept —
+// `other.Kind` for `*other.Kind`, `Box` for `Box[int]`. Keeping the qualifier is what
+// keeps an imported type from resolving to a local one of the same bare name.
+func NamedTypeKey(t string) string {
 	t = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(t), "*"))
-	if i := strings.LastIndexByte(t, '.'); i >= 0 {
-		t = t[i+1:]
+	if i := strings.IndexByte(t, '['); i > 0 {
+		t = t[:i]
 	}
 	return t
 }

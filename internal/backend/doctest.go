@@ -33,9 +33,7 @@ func renderDoctests(f *ast.File, goalFile string) (src string, optionCompared bo
 		/*line doctest.goal:66*/ pkg = f.Name.Name
 	}
 	/*line doctest.goal:69*/ var body strings.Builder
-
-	/*line doctest.goal:70*/
-	counts := map[string]int{}
+	/*line doctest.goal:70*/ counts := map[string]int{}
 	/*line doctest.goal:71*/ for _, d := range f.Decls {
 		/*line doctest.goal:72*/ fd, ok := d.(*ast.FuncDecl)
 		/*line doctest.goal:73*/ if !ok || fd.Name == nil || fd.Doc == nil || len(fd.Doc.Doctests) == 0 {
@@ -62,9 +60,7 @@ func renderDoctests(f *ast.File, goalFile string) (src string, optionCompared bo
 		/*line doctest.goal:98*/ return "", false
 	}
 	/*line doctest.goal:101*/ var b strings.Builder
-
-	/*line doctest.goal:102*/
-	fmt.Fprintf(&b, "package %s\n\nimport \"testing\"\n", pkg)
+	/*line doctest.goal:102*/ fmt.Fprintf(&b, "package %s\n\nimport \"testing\"\n", pkg)
 	/*line doctest.goal:103*/ b.WriteString(body.String())
 	/*line doctest.goal:104*/ return b.String(), optionCompared
 }

@@ -6,7 +6,7 @@
 // instead of swallowing it with a bare continue.
 package dep
 
-type Color interface{ isColor() }
+type Color struct{ Variant interface{ isColor() } }
 
 type Color_Red struct{}
 type Color_Green struct{}

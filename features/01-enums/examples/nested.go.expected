@@ -1,23 +1,198 @@
 package access
 
-type Rejection interface{ isRejection() }
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type Rejection struct{ Variant interface{ isRejection() } }
 
 type Rejection_MountNotGranted struct {
-	Path string
+	Path string `json:"path" yaml:"path"`
 }
 
 func (Rejection_MountNotGranted) isRejection() {}
 
-type Decision interface{ isDecision() }
+type Decision struct{ Variant interface{ isDecision() } }
 
 type Decision_Admit struct{}
 type Decision_Reject struct {
-	Reason Rejection
+	Reason Rejection `json:"reason" yaml:"reason"`
 }
 
 func (Decision_Admit) isDecision()  {}
 func (Decision_Reject) isDecision() {}
 
 func denyMount(path string) Decision {
-	return Decision(Decision_Reject{Reason: Rejection(Rejection_MountNotGranted{Path: path})})
+	return Decision{Variant: Decision_Reject{Reason: Rejection{Variant: Rejection_MountNotGranted{Path: path}}}}
+}
+
+func (x Rejection) goalWire() (any, error) {
+	switch v := x.Variant.(type) {
+	case Rejection_MountNotGranted:
+		return map[string]Rejection_MountNotGranted{"MountNotGranted": v}, nil
+	}
+	return nil, fmt.Errorf("Rejection: no variant (zero value)")
+}
+
+func (x Rejection) MarshalJSON() ([]byte, error) {
+	w, err := x.goalWire()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(w)
+}
+
+func (x *Rejection) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	var name string
+	if json.Unmarshal(b, &name) == nil {
+		return fmt.Errorf("Rejection: unknown unit variant %q", name)
+	}
+	var tagged map[string]json.RawMessage
+	if err := json.Unmarshal(b, &tagged); err != nil {
+		return fmt.Errorf("Rejection: want a variant name or a one-key object: %w", err)
+	}
+	if len(tagged) != 1 {
+		return fmt.Errorf("Rejection: want a one-key object, got %d keys", len(tagged))
+	}
+	for name, raw := range tagged {
+		switch name {
+		case "MountNotGranted":
+			var v Rejection_MountNotGranted
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return fmt.Errorf("Rejection.MountNotGranted: %w", err)
+			}
+			x.Variant = v
+			return nil
+		}
+		return fmt.Errorf("Rejection: unknown variant %q", name)
+	}
+	return nil
+}
+
+func (x Rejection) MarshalYAML() (any, error) {
+	return x.goalWire()
+}
+
+func (x *Rejection) UnmarshalYAML(unmarshal func(any) error) error {
+	var name string
+	if unmarshal(&name) == nil {
+		return fmt.Errorf("Rejection: unknown unit variant %q", name)
+	}
+	var keys map[string]any
+	if err := unmarshal(&keys); err != nil {
+		return fmt.Errorf("Rejection: want a variant name or a one-key mapping: %w", err)
+	}
+	if len(keys) != 1 {
+		return fmt.Errorf("Rejection: want a one-key mapping, got %d keys", len(keys))
+	}
+	for name := range keys {
+		switch name {
+		case "MountNotGranted":
+			var t struct {
+				V Rejection_MountNotGranted `yaml:"MountNotGranted"`
+			}
+			if err := unmarshal(&t); err != nil {
+				return fmt.Errorf("Rejection.MountNotGranted: %w", err)
+			}
+			x.Variant = t.V
+			return nil
+		}
+		return fmt.Errorf("Rejection: unknown variant %q", name)
+	}
+	return nil
+}
+
+func (x Decision) goalWire() (any, error) {
+	switch v := x.Variant.(type) {
+	case Decision_Admit:
+		return "Admit", nil
+	case Decision_Reject:
+		return map[string]Decision_Reject{"Reject": v}, nil
+	}
+	return nil, fmt.Errorf("Decision: no variant (zero value)")
+}
+
+func (x Decision) MarshalJSON() ([]byte, error) {
+	w, err := x.goalWire()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(w)
+}
+
+func (x *Decision) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	var name string
+	if json.Unmarshal(b, &name) == nil {
+		switch name {
+		case "Admit":
+			x.Variant = Decision_Admit{}
+			return nil
+		}
+		return fmt.Errorf("Decision: unknown unit variant %q", name)
+	}
+	var tagged map[string]json.RawMessage
+	if err := json.Unmarshal(b, &tagged); err != nil {
+		return fmt.Errorf("Decision: want a variant name or a one-key object: %w", err)
+	}
+	if len(tagged) != 1 {
+		return fmt.Errorf("Decision: want a one-key object, got %d keys", len(tagged))
+	}
+	for name, raw := range tagged {
+		switch name {
+		case "Reject":
+			var v Decision_Reject
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return fmt.Errorf("Decision.Reject: %w", err)
+			}
+			x.Variant = v
+			return nil
+		}
+		return fmt.Errorf("Decision: unknown variant %q", name)
+	}
+	return nil
+}
+
+func (x Decision) MarshalYAML() (any, error) {
+	return x.goalWire()
+}
+
+func (x *Decision) UnmarshalYAML(unmarshal func(any) error) error {
+	var name string
+	if unmarshal(&name) == nil {
+		switch name {
+		case "Admit":
+			x.Variant = Decision_Admit{}
+			return nil
+		}
+		return fmt.Errorf("Decision: unknown unit variant %q", name)
+	}
+	var keys map[string]any
+	if err := unmarshal(&keys); err != nil {
+		return fmt.Errorf("Decision: want a variant name or a one-key mapping: %w", err)
+	}
+	if len(keys) != 1 {
+		return fmt.Errorf("Decision: want a one-key mapping, got %d keys", len(keys))
+	}
+	for name := range keys {
+		switch name {
+		case "Reject":
+			var t struct {
+				V Decision_Reject `yaml:"Reject"`
+			}
+			if err := unmarshal(&t); err != nil {
+				return fmt.Errorf("Decision.Reject: %w", err)
+			}
+			x.Variant = t.V
+			return nil
+		}
+		return fmt.Errorf("Decision: unknown variant %q", name)
+	}
+	return nil
 }

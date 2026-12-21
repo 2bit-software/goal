@@ -155,271 +155,269 @@ func (ip *Interp) registerImports() {
 	}
 }
 
-//line interp.goal:253
+//line interp.goal:250
 func isFuncDerive(m ast.FuncMod) bool {
-	/*line interp.goal:253*/ _, ok := m.(ast.FuncMod_FuncDerive)
-	/*line interp.goal:253*/
-	/*line interp.goal:253*/
-	return ok
-}
-
-//line interp.goal:260
-func isSeverityError(s sema.Severity) bool {
-	/*line interp.goal:260*/ _, ok := s.(sema.Severity_Error)
-	/*line interp.goal:260*/
-	/*line interp.goal:260*/
-	return ok
-}
-
-//line interp.goal:262
-func (ip *Interp) registerFuncs() {
-	/*line interp.goal:263*/ if ip.file == nil {
-		/*line interp.goal:264*/ return
+	/*line interp.goal:251*/ switch m.Variant.(type) {
+	case ast.FuncMod_FuncDerive:
+		return true
+	default:
+		return false
 	}
-	/*line interp.goal:266*/ for _, d := range ip.file.Decls {
-		/*line interp.goal:267*/ fn, ok := d.(*ast.FuncDecl)
-		/*line interp.goal:268*/ if !ok || fn.Recv != nil || fn.Name == nil {
-			/*line interp.goal:269*/ continue
+}
+
+//line interp.goal:258
+func isSeverityError(s sema.Severity) bool {
+	/*line interp.goal:259*/ switch s.Variant.(type) {
+	case sema.Severity_Error:
+		return true
+	default:
+		return false
+	}
+}
+
+//line interp.goal:265
+func (ip *Interp) registerFuncs() {
+	/*line interp.goal:266*/ if ip.file == nil {
+		/*line interp.goal:267*/ return
+	}
+	/*line interp.goal:269*/ for _, d := range ip.file.Decls {
+		/*line interp.goal:270*/ fn, ok := d.(*ast.FuncDecl)
+		/*line interp.goal:271*/ if !ok || fn.Recv != nil || fn.Name == nil {
+			/*line interp.goal:272*/ continue
 		}
-		/*line interp.goal:271*/ if isFuncDerive(fn.Mod) {
-			/*line interp.goal:272*/ ip.derives[fn.Name.Name] = fn
-			/*line interp.goal:273*/ continue
-		}
-		/*line interp.goal:275*/ if fn.Body == nil {
+		/*line interp.goal:274*/ if isFuncDerive(fn.Mod) {
+			/*line interp.goal:275*/ ip.derives[fn.Name.Name] = fn
 			/*line interp.goal:276*/ continue
 		}
-		/*line interp.goal:278*/ ip.root.Define(fn.Name.Name, FuncDeclVal(fn, ip.root))
+		/*line interp.goal:278*/ if fn.Body == nil {
+			/*line interp.goal:279*/ continue
+		}
+		/*line interp.goal:281*/ ip.root.Define(fn.Name.Name, FuncDeclVal(fn, ip.root))
 	}
 }
 
-//line interp.goal:287
+//line interp.goal:290
 func (ip *Interp) registerMethods() {
-	/*line interp.goal:288*/ if ip.file == nil {
-		/*line interp.goal:289*/ return
+	/*line interp.goal:291*/ if ip.file == nil {
+		/*line interp.goal:292*/ return
 	}
-	/*line interp.goal:291*/ for _, d := range ip.file.Decls {
-		/*line interp.goal:292*/ fn, ok := d.(*ast.FuncDecl)
-		/*line interp.goal:293*/ if !ok || fn.Recv == nil || fn.Name == nil || fn.Body == nil {
-			/*line interp.goal:294*/ continue
+	/*line interp.goal:294*/ for _, d := range ip.file.Decls {
+		/*line interp.goal:295*/ fn, ok := d.(*ast.FuncDecl)
+		/*line interp.goal:296*/ if !ok || fn.Recv == nil || fn.Name == nil || fn.Body == nil {
+			/*line interp.goal:297*/ continue
 		}
-		/*line interp.goal:296*/ typeName := recvTypeName(fn)
-		/*line interp.goal:297*/ if typeName == "" {
-			/*line interp.goal:298*/ continue
+		/*line interp.goal:299*/ typeName := recvTypeName(fn)
+		/*line interp.goal:300*/ if typeName == "" {
+			/*line interp.goal:301*/ continue
 		}
-		/*line interp.goal:300*/ byName := ip.methods[typeName]
-		/*line interp.goal:301*/ if byName == nil {
-			/*line interp.goal:302*/ byName = map[string]*ast.FuncDecl{}
-			/*line interp.goal:303*/ ip.methods[typeName] = byName
+		/*line interp.goal:303*/ byName := ip.methods[typeName]
+		/*line interp.goal:304*/ if byName == nil {
+			/*line interp.goal:305*/ byName = map[string]*ast.FuncDecl{}
+			/*line interp.goal:306*/ ip.methods[typeName] = byName
 		}
-		/*line interp.goal:305*/ byName[fn.Name.Name] = fn
+		/*line interp.goal:308*/ byName[fn.Name.Name] = fn
 	}
 }
 
-//line interp.goal:312
+//line interp.goal:315
 func recvTypeName(fn *ast.FuncDecl) string {
-	/*line interp.goal:313*/ if fn.Recv == nil || len(fn.Recv.List) == 0 {
-		/*line interp.goal:314*/ return ""
+	/*line interp.goal:316*/ if fn.Recv == nil || len(fn.Recv.List) == 0 {
+		/*line interp.goal:317*/ return ""
 	}
-	/*line interp.goal:316*/ t := fn.Recv.List[0].Type
-	/*line interp.goal:317*/ if star, ok := t.(*ast.StarExpr); ok {
-		/*line interp.goal:318*/ t = star.X
+	/*line interp.goal:319*/ t := fn.Recv.List[0].Type
+	/*line interp.goal:320*/ if star, ok := t.(*ast.StarExpr); ok {
+		/*line interp.goal:321*/ t = star.X
 	}
-	/*line interp.goal:320*/ if id, ok := t.(*ast.Ident); ok {
-		/*line interp.goal:321*/ return id.Name
+	/*line interp.goal:323*/ if id, ok := t.(*ast.Ident); ok {
+		/*line interp.goal:324*/ return id.Name
 	}
-	/*line interp.goal:323*/ return ""
+	/*line interp.goal:326*/ return ""
 }
 
-//line interp.goal:328
+//line interp.goal:331
 func recvName(fn *ast.FuncDecl) string {
-	/*line interp.goal:329*/ if fn.Recv == nil || len(fn.Recv.List) == 0 || len(fn.Recv.List[0].Names) == 0 {
-		/*line interp.goal:330*/ return ""
+	/*line interp.goal:332*/ if fn.Recv == nil || len(fn.Recv.List) == 0 || len(fn.Recv.List[0].Names) == 0 {
+		/*line interp.goal:333*/ return ""
 	}
-	/*line interp.goal:332*/ return fn.Recv.List[0].Names[0].Name
+	/*line interp.goal:335*/ return fn.Recv.List[0].Names[0].Name
 }
 
-//line interp.goal:338
+//line interp.goal:341
 func recvIsPointer(fn *ast.FuncDecl) bool {
-	/*line interp.goal:339*/ if fn.Recv == nil || len(fn.Recv.List) == 0 {
-		/*line interp.goal:340*/ return false
+	/*line interp.goal:342*/ if fn.Recv == nil || len(fn.Recv.List) == 0 {
+		/*line interp.goal:343*/ return false
 	}
-	/*line interp.goal:342*/ _, ok := fn.Recv.List[0].Type.(*ast.StarExpr)
-	/*line interp.goal:343*/ return ok
+	/*line interp.goal:345*/ _, ok := fn.Recv.List[0].Type.(*ast.StarExpr)
+	/*line interp.goal:346*/ return ok
 }
 
-//line interp.goal:358
+//line interp.goal:361
 func (ip *Interp) Run() error {
-	/*line interp.goal:359*/ if err := ip.gate(); err != nil {
-		/*line interp.goal:360*/ return err
+	/*line interp.goal:362*/ if err := ip.gate(); err != nil {
+		/*line interp.goal:363*/ return err
 	}
-	/*line interp.goal:362*/ main := ip.findMain()
-	/*line interp.goal:363*/ if main == nil {
-		/*line interp.goal:364*/ return ErrNoMain
+	/*line interp.goal:365*/ main := ip.findMain()
+	/*line interp.goal:366*/ if main == nil {
+		/*line interp.goal:367*/ return ErrNoMain
 	}
-	/*line interp.goal:366*/ _, err := ip.callFunc(&FuncValue{Name: "main", Decl: goalSome(main), Env: goalSome(ip.root)}, nil)
-	/*line interp.goal:367*/ return err
+	/*line interp.goal:369*/ _, err := ip.callFunc(&FuncValue{Name: "main", Decl: goalSome(main), Env: goalSome(ip.root)}, nil)
+	/*line interp.goal:370*/ return err
 }
 
-//line interp.goal:382
+//line interp.goal:385
 func (ip *Interp) gate() error {
-	/*line interp.goal:383*/ for _, d := range sema.Check(ip.file, ip.info) {
-		/*line interp.goal:384*/ if !isSeverityError(d.Severity) {
-			/*line interp.goal:385*/ continue
+	/*line interp.goal:386*/ for _, d := range sema.Check(ip.file, ip.info) {
+		/*line interp.goal:387*/ if !isSeverityError(d.Severity) {
+			/*line interp.goal:388*/ continue
 		}
-		/*line interp.goal:387*/ return fmt.Errorf("interp: refused before run: %s: [%s] %s", d.Pos.String(), d.Code, d.Message)
+		/*line interp.goal:390*/ return fmt.Errorf("interp: refused before run: %s: [%s] %s", d.Pos.String(), d.Code, d.Message)
 	}
-	/*line interp.goal:389*/ return nil
+	/*line interp.goal:392*/ return nil
 }
 
-//line interp.goal:398
+//line interp.goal:401
 func (ip *Interp) callFunc(fn *FuncValue, args []Value) ([]Value, error) {
-	/*line interp.goal:399*/ decl := fn.declPtr()
-	/*line interp.goal:400*/ if fn == nil || decl == nil {
-		/*line interp.goal:401*/ name := ""
-		/*line interp.goal:402*/ if fn != nil {
-			/*line interp.goal:403*/ name = fn.Name
+	/*line interp.goal:402*/ decl := fn.declPtr()
+	/*line interp.goal:403*/ if fn == nil || decl == nil {
+		/*line interp.goal:404*/ name := ""
+		/*line interp.goal:405*/ if fn != nil {
+			/*line interp.goal:406*/ name = fn.Name
 		}
-		/*line interp.goal:405*/ return nil, fmt.Errorf("interp: call of non-callable function value %q", name)
+		/*line interp.goal:408*/ return nil, fmt.Errorf("interp: call of non-callable function value %q", name)
 	}
-	/*line interp.goal:407*/ params := flattenParams(decl.Type)
-	/*line interp.goal:408*/ if len(args) != len(params) {
-		/*line interp.goal:409*/ return nil, fmt.Errorf("interp: %s expects %d args, got %d", fn.Name, len(params), len(args))
+	/*line interp.goal:410*/ params := flattenParams(decl.Type)
+	/*line interp.goal:411*/ if len(args) != len(params) {
+		/*line interp.goal:412*/ return nil, fmt.Errorf("interp: %s expects %d args, got %d", fn.Name, len(params), len(args))
 	}
-	/*line interp.goal:411*/ defScope := fn.envPtr()
-	/*line interp.goal:412*/ if defScope == nil {
-		/*line interp.goal:413*/ defScope = ip.root
+	/*line interp.goal:414*/ defScope := fn.envPtr()
+	/*line interp.goal:415*/ if defScope == nil {
+		/*line interp.goal:416*/ defScope = ip.root
 	}
-	/*line interp.goal:415*/ scope := defScope.NewChild()
-	/*line interp.goal:416*/ for i, name := range params {
-		/*line interp.goal:417*/ scope.Define(name, args[i])
+	/*line interp.goal:418*/ scope := defScope.NewChild()
+	/*line interp.goal:419*/ for i, name := range params {
+		/*line interp.goal:420*/ scope.Define(name, args[i])
 	}
-	/*line interp.goal:421*/ ip.fnStack = append(ip.fnStack, ip.sigFor(fn.Name))
-	/*line interp.goal:422*/ defer func() {
-		/*line interp.goal:422*/ ip.fnStack = ip.fnStack[:len(ip.fnStack)-1]
+	/*line interp.goal:424*/ ip.fnStack = append(ip.fnStack, ip.sigFor(fn.Name))
+	/*line interp.goal:425*/ defer func() {
+		/*line interp.goal:425*/ ip.fnStack = ip.fnStack[:len(ip.fnStack)-1]
 	}()
-	/*line interp.goal:423*/ if err := ip.execBlock(decl.Body, scope); err != nil {
-		/*line interp.goal:424*/ var ret returnSignal
-
-		/*line interp.goal:425*/
-		if errors.As(err, &ret) {
-			/*line interp.goal:426*/ return ret.vals, nil
+	/*line interp.goal:426*/ if err := ip.execBlock(decl.Body, scope); err != nil {
+		/*line interp.goal:427*/ var ret returnSignal
+		/*line interp.goal:428*/ if errors.As(err, &ret) {
+			/*line interp.goal:429*/ return ret.vals, nil
 		}
-		/*line interp.goal:428*/ return nil, err
+		/*line interp.goal:431*/ return nil, err
 	}
-	/*line interp.goal:431*/ return nil, nil
+	/*line interp.goal:434*/ return nil, nil
 }
 
-//line interp.goal:442
+//line interp.goal:445
 func (ip *Interp) callMethod(decl *ast.FuncDecl, recv Value, args []Value) ([]Value, error) {
-	/*line interp.goal:443*/ params := flattenParams(decl.Type)
-	/*line interp.goal:444*/ if len(args) != len(params) {
-		/*line interp.goal:445*/ return nil, fmt.Errorf("interp: %s.%s expects %d args, got %d", recvTypeName(decl), decl.Name.Name, len(params), len(args))
+	/*line interp.goal:446*/ params := flattenParams(decl.Type)
+	/*line interp.goal:447*/ if len(args) != len(params) {
+		/*line interp.goal:448*/ return nil, fmt.Errorf("interp: %s.%s expects %d args, got %d", recvTypeName(decl), decl.Name.Name, len(params), len(args))
 	}
-	/*line interp.goal:447*/ if !recvIsPointer(decl) {
-		/*line interp.goal:448*/ recv = copyStructValue(recv)
+	/*line interp.goal:450*/ if !recvIsPointer(decl) {
+		/*line interp.goal:451*/ recv = copyStructValue(recv)
 	}
-	/*line interp.goal:450*/ scope := ip.root.NewChild()
-	/*line interp.goal:451*/ if name := recvName(decl); name != "" && name != "_" {
-		/*line interp.goal:452*/ scope.Define(name, recv)
+	/*line interp.goal:453*/ scope := ip.root.NewChild()
+	/*line interp.goal:454*/ if name := recvName(decl); name != "" && name != "_" {
+		/*line interp.goal:455*/ scope.Define(name, recv)
 	}
-	/*line interp.goal:454*/ for i, name := range params {
-		/*line interp.goal:455*/ scope.Define(name, args[i])
+	/*line interp.goal:457*/ for i, name := range params {
+		/*line interp.goal:458*/ scope.Define(name, args[i])
 	}
-	/*line interp.goal:460*/ ip.fnStack = append(ip.fnStack, sema.FuncSig{})
-	/*line interp.goal:461*/ defer func() {
-		/*line interp.goal:461*/ ip.fnStack = ip.fnStack[:len(ip.fnStack)-1]
+	/*line interp.goal:463*/ ip.fnStack = append(ip.fnStack, sema.FuncSig{Mode: sema.Mode{Variant: sema.Mode_ModeNone{}}})
+	/*line interp.goal:464*/ defer func() {
+		/*line interp.goal:464*/ ip.fnStack = ip.fnStack[:len(ip.fnStack)-1]
 	}()
-	/*line interp.goal:462*/ if err := ip.execBlock(decl.Body, scope); err != nil {
-		/*line interp.goal:463*/ var ret returnSignal
-
-		/*line interp.goal:464*/
-		if errors.As(err, &ret) {
-			/*line interp.goal:465*/ return ret.vals, nil
+	/*line interp.goal:465*/ if err := ip.execBlock(decl.Body, scope); err != nil {
+		/*line interp.goal:466*/ var ret returnSignal
+		/*line interp.goal:467*/ if errors.As(err, &ret) {
+			/*line interp.goal:468*/ return ret.vals, nil
 		}
-		/*line interp.goal:467*/ return nil, err
+		/*line interp.goal:470*/ return nil, err
 	}
-	/*line interp.goal:469*/ return nil, nil
+	/*line interp.goal:472*/ return nil, nil
 }
 
-//line interp.goal:476
+//line interp.goal:479
 func flattenParams(ft *ast.FuncType) []string {
-	/*line interp.goal:477*/ if ft == nil || ft.Params == nil {
-		/*line interp.goal:478*/ return nil
+	/*line interp.goal:480*/ if ft == nil || ft.Params == nil {
+		/*line interp.goal:481*/ return nil
 	}
-	/*line interp.goal:480*/ var names []string
-
-	/*line interp.goal:481*/
-	for _, f := range ft.Params.List {
-		/*line interp.goal:482*/ if len(f.Names) == 0 {
-			/*line interp.goal:483*/ names = append(names, "")
-			/*line interp.goal:484*/ continue
+	/*line interp.goal:483*/ var names []string
+	/*line interp.goal:484*/ for _, f := range ft.Params.List {
+		/*line interp.goal:485*/ if len(f.Names) == 0 {
+			/*line interp.goal:486*/ names = append(names, "")
+			/*line interp.goal:487*/ continue
 		}
-		/*line interp.goal:486*/ for _, n := range f.Names {
-			/*line interp.goal:487*/ names = append(names, n.Name)
+		/*line interp.goal:489*/ for _, n := range f.Names {
+			/*line interp.goal:490*/ names = append(names, n.Name)
 		}
 	}
-	/*line interp.goal:490*/ return names
+	/*line interp.goal:493*/ return names
 }
 
-//line interp.goal:495
+//line interp.goal:498
 func (ip *Interp) findMain() *ast.FuncDecl {
-	/*line interp.goal:496*/ if ip.file == nil {
-		/*line interp.goal:497*/ return nil
+	/*line interp.goal:499*/ if ip.file == nil {
+		/*line interp.goal:500*/ return nil
 	}
-	/*line interp.goal:499*/ for _, d := range ip.file.Decls {
-		/*line interp.goal:500*/ fn, ok := d.(*ast.FuncDecl)
-		/*line interp.goal:501*/ if !ok {
-			/*line interp.goal:502*/ continue
-		}
-		/*line interp.goal:504*/ if fn.Recv != nil || fn.Name == nil {
+	/*line interp.goal:502*/ for _, d := range ip.file.Decls {
+		/*line interp.goal:503*/ fn, ok := d.(*ast.FuncDecl)
+		/*line interp.goal:504*/ if !ok {
 			/*line interp.goal:505*/ continue
 		}
-		/*line interp.goal:507*/ if fn.Name.Name == "main" {
-			/*line interp.goal:508*/ return fn
+		/*line interp.goal:507*/ if fn.Recv != nil || fn.Name == nil {
+			/*line interp.goal:508*/ continue
+		}
+		/*line interp.goal:510*/ if fn.Name.Name == "main" {
+			/*line interp.goal:511*/ return fn
 		}
 	}
-	/*line interp.goal:511*/ return nil
+	/*line interp.goal:514*/ return nil
 }
 
-//line interp.goal:517
+//line interp.goal:520
 func (ip *Interp) sigFor(name string) sema.FuncSig {
-	/*line interp.goal:518*/ if ip.info == nil || ip.info.FuncSignatures == nil {
-		/*line interp.goal:519*/ return sema.FuncSig{}
+	/*line interp.goal:521*/ if ip.info == nil || ip.info.FuncSignatures == nil {
+		/*line interp.goal:522*/ return sema.FuncSig{Mode: sema.Mode{Variant: sema.Mode_ModeNone{}}}
 	}
-	/*line interp.goal:521*/ return ip.info.FuncSignatures[name]
+	/*line interp.goal:524*/ return ip.info.FuncSignatures[name]
 }
 
-//line interp.goal:527
+//line interp.goal:530
 func (ip *Interp) curSig() (sema.FuncSig, bool) {
-	/*line interp.goal:528*/ if len(ip.fnStack) == 0 {
-		/*line interp.goal:529*/ return sema.FuncSig{}, false
+	/*line interp.goal:531*/ if len(ip.fnStack) == 0 {
+		/*line interp.goal:532*/ return sema.FuncSig{Mode: sema.Mode{Variant: sema.Mode_ModeNone{}}}, false
 	}
-	/*line interp.goal:531*/ return ip.fnStack[len(ip.fnStack)-1], true
+	/*line interp.goal:534*/ return ip.fnStack[len(ip.fnStack)-1], true
 }
 
-//line interp.goal:538
+//line interp.goal:541
 func (ip *Interp) execBlock(block *ast.BlockStmt, scope *Env) error {
-	/*line interp.goal:539*/ if block == nil {
-		/*line interp.goal:540*/ return nil
+	/*line interp.goal:542*/ if block == nil {
+		/*line interp.goal:543*/ return nil
 	}
-	/*line interp.goal:542*/ for _, stmt := range block.List {
-		/*line interp.goal:543*/ if err := ip.execStmt(stmt, scope); err != nil {
-			/*line interp.goal:544*/ return err
+	/*line interp.goal:545*/ for _, stmt := range block.List {
+		/*line interp.goal:546*/ if err := ip.execStmt(stmt, scope); err != nil {
+			/*line interp.goal:547*/ return err
 		}
 	}
-	/*line interp.goal:547*/ return nil
+	/*line interp.goal:550*/ return nil
 }
 
-//line interp.goal:553
+//line interp.goal:556
 func (ip *Interp) execStmt(stmt ast.Stmt, scope *Env) error {
-	/*line interp.goal:554*/ switch s := stmt.(type) {
+	/*line interp.goal:557*/ switch s := stmt.(type) {
 	case *ast.ExprStmt:
 		if m, ok := s.X.(*ast.MatchExpr); ok {
-			/*line interp.goal:560*/ return ip.execMatch(m, scope)
+			/*line interp.goal:563*/ return ip.execMatch(m, scope)
 		}
 		if c, ok := s.X.(*ast.CallExpr); ok {
-			/*line interp.goal:566*/ _, err := ip.evalCallMulti(c, scope)
-			/*line interp.goal:567*/ return err
+			/*line interp.goal:569*/ _, err := ip.evalCallMulti(c, scope)
+			/*line interp.goal:570*/ return err
 		}
 		_, err := ip.evalExpr(s.X, scope)
 		return err
@@ -452,47 +450,47 @@ func (ip *Interp) execStmt(stmt ast.Stmt, scope *Env) error {
 	}
 }
 
-//line interp.goal:606
+//line interp.goal:609
 func (ip *Interp) execReturn(s *ast.ReturnStmt, scope *Env) error {
-	/*line interp.goal:607*/ if len(s.Results) == 1 {
-		/*line interp.goal:608*/ if call, ok := s.Results[0].(*ast.CallExpr); ok {
-			/*line interp.goal:609*/ vals, err := ip.evalCallMulti(call, scope)
-			/*line interp.goal:610*/ if err != nil {
-				/*line interp.goal:611*/ return err
+	/*line interp.goal:610*/ if len(s.Results) == 1 {
+		/*line interp.goal:611*/ if call, ok := s.Results[0].(*ast.CallExpr); ok {
+			/*line interp.goal:612*/ vals, err := ip.evalCallMulti(call, scope)
+			/*line interp.goal:613*/ if err != nil {
+				/*line interp.goal:614*/ return err
 			}
-			/*line interp.goal:613*/ return returnSignal{vals: vals}
+			/*line interp.goal:616*/ return returnSignal{vals: vals}
 		}
 	}
-	/*line interp.goal:616*/ vals := make([]Value, 0, len(s.Results))
-	/*line interp.goal:617*/ for _, r := range s.Results {
-		/*line interp.goal:618*/ v, err := ip.evalExpr(r, scope)
-		/*line interp.goal:619*/ if err != nil {
-			/*line interp.goal:620*/ return err
+	/*line interp.goal:619*/ vals := make([]Value, 0, len(s.Results))
+	/*line interp.goal:620*/ for _, r := range s.Results {
+		/*line interp.goal:621*/ v, err := ip.evalExpr(r, scope)
+		/*line interp.goal:622*/ if err != nil {
+			/*line interp.goal:623*/ return err
 		}
-		/*line interp.goal:622*/ vals = append(vals, v)
+		/*line interp.goal:625*/ vals = append(vals, v)
 	}
-	/*line interp.goal:624*/ return returnSignal{vals: vals}
+	/*line interp.goal:627*/ return returnSignal{vals: vals}
 }
 
-//line interp.goal:631
+//line interp.goal:634
 func (ip *Interp) execIf(s *ast.IfStmt, scope *Env) error {
-	/*line interp.goal:632*/ ifScope := scope.NewChild()
-	/*line interp.goal:633*/ if s.Init != nil {
-		/*line interp.goal:634*/ if err := ip.execStmt(s.Init, ifScope); err != nil {
-			/*line interp.goal:635*/ return err
+	/*line interp.goal:635*/ ifScope := scope.NewChild()
+	/*line interp.goal:636*/ if s.Init != nil {
+		/*line interp.goal:637*/ if err := ip.execStmt(s.Init, ifScope); err != nil {
+			/*line interp.goal:638*/ return err
 		}
 	}
-	/*line interp.goal:638*/ cond, err := ip.evalExpr(s.Cond, ifScope)
-	/*line interp.goal:639*/ if err != nil {
-		/*line interp.goal:640*/ return err
+	/*line interp.goal:641*/ cond, err := ip.evalExpr(s.Cond, ifScope)
+	/*line interp.goal:642*/ if err != nil {
+		/*line interp.goal:643*/ return err
 	}
-	/*line interp.goal:642*/ if cond.kind() != KindBool {
-		/*line interp.goal:643*/ return fmt.Errorf("interp: if condition must be bool, got %s", cond.kind())
+	/*line interp.goal:645*/ if cond.kind() != KindBool {
+		/*line interp.goal:646*/ return fmt.Errorf("interp: if condition must be bool, got %s", cond.kind())
 	}
-	/*line interp.goal:645*/ if cond.asBool() {
-		/*line interp.goal:646*/ return ip.execBlock(s.Body, ifScope.NewChild())
+	/*line interp.goal:648*/ if cond.asBool() {
+		/*line interp.goal:649*/ return ip.execBlock(s.Body, ifScope.NewChild())
 	}
-	/*line interp.goal:648*/ switch e := s.Else.(type) {
+	/*line interp.goal:651*/ switch e := s.Else.(type) {
 	case nil:
 		return nil
 	case *ast.BlockStmt:
@@ -504,68 +502,66 @@ func (ip *Interp) execIf(s *ast.IfStmt, scope *Env) error {
 	}
 }
 
-//line interp.goal:668
+//line interp.goal:671
 func (ip *Interp) execMatch(m *ast.MatchExpr, scope *Env) error {
-	/*line interp.goal:669*/ subj, err := ip.evalExpr(m.Subject, scope)
-	/*line interp.goal:670*/ if err != nil {
-		/*line interp.goal:671*/ return err
+	/*line interp.goal:672*/ subj, err := ip.evalExpr(m.Subject, scope)
+	/*line interp.goal:673*/ if err != nil {
+		/*line interp.goal:674*/ return err
 	}
-	/*line interp.goal:673*/ if subj.kind() != KindVariant || subj.asVariant() == nil {
-		/*line interp.goal:674*/ return fmt.Errorf("interp: match subject must be a variant, got %s", subj.kind())
+	/*line interp.goal:676*/ if subj.kind() != KindVariant || subj.asVariant() == nil {
+		/*line interp.goal:677*/ return fmt.Errorf("interp: match subject must be a variant, got %s", subj.kind())
 	}
-	/*line interp.goal:676*/ arm, vp := selectMatchArm(m, subj)
-	/*line interp.goal:677*/ if arm == nil {
-		/*line interp.goal:678*/ return unreachableMatch(subj)
+	/*line interp.goal:679*/ arm, vp := selectMatchArm(m, subj)
+	/*line interp.goal:680*/ if arm == nil {
+		/*line interp.goal:681*/ return unreachableMatch(subj)
 	}
-	/*line interp.goal:680*/ return ip.execArm(arm, vp, subj, scope)
+	/*line interp.goal:683*/ return ip.execArm(arm, vp, subj, scope)
 }
 
-//line interp.goal:688
+//line interp.goal:691
 func selectMatchArm(m *ast.MatchExpr, subj Value) (*ast.MatchArm, *ast.VariantPattern) {
-	/*line interp.goal:689*/ var restArm *ast.MatchArm
-
-	/*line interp.goal:690*/
-	for _, arm := range m.Arms {
-		/*line interp.goal:691*/ switch p := arm.Pattern.(type) {
+	/*line interp.goal:692*/ var restArm *ast.MatchArm
+	/*line interp.goal:693*/ for _, arm := range m.Arms {
+		/*line interp.goal:694*/ switch p := arm.Pattern.(type) {
 		case *ast.VariantPattern:
 			if name, ok := variantPatternTag(p); ok && name == subj.asVariant().Tag {
-				/*line interp.goal:694*/ return arm, p
+				/*line interp.goal:697*/ return arm, p
 			}
 		case *ast.RestPattern:
 			restArm = arm
 		}
 	}
-	/*line interp.goal:700*/ return restArm, nil
+	/*line interp.goal:703*/ return restArm, nil
 }
 
-//line interp.goal:706
+//line interp.goal:709
 func unreachableMatch(subj Value) error {
-	/*line interp.goal:707*/ return panicSignal{value: StrVal(fmt.Sprintf("unreachable: non-exhaustive match on %s (compiler invariant violated)", subj.asVariant().TypeID))}
+	/*line interp.goal:710*/ return panicSignal{value: StrVal(fmt.Sprintf("unreachable: non-exhaustive match on %s (compiler invariant violated)", subj.asVariant().TypeID))}
 }
 
-//line interp.goal:719
+//line interp.goal:722
 func armScopeFor(vp *ast.VariantPattern, subj Value, scope *Env) *Env {
-	/*line interp.goal:720*/ armScope := scope.NewChild()
-	/*line interp.goal:721*/ if vp != nil && vp.Binding != nil {
-		/*line interp.goal:722*/ bound := subj
-		/*line interp.goal:723*/ if subj.kind() == KindVariant && subj.asVariant() != nil && (subj.asVariant().TypeID == resultTypeID || subj.asVariant().TypeID == optionTypeID) {
-			/*line interp.goal:725*/ if pv, ok := payloadValue(subj.asVariant()); ok {
-				/*line interp.goal:726*/ bound = pv
+	/*line interp.goal:723*/ armScope := scope.NewChild()
+	/*line interp.goal:724*/ if vp != nil && vp.Binding != nil {
+		/*line interp.goal:725*/ bound := subj
+		/*line interp.goal:726*/ if subj.kind() == KindVariant && subj.asVariant() != nil && (subj.asVariant().TypeID == resultTypeID || subj.asVariant().TypeID == optionTypeID) {
+			/*line interp.goal:728*/ if pv, ok := payloadValue(subj.asVariant()); ok {
+				/*line interp.goal:729*/ bound = pv
 			}
 		}
-		/*line interp.goal:729*/ armScope.Define(vp.Binding.Name, bound)
+		/*line interp.goal:732*/ armScope.Define(vp.Binding.Name, bound)
 	}
-	/*line interp.goal:731*/ return armScope
+	/*line interp.goal:734*/ return armScope
 }
 
-//line interp.goal:735
+//line interp.goal:738
 func (ip *Interp) execArm(arm *ast.MatchArm, vp *ast.VariantPattern, subj Value, scope *Env) error {
-	/*line interp.goal:736*/ return ip.execArmBody(arm.Body, armScopeFor(vp, subj, scope))
+	/*line interp.goal:739*/ return ip.execArmBody(arm.Body, armScopeFor(vp, subj, scope))
 }
 
-//line interp.goal:743
+//line interp.goal:746
 func (ip *Interp) execArmBody(body ast.Node, scope *Env) error {
-	/*line interp.goal:744*/ switch b := body.(type) {
+	/*line interp.goal:747*/ switch b := body.(type) {
 	case nil:
 		return nil
 	case ast.Stmt:
@@ -581,82 +577,82 @@ func (ip *Interp) execArmBody(body ast.Node, scope *Env) error {
 	}
 }
 
-//line interp.goal:764
+//line interp.goal:767
 func (ip *Interp) execDecl(s *ast.DeclStmt, scope *Env) error {
-	/*line interp.goal:765*/ gen, ok := s.Decl.(*ast.GenDecl)
-	/*line interp.goal:766*/ if !ok {
-		/*line interp.goal:767*/ return fmt.Errorf("interp: unsupported declaration %T", s.Decl)
+	/*line interp.goal:768*/ gen, ok := s.Decl.(*ast.GenDecl)
+	/*line interp.goal:769*/ if !ok {
+		/*line interp.goal:770*/ return fmt.Errorf("interp: unsupported declaration %T", s.Decl)
 	}
-	/*line interp.goal:769*/ if gen.Tok != token.VAR && gen.Tok != token.CONST {
-		/*line interp.goal:770*/ return fmt.Errorf("interp: unsupported %s declaration in statement position", gen.Tok)
+	/*line interp.goal:772*/ if gen.Tok != token.VAR && gen.Tok != token.CONST {
+		/*line interp.goal:773*/ return fmt.Errorf("interp: unsupported %s declaration in statement position", gen.Tok)
 	}
-	/*line interp.goal:772*/ for _, spec := range gen.Specs {
-		/*line interp.goal:773*/ vs, ok := spec.(*ast.ValueSpec)
-		/*line interp.goal:774*/ if !ok {
-			/*line interp.goal:775*/ return fmt.Errorf("interp: unsupported spec %T in %s declaration", spec, gen.Tok)
+	/*line interp.goal:775*/ for _, spec := range gen.Specs {
+		/*line interp.goal:776*/ vs, ok := spec.(*ast.ValueSpec)
+		/*line interp.goal:777*/ if !ok {
+			/*line interp.goal:778*/ return fmt.Errorf("interp: unsupported spec %T in %s declaration", spec, gen.Tok)
 		}
-		/*line interp.goal:777*/ switch {
+		/*line interp.goal:780*/ switch {
 		case len(vs.Values) == 0:
 			zero := zeroValue(vs.Type)
 			for _, name := range vs.Names {
-				/*line interp.goal:782*/ scope.Define(name.Name, zero)
+				/*line interp.goal:785*/ scope.Define(name.Name, zero)
 			}
 		case len(vs.Values) == len(vs.Names):
 			for i, name := range vs.Names {
-				/*line interp.goal:786*/ v, err := ip.evalExpr(vs.Values[i], scope)
-				/*line interp.goal:787*/ if err != nil {
-					/*line interp.goal:788*/ return err
+				/*line interp.goal:789*/ v, err := ip.evalExpr(vs.Values[i], scope)
+				/*line interp.goal:790*/ if err != nil {
+					/*line interp.goal:791*/ return err
 				}
-				/*line interp.goal:790*/ scope.Define(name.Name, v)
+				/*line interp.goal:793*/ scope.Define(name.Name, v)
 			}
 		default:
 			return fmt.Errorf("interp: %s spec has %d names but %d values", gen.Tok, len(vs.Names), len(vs.Values))
 		}
 	}
-	/*line interp.goal:796*/ return nil
+	/*line interp.goal:799*/ return nil
 }
 
-//line interp.goal:805
+//line interp.goal:808
 func (ip *Interp) execAssign(s *ast.AssignStmt, scope *Env) error {
-	/*line interp.goal:808*/ if len(s.Lhs) > 1 && len(s.Rhs) == 1 {
-		/*line interp.goal:809*/ if call, ok := s.Rhs[0].(*ast.CallExpr); ok {
-			/*line interp.goal:810*/ vals, err := ip.evalCallMulti(call, scope)
-			/*line interp.goal:811*/ if err != nil {
-				/*line interp.goal:812*/ return err
+	/*line interp.goal:811*/ if len(s.Lhs) > 1 && len(s.Rhs) == 1 {
+		/*line interp.goal:812*/ if call, ok := s.Rhs[0].(*ast.CallExpr); ok {
+			/*line interp.goal:813*/ vals, err := ip.evalCallMulti(call, scope)
+			/*line interp.goal:814*/ if err != nil {
+				/*line interp.goal:815*/ return err
 			}
-			/*line interp.goal:814*/ if len(vals) != len(s.Lhs) {
-				/*line interp.goal:815*/ return fmt.Errorf("interp: assignment has %d targets but call returned %d values", len(s.Lhs), len(vals))
+			/*line interp.goal:817*/ if len(vals) != len(s.Lhs) {
+				/*line interp.goal:818*/ return fmt.Errorf("interp: assignment has %d targets but call returned %d values", len(s.Lhs), len(vals))
 			}
-			/*line interp.goal:817*/ return ip.bindTargets(s, vals, scope)
+			/*line interp.goal:820*/ return ip.bindTargets(s, vals, scope)
 		}
 	}
-	/*line interp.goal:820*/ if len(s.Lhs) != len(s.Rhs) {
-		/*line interp.goal:821*/ return fmt.Errorf("interp: assignment has %d targets but %d values", len(s.Lhs), len(s.Rhs))
+	/*line interp.goal:823*/ if len(s.Lhs) != len(s.Rhs) {
+		/*line interp.goal:824*/ return fmt.Errorf("interp: assignment has %d targets but %d values", len(s.Lhs), len(s.Rhs))
 	}
-	/*line interp.goal:824*/ vals := make([]Value, len(s.Rhs))
-	/*line interp.goal:825*/ for i, rhs := range s.Rhs {
-		/*line interp.goal:826*/ v, err := ip.evalExpr(rhs, scope)
-		/*line interp.goal:827*/ if err != nil {
-			/*line interp.goal:828*/ return err
+	/*line interp.goal:827*/ vals := make([]Value, len(s.Rhs))
+	/*line interp.goal:828*/ for i, rhs := range s.Rhs {
+		/*line interp.goal:829*/ v, err := ip.evalExpr(rhs, scope)
+		/*line interp.goal:830*/ if err != nil {
+			/*line interp.goal:831*/ return err
 		}
-		/*line interp.goal:830*/ vals[i] = v
+		/*line interp.goal:833*/ vals[i] = v
 	}
-	/*line interp.goal:832*/ return ip.bindTargets(s, vals, scope)
+	/*line interp.goal:835*/ return ip.bindTargets(s, vals, scope)
 }
 
-//line interp.goal:840
+//line interp.goal:843
 func (ip *Interp) bindTargets(s *ast.AssignStmt, vals []Value, scope *Env) error {
-	/*line interp.goal:841*/ for i, lhs := range s.Lhs {
-		/*line interp.goal:842*/ if err := ip.assignTarget(lhs, vals[i], s.Tok, scope); err != nil {
-			/*line interp.goal:843*/ return err
+	/*line interp.goal:844*/ for i, lhs := range s.Lhs {
+		/*line interp.goal:845*/ if err := ip.assignTarget(lhs, vals[i], s.Tok, scope); err != nil {
+			/*line interp.goal:846*/ return err
 		}
 	}
-	/*line interp.goal:846*/ return nil
+	/*line interp.goal:849*/ return nil
 }
 
-//line interp.goal:857
+//line interp.goal:860
 func (ip *Interp) assignTarget(lhs ast.Expr, v Value, tok token.Kind, scope *Env) error {
-	/*line interp.goal:858*/ switch t := lhs.(type) {
+	/*line interp.goal:861*/ switch t := lhs.(type) {
 	case *ast.Ident:
 		switch {
 		case tok == token.DEFINE:
@@ -667,11 +663,11 @@ func (ip *Interp) assignTarget(lhs ast.Expr, v Value, tok token.Kind, scope *Env
 		default:
 			cur, err := scope.Lookup(t.Name)
 			if err != nil {
-				/*line interp.goal:869*/ return err
+				/*line interp.goal:872*/ return err
 			}
 			res, err := ip.compoundApply(tok, cur, v)
 			if err != nil {
-				/*line interp.goal:873*/ return err
+				/*line interp.goal:876*/ return err
 			}
 			return scope.Assign(t.Name, res)
 		}
@@ -684,63 +680,63 @@ func (ip *Interp) assignTarget(lhs ast.Expr, v Value, tok token.Kind, scope *Env
 	}
 }
 
-//line interp.goal:889
+//line interp.goal:892
 func (ip *Interp) compoundApply(tok token.Kind, cur, rhs Value) (Value, error) {
-	/*line interp.goal:890*/ op, ok := compoundBinOp(tok)
-	/*line interp.goal:891*/ if !ok {
-		/*line interp.goal:892*/ return NilVal(), fmt.Errorf("interp: unsupported assignment operator %s", tok)
+	/*line interp.goal:893*/ op, ok := compoundBinOp(tok)
+	/*line interp.goal:894*/ if !ok {
+		/*line interp.goal:895*/ return NilVal(), fmt.Errorf("interp: unsupported assignment operator %s", tok)
 	}
-	/*line interp.goal:894*/ return applyBinary(op, cur, rhs)
+	/*line interp.goal:897*/ return applyBinary(op, cur, rhs)
 }
 
-//line interp.goal:901
+//line interp.goal:904
 func (ip *Interp) assignIndex(t *ast.IndexExpr, v Value, tok token.Kind, scope *Env) error {
-	/*line interp.goal:902*/ if tok == token.DEFINE {
-		/*line interp.goal:903*/ return fmt.Errorf("interp: cannot use := with an index target")
+	/*line interp.goal:905*/ if tok == token.DEFINE {
+		/*line interp.goal:906*/ return fmt.Errorf("interp: cannot use := with an index target")
 	}
-	/*line interp.goal:905*/ recv, err := ip.evalExpr(t.X, scope)
-	/*line interp.goal:906*/ if err != nil {
-		/*line interp.goal:907*/ return err
+	/*line interp.goal:908*/ recv, err := ip.evalExpr(t.X, scope)
+	/*line interp.goal:909*/ if err != nil {
+		/*line interp.goal:910*/ return err
 	}
-	/*line interp.goal:909*/ idx, err := ip.evalExpr(t.Index, scope)
-	/*line interp.goal:910*/ if err != nil {
-		/*line interp.goal:911*/ return err
+	/*line interp.goal:912*/ idx, err := ip.evalExpr(t.Index, scope)
+	/*line interp.goal:913*/ if err != nil {
+		/*line interp.goal:914*/ return err
 	}
-	/*line interp.goal:913*/ switch recv.kind() {
+	/*line interp.goal:916*/ switch recv.kind() {
 	case KindSlice:
 		if idx.kind() != KindInt {
-			/*line interp.goal:916*/ return fmt.Errorf("interp: slice index must be int, got %s", idx.kind())
+			/*line interp.goal:919*/ return fmt.Errorf("interp: slice index must be int, got %s", idx.kind())
 		}
 		if idx.asInt() < 0 || idx.asInt() >= int64(len(recv.asSlice())) {
-			/*line interp.goal:919*/ return fmt.Errorf("interp: slice index %d out of range (len %d)", idx.asInt(), len(recv.asSlice()))
+			/*line interp.goal:922*/ return fmt.Errorf("interp: slice index %d out of range (len %d)", idx.asInt(), len(recv.asSlice()))
 		}
 		if tok != token.ASSIGN {
-			/*line interp.goal:922*/ res, err := ip.compoundApply(tok, recv.asSlice()[idx.asInt()], v)
-			/*line interp.goal:923*/ if err != nil {
-				/*line interp.goal:924*/ return err
+			/*line interp.goal:925*/ res, err := ip.compoundApply(tok, recv.asSlice()[idx.asInt()], v)
+			/*line interp.goal:926*/ if err != nil {
+				/*line interp.goal:927*/ return err
 			}
-			/*line interp.goal:926*/ v = res
+			/*line interp.goal:929*/ v = res
 		}
 		recv.asSlice()[idx.asInt()] = v
 		return nil
 	case KindMap:
 		if recv.asMap() == nil {
-			/*line interp.goal:932*/ return fmt.Errorf("interp: assignment to entry in nil map")
+			/*line interp.goal:935*/ return fmt.Errorf("interp: assignment to entry in nil map")
 		}
 		key, err := mapKeyString(idx)
 		if err != nil {
-			/*line interp.goal:936*/ return err
+			/*line interp.goal:939*/ return err
 		}
 		if tok != token.ASSIGN {
-			/*line interp.goal:939*/ cur, ok := recv.asMap().Entries[key]
-			/*line interp.goal:940*/ if !ok {
-				/*line interp.goal:941*/ return fmt.Errorf("interp: compound assignment to absent map key %q", key)
+			/*line interp.goal:942*/ cur, ok := recv.asMap().Entries[key]
+			/*line interp.goal:943*/ if !ok {
+				/*line interp.goal:944*/ return fmt.Errorf("interp: compound assignment to absent map key %q", key)
 			}
-			/*line interp.goal:943*/ res, err := ip.compoundApply(tok, cur, v)
-			/*line interp.goal:944*/ if err != nil {
-				/*line interp.goal:945*/ return err
+			/*line interp.goal:946*/ res, err := ip.compoundApply(tok, cur, v)
+			/*line interp.goal:947*/ if err != nil {
+				/*line interp.goal:948*/ return err
 			}
-			/*line interp.goal:947*/ v = res
+			/*line interp.goal:950*/ v = res
 		}
 		recv.asMap().Entries[key] = v
 		return nil
@@ -749,136 +745,128 @@ func (ip *Interp) assignIndex(t *ast.IndexExpr, v Value, tok token.Kind, scope *
 	}
 }
 
-//line interp.goal:961
+//line interp.goal:964
 func (ip *Interp) assignField(t *ast.SelectorExpr, v Value, tok token.Kind, scope *Env) error {
-	/*line interp.goal:962*/ if tok == token.DEFINE {
-		/*line interp.goal:963*/ return fmt.Errorf("interp: cannot use := with a field target")
+	/*line interp.goal:965*/ if tok == token.DEFINE {
+		/*line interp.goal:966*/ return fmt.Errorf("interp: cannot use := with a field target")
 	}
-	/*line interp.goal:965*/ recv, err := ip.evalExpr(t.X, scope)
-	/*line interp.goal:966*/ if err != nil {
-		/*line interp.goal:967*/ return err
+	/*line interp.goal:968*/ recv, err := ip.evalExpr(t.X, scope)
+	/*line interp.goal:969*/ if err != nil {
+		/*line interp.goal:970*/ return err
 	}
-	/*line interp.goal:969*/ if recv.kind() != KindStruct || recv.asStruct() == nil {
-		/*line interp.goal:970*/ return fmt.Errorf("interp: cannot assign field %s on %s", t.Sel.Name, recv.kind())
+	/*line interp.goal:972*/ if recv.kind() != KindStruct || recv.asStruct() == nil {
+		/*line interp.goal:973*/ return fmt.Errorf("interp: cannot assign field %s on %s", t.Sel.Name, recv.kind())
 	}
-	/*line interp.goal:972*/ if tok != token.ASSIGN {
-		/*line interp.goal:973*/ cur, ok := recv.asStruct().Fields[t.Sel.Name]
-		/*line interp.goal:974*/ if !ok {
-			/*line interp.goal:975*/ return fmt.Errorf("interp: %s has no field %s", recv.asStruct().TypeID, t.Sel.Name)
+	/*line interp.goal:975*/ if tok != token.ASSIGN {
+		/*line interp.goal:976*/ cur, ok := recv.asStruct().Fields[t.Sel.Name]
+		/*line interp.goal:977*/ if !ok {
+			/*line interp.goal:978*/ return fmt.Errorf("interp: %s has no field %s", recv.asStruct().TypeID, t.Sel.Name)
 		}
-		/*line interp.goal:977*/ res, err := ip.compoundApply(tok, cur, v)
-		/*line interp.goal:978*/ if err != nil {
-			/*line interp.goal:979*/ return err
+		/*line interp.goal:980*/ res, err := ip.compoundApply(tok, cur, v)
+		/*line interp.goal:981*/ if err != nil {
+			/*line interp.goal:982*/ return err
 		}
-		/*line interp.goal:981*/ v = res
+		/*line interp.goal:984*/ v = res
 	}
-	/*line interp.goal:983*/ recv.asStruct().Fields[t.Sel.Name] = v
-	/*line interp.goal:984*/ return nil
+	/*line interp.goal:986*/ recv.asStruct().Fields[t.Sel.Name] = v
+	/*line interp.goal:987*/ return nil
 }
 
-//line interp.goal:994
+//line interp.goal:997
 func (ip *Interp) execFor(s *ast.ForStmt, scope *Env) error {
-	/*line interp.goal:995*/ loopScope := scope.NewChild()
-	/*line interp.goal:996*/ if s.Init != nil {
-		/*line interp.goal:997*/ if err := ip.execStmt(s.Init, loopScope); err != nil {
-			/*line interp.goal:998*/ return err
+	/*line interp.goal:998*/ loopScope := scope.NewChild()
+	/*line interp.goal:999*/ if s.Init != nil {
+		/*line interp.goal:1000*/ if err := ip.execStmt(s.Init, loopScope); err != nil {
+			/*line interp.goal:1001*/ return err
 		}
 	}
-	/*line interp.goal:1001*/ for {
-		/*line interp.goal:1002*/ if s.Cond != nil {
-			/*line interp.goal:1003*/ cond, err := ip.evalExpr(s.Cond, loopScope)
-			/*line interp.goal:1004*/ if err != nil {
-				/*line interp.goal:1005*/ return err
+	/*line interp.goal:1004*/ for {
+		/*line interp.goal:1005*/ if s.Cond != nil {
+			/*line interp.goal:1006*/ cond, err := ip.evalExpr(s.Cond, loopScope)
+			/*line interp.goal:1007*/ if err != nil {
+				/*line interp.goal:1008*/ return err
 			}
-			/*line interp.goal:1007*/ if cond.kind() != KindBool {
-				/*line interp.goal:1008*/ return fmt.Errorf("interp: for condition must be bool, got %s", cond.kind())
+			/*line interp.goal:1010*/ if cond.kind() != KindBool {
+				/*line interp.goal:1011*/ return fmt.Errorf("interp: for condition must be bool, got %s", cond.kind())
 			}
-			/*line interp.goal:1010*/ if !cond.asBool() {
-				/*line interp.goal:1011*/ return nil
-			}
-		}
-		/*line interp.goal:1014*/ if err := ip.execBlock(s.Body, loopScope.NewChild()); err != nil {
-			/*line interp.goal:1015*/ var brk breakSignal
-
-			/*line interp.goal:1016*/
-			if errors.As(err, &brk) {
-				/*line interp.goal:1017*/ return nil
-			}
-			/*line interp.goal:1019*/ var cont continueSignal
-
-			/*line interp.goal:1020*/
-			if !errors.As(err, &cont) {
-				/*line interp.goal:1022*/ return err
+			/*line interp.goal:1013*/ if !cond.asBool() {
+				/*line interp.goal:1014*/ return nil
 			}
 		}
-		/*line interp.goal:1026*/ if s.Post != nil {
-			/*line interp.goal:1027*/ if err := ip.execStmt(s.Post, loopScope); err != nil {
-				/*line interp.goal:1028*/ return err
+		/*line interp.goal:1017*/ if err := ip.execBlock(s.Body, loopScope.NewChild()); err != nil {
+			/*line interp.goal:1018*/ var brk breakSignal
+			/*line interp.goal:1019*/ if errors.As(err, &brk) {
+				/*line interp.goal:1020*/ return nil
+			}
+			/*line interp.goal:1022*/ var cont continueSignal
+			/*line interp.goal:1023*/ if !errors.As(err, &cont) {
+				/*line interp.goal:1025*/ return err
+			}
+		}
+		/*line interp.goal:1029*/ if s.Post != nil {
+			/*line interp.goal:1030*/ if err := ip.execStmt(s.Post, loopScope); err != nil {
+				/*line interp.goal:1031*/ return err
 			}
 		}
 	}
 }
 
-//line interp.goal:1042
+//line interp.goal:1045
 func (ip *Interp) execRange(s *ast.RangeStmt, scope *Env) error {
-	/*line interp.goal:1043*/ subject, err := ip.evalExpr(s.X, scope)
-	/*line interp.goal:1044*/ if err != nil {
-		/*line interp.goal:1045*/ return err
+	/*line interp.goal:1046*/ subject, err := ip.evalExpr(s.X, scope)
+	/*line interp.goal:1047*/ if err != nil {
+		/*line interp.goal:1048*/ return err
 	}
-	/*line interp.goal:1047*/ rangeScope := scope.NewChild()
-	/*line interp.goal:1049*/ iterate := func(key, val Value) (stop bool, err error) {
-		/*line interp.goal:1050*/ iterScope := rangeScope.NewChild()
-		/*line interp.goal:1051*/ if err := ip.rangeBind(s.Key, key, s.Tok, iterScope); err != nil {
-			/*line interp.goal:1052*/ return true, err
-		}
-		/*line interp.goal:1054*/ if err := ip.rangeBind(s.Value, val, s.Tok, iterScope); err != nil {
+	/*line interp.goal:1050*/ rangeScope := scope.NewChild()
+	/*line interp.goal:1052*/ iterate := func(key, val Value) (stop bool, err error) {
+		/*line interp.goal:1053*/ iterScope := rangeScope.NewChild()
+		/*line interp.goal:1054*/ if err := ip.rangeBind(s.Key, key, s.Tok, iterScope); err != nil {
 			/*line interp.goal:1055*/ return true, err
 		}
-		/*line interp.goal:1057*/ if err := ip.execBlock(s.Body, iterScope); err != nil {
-			/*line interp.goal:1058*/ var brk breakSignal
-
-			/*line interp.goal:1059*/
-			if errors.As(err, &brk) {
-				/*line interp.goal:1060*/ return true, nil
-			}
-			/*line interp.goal:1062*/ var cont continueSignal
-
-			/*line interp.goal:1063*/
-			if errors.As(err, &cont) {
-				/*line interp.goal:1064*/ return false, nil
-			}
-			/*line interp.goal:1066*/ return true, err
+		/*line interp.goal:1057*/ if err := ip.rangeBind(s.Value, val, s.Tok, iterScope); err != nil {
+			/*line interp.goal:1058*/ return true, err
 		}
-		/*line interp.goal:1068*/ return false, nil
+		/*line interp.goal:1060*/ if err := ip.execBlock(s.Body, iterScope); err != nil {
+			/*line interp.goal:1061*/ var brk breakSignal
+			/*line interp.goal:1062*/ if errors.As(err, &brk) {
+				/*line interp.goal:1063*/ return true, nil
+			}
+			/*line interp.goal:1065*/ var cont continueSignal
+			/*line interp.goal:1066*/ if errors.As(err, &cont) {
+				/*line interp.goal:1067*/ return false, nil
+			}
+			/*line interp.goal:1069*/ return true, err
+		}
+		/*line interp.goal:1071*/ return false, nil
 	}
-	/*line interp.goal:1071*/ switch subject.kind() {
+	/*line interp.goal:1074*/ switch subject.kind() {
 	case KindSlice:
 		for i, elem := range subject.asSlice() {
-			/*line interp.goal:1074*/ stop, err := iterate(IntVal(int64(i)), elem)
-			/*line interp.goal:1075*/ if err != nil {
-				/*line interp.goal:1076*/ return err
+			/*line interp.goal:1077*/ stop, err := iterate(IntVal(int64(i)), elem)
+			/*line interp.goal:1078*/ if err != nil {
+				/*line interp.goal:1079*/ return err
 			}
-			/*line interp.goal:1078*/ if stop {
-				/*line interp.goal:1079*/ return nil
+			/*line interp.goal:1081*/ if stop {
+				/*line interp.goal:1082*/ return nil
 			}
 		}
 		return nil
 	case KindMap:
 		if subject.asMap() == nil {
-			/*line interp.goal:1085*/ return nil
+			/*line interp.goal:1088*/ return nil
 		}
 		keys := make([]string, 0, len(subject.asMap().Entries))
 		for k := range subject.asMap().Entries {
-			/*line interp.goal:1089*/ keys = append(keys, k)
+			/*line interp.goal:1092*/ keys = append(keys, k)
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			/*line interp.goal:1093*/ stop, err := iterate(StrVal(k), subject.asMap().Entries[k])
-			/*line interp.goal:1094*/ if err != nil {
-				/*line interp.goal:1095*/ return err
+			/*line interp.goal:1096*/ stop, err := iterate(StrVal(k), subject.asMap().Entries[k])
+			/*line interp.goal:1097*/ if err != nil {
+				/*line interp.goal:1098*/ return err
 			}
-			/*line interp.goal:1097*/ if stop {
-				/*line interp.goal:1098*/ return nil
+			/*line interp.goal:1100*/ if stop {
+				/*line interp.goal:1101*/ return nil
 			}
 		}
 		return nil
@@ -887,124 +875,116 @@ func (ip *Interp) execRange(s *ast.RangeStmt, scope *Env) error {
 	}
 }
 
-//line interp.goal:1111
+//line interp.goal:1114
 func (ip *Interp) rangeBind(target ast.Expr, v Value, tok token.Kind, scope *Env) error {
-	/*line interp.goal:1112*/ if target == nil {
-		/*line interp.goal:1113*/ return nil
+	/*line interp.goal:1115*/ if target == nil {
+		/*line interp.goal:1116*/ return nil
 	}
-	/*line interp.goal:1115*/ ident, ok := target.(*ast.Ident)
-	/*line interp.goal:1116*/ if !ok {
-		/*line interp.goal:1117*/ return fmt.Errorf("interp: unsupported range target %T", target)
+	/*line interp.goal:1118*/ ident, ok := target.(*ast.Ident)
+	/*line interp.goal:1119*/ if !ok {
+		/*line interp.goal:1120*/ return fmt.Errorf("interp: unsupported range target %T", target)
 	}
-	/*line interp.goal:1119*/ if ident.Name == "_" {
-		/*line interp.goal:1120*/ return nil
+	/*line interp.goal:1122*/ if ident.Name == "_" {
+		/*line interp.goal:1123*/ return nil
 	}
-	/*line interp.goal:1122*/ if tok == token.ASSIGN {
-		/*line interp.goal:1123*/ return scope.Assign(ident.Name, v)
+	/*line interp.goal:1125*/ if tok == token.ASSIGN {
+		/*line interp.goal:1126*/ return scope.Assign(ident.Name, v)
 	}
-	/*line interp.goal:1125*/ scope.Define(ident.Name, v)
-	/*line interp.goal:1126*/ return nil
+	/*line interp.goal:1128*/ scope.Define(ident.Name, v)
+	/*line interp.goal:1129*/ return nil
 }
 
-//line interp.goal:1136
+//line interp.goal:1139
 func (ip *Interp) execSwitch(s *ast.SwitchStmt, scope *Env) error {
-	/*line interp.goal:1137*/ swScope := scope.NewChild()
-	/*line interp.goal:1138*/ if s.Init != nil {
-		/*line interp.goal:1139*/ if err := ip.execStmt(s.Init, swScope); err != nil {
-			/*line interp.goal:1140*/ return err
+	/*line interp.goal:1140*/ swScope := scope.NewChild()
+	/*line interp.goal:1141*/ if s.Init != nil {
+		/*line interp.goal:1142*/ if err := ip.execStmt(s.Init, swScope); err != nil {
+			/*line interp.goal:1143*/ return err
 		}
 	}
-	/*line interp.goal:1143*/ var tag Value = NilVal()
-
-	/*line interp.goal:1144*/
-	hasTag := s.Tag != nil
-	/*line interp.goal:1145*/ if hasTag {
-		/*line interp.goal:1146*/ v, err := ip.evalExpr(s.Tag, swScope)
-		/*line interp.goal:1147*/ if err != nil {
-			/*line interp.goal:1148*/ return err
+	/*line interp.goal:1146*/ var tag Value = NilVal()
+	/*line interp.goal:1147*/ hasTag := s.Tag != nil
+	/*line interp.goal:1148*/ if hasTag {
+		/*line interp.goal:1149*/ v, err := ip.evalExpr(s.Tag, swScope)
+		/*line interp.goal:1150*/ if err != nil {
+			/*line interp.goal:1151*/ return err
 		}
-		/*line interp.goal:1150*/ tag = v
+		/*line interp.goal:1153*/ tag = v
 	}
-	/*line interp.goal:1153*/ var def *ast.CaseClause
-
-	/*line interp.goal:1154*/
-	var selected *ast.CaseClause
-
-	/*line interp.goal:1155*/
-	if s.Body != nil {
-		/*line interp.goal:1156*/ for _, stmt := range s.Body.List {
-			/*line interp.goal:1157*/ cc, ok := stmt.(*ast.CaseClause)
-			/*line interp.goal:1158*/ if !ok {
-				/*line interp.goal:1159*/ return fmt.Errorf("interp: unsupported switch clause %T", stmt)
+	/*line interp.goal:1156*/ var def *ast.CaseClause
+	/*line interp.goal:1157*/ var selected *ast.CaseClause
+	/*line interp.goal:1158*/ if s.Body != nil {
+		/*line interp.goal:1159*/ for _, stmt := range s.Body.List {
+			/*line interp.goal:1160*/ cc, ok := stmt.(*ast.CaseClause)
+			/*line interp.goal:1161*/ if !ok {
+				/*line interp.goal:1162*/ return fmt.Errorf("interp: unsupported switch clause %T", stmt)
 			}
-			/*line interp.goal:1161*/ if cc.List == nil {
-				/*line interp.goal:1162*/ def = cc
-				/*line interp.goal:1163*/ continue
+			/*line interp.goal:1164*/ if cc.List == nil {
+				/*line interp.goal:1165*/ def = cc
+				/*line interp.goal:1166*/ continue
 			}
-			/*line interp.goal:1165*/ matched, err := ip.caseMatches(cc, hasTag, tag, swScope)
-			/*line interp.goal:1166*/ if err != nil {
-				/*line interp.goal:1167*/ return err
+			/*line interp.goal:1168*/ matched, err := ip.caseMatches(cc, hasTag, tag, swScope)
+			/*line interp.goal:1169*/ if err != nil {
+				/*line interp.goal:1170*/ return err
 			}
-			/*line interp.goal:1169*/ if matched {
-				/*line interp.goal:1170*/ selected = cc
-				/*line interp.goal:1171*/ break
+			/*line interp.goal:1172*/ if matched {
+				/*line interp.goal:1173*/ selected = cc
+				/*line interp.goal:1174*/ break
 			}
 		}
-	}
-	/*line interp.goal:1175*/ if selected == nil {
-		/*line interp.goal:1176*/ selected = def
 	}
 	/*line interp.goal:1178*/ if selected == nil {
-		/*line interp.goal:1179*/ return nil
+		/*line interp.goal:1179*/ selected = def
 	}
-	/*line interp.goal:1181*/ if err := ip.execClauseBody(selected.Body, swScope.NewChild()); err != nil {
-		/*line interp.goal:1182*/ var brk breakSignal
-
-		/*line interp.goal:1183*/
-		if errors.As(err, &brk) {
-			/*line interp.goal:1184*/ return nil
+	/*line interp.goal:1181*/ if selected == nil {
+		/*line interp.goal:1182*/ return nil
+	}
+	/*line interp.goal:1184*/ if err := ip.execClauseBody(selected.Body, swScope.NewChild()); err != nil {
+		/*line interp.goal:1185*/ var brk breakSignal
+		/*line interp.goal:1186*/ if errors.As(err, &brk) {
+			/*line interp.goal:1187*/ return nil
 		}
-		/*line interp.goal:1186*/ return err
+		/*line interp.goal:1189*/ return err
 	}
-	/*line interp.goal:1188*/ return nil
+	/*line interp.goal:1191*/ return nil
 }
 
-//line interp.goal:1194
+//line interp.goal:1197
 func (ip *Interp) caseMatches(cc *ast.CaseClause, hasTag bool, tag Value, scope *Env) (bool, error) {
-	/*line interp.goal:1195*/ for _, expr := range cc.List {
-		/*line interp.goal:1196*/ v, err := ip.evalExpr(expr, scope)
-		/*line interp.goal:1197*/ if err != nil {
-			/*line interp.goal:1198*/ return false, err
+	/*line interp.goal:1198*/ for _, expr := range cc.List {
+		/*line interp.goal:1199*/ v, err := ip.evalExpr(expr, scope)
+		/*line interp.goal:1200*/ if err != nil {
+			/*line interp.goal:1201*/ return false, err
 		}
-		/*line interp.goal:1200*/ if hasTag {
-			/*line interp.goal:1201*/ if v.Equal(tag) {
-				/*line interp.goal:1202*/ return true, nil
+		/*line interp.goal:1203*/ if hasTag {
+			/*line interp.goal:1204*/ if v.Equal(tag) {
+				/*line interp.goal:1205*/ return true, nil
 			}
-			/*line interp.goal:1204*/ continue
+			/*line interp.goal:1207*/ continue
 		}
-		/*line interp.goal:1206*/ if v.kind() != KindBool {
-			/*line interp.goal:1207*/ return false, fmt.Errorf("interp: tagless switch case must be bool, got %s", v.kind())
+		/*line interp.goal:1209*/ if v.kind() != KindBool {
+			/*line interp.goal:1210*/ return false, fmt.Errorf("interp: tagless switch case must be bool, got %s", v.kind())
 		}
-		/*line interp.goal:1209*/ if v.asBool() {
-			/*line interp.goal:1210*/ return true, nil
+		/*line interp.goal:1212*/ if v.asBool() {
+			/*line interp.goal:1213*/ return true, nil
 		}
 	}
-	/*line interp.goal:1213*/ return false, nil
+	/*line interp.goal:1216*/ return false, nil
 }
 
-//line interp.goal:1219
+//line interp.goal:1222
 func (ip *Interp) execClauseBody(body []ast.Stmt, scope *Env) error {
-	/*line interp.goal:1220*/ for _, stmt := range body {
-		/*line interp.goal:1221*/ if err := ip.execStmt(stmt, scope); err != nil {
-			/*line interp.goal:1222*/ return err
+	/*line interp.goal:1223*/ for _, stmt := range body {
+		/*line interp.goal:1224*/ if err := ip.execStmt(stmt, scope); err != nil {
+			/*line interp.goal:1225*/ return err
 		}
 	}
-	/*line interp.goal:1225*/ return nil
+	/*line interp.goal:1228*/ return nil
 }
 
-//line interp.goal:1231
+//line interp.goal:1234
 func (ip *Interp) execBranch(s *ast.BranchStmt, scope *Env) error {
-	/*line interp.goal:1232*/ switch s.Tok {
+	/*line interp.goal:1235*/ switch s.Tok {
 	case token.BREAK:
 		return breakSignal{}
 	case token.CONTINUE:
@@ -1014,20 +994,18 @@ func (ip *Interp) execBranch(s *ast.BranchStmt, scope *Env) error {
 	}
 }
 
-//line interp.goal:1246
+//line interp.goal:1249
 func (ip *Interp) execIncDec(s *ast.IncDecStmt, scope *Env) error {
-	/*line interp.goal:1247*/ ident, ok := s.X.(*ast.Ident)
-	/*line interp.goal:1248*/ if !ok {
-		/*line interp.goal:1249*/ return fmt.Errorf("interp: unsupported %s target %T", s.Tok, s.X)
+	/*line interp.goal:1250*/ ident, ok := s.X.(*ast.Ident)
+	/*line interp.goal:1251*/ if !ok {
+		/*line interp.goal:1252*/ return fmt.Errorf("interp: unsupported %s target %T", s.Tok, s.X)
 	}
-	/*line interp.goal:1251*/ cur, err := scope.Lookup(ident.Name)
-	/*line interp.goal:1252*/ if err != nil {
-		/*line interp.goal:1253*/ return err
+	/*line interp.goal:1254*/ cur, err := scope.Lookup(ident.Name)
+	/*line interp.goal:1255*/ if err != nil {
+		/*line interp.goal:1256*/ return err
 	}
-	/*line interp.goal:1255*/ var one Value
-
-	/*line interp.goal:1256*/
-	switch cur.kind() {
+	/*line interp.goal:1258*/ var one Value
+	/*line interp.goal:1259*/ switch cur.kind() {
 	case KindInt:
 		one = IntVal(1)
 	case KindFloat:
@@ -1035,13 +1013,13 @@ func (ip *Interp) execIncDec(s *ast.IncDecStmt, scope *Env) error {
 	default:
 		return fmt.Errorf("interp: %s requires numeric operand, got %s", s.Tok, cur.kind())
 	}
-	/*line interp.goal:1264*/ op := token.ADD
-	/*line interp.goal:1265*/ if s.Tok == token.DEC {
-		/*line interp.goal:1266*/ op = token.SUB
+	/*line interp.goal:1267*/ op := token.ADD
+	/*line interp.goal:1268*/ if s.Tok == token.DEC {
+		/*line interp.goal:1269*/ op = token.SUB
 	}
-	/*line interp.goal:1268*/ res, err := applyBinary(op, cur, one)
-	/*line interp.goal:1269*/ if err != nil {
-		/*line interp.goal:1270*/ return err
+	/*line interp.goal:1271*/ res, err := applyBinary(op, cur, one)
+	/*line interp.goal:1272*/ if err != nil {
+		/*line interp.goal:1273*/ return err
 	}
-	/*line interp.goal:1272*/ return scope.Assign(ident.Name, res)
+	/*line interp.goal:1275*/ return scope.Assign(ident.Name, res)
 }

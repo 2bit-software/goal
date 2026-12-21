@@ -1,23 +1,29 @@
 # 01-enums — Transpile to Go
 
 Governing contract: spec §8.1 (closed sum types) and §8.0 (erase checks, preserve runtime
-semantics). Both surface forms (single-block `enum`, `sealed interface` + `implements`) target the
-**same** Go encoding.
+semantics). Both surface forms (single-block `enum`, `sealed interface` + `implements`) close their
+set with the same unexported marker method. A single-block `enum` additionally wraps that marker
+interface in a box struct, so it can carry methods and JSON/YAML codecs.
 
 ---
 
 ## 1. The encoding (§8.1)
 
-A closed sum type lowers to **a sealed interface + one struct per variant + an unexported marker
-method**:
+A single-block `enum` lowers to **a box struct holding a sealed variant interface + one struct
+per variant + an unexported marker method**:
 
 ```go
-type NAME interface{ isNAME() }       // sealed: unexported marker keeps it closed in Go too
+type NAME struct{ Variant interface{ isNAME() } } // the box; Variant holds the active variant
 
-type NAME_Variant struct{ ...fields } // one per variant; empty struct if data-less
+type NAME_Variant struct{ ...fields }             // one per variant; empty struct if data-less
 ...
-func (NAME_Variant) isNAME() {}       // marker impl per variant
+func (NAME_Variant) isNAME() {}                   // marker impl per variant
 ```
+
+- **Why a box.** Go forbids methods on an interface type, and `encoding/json` cannot decode into
+  an interface field. The box is a struct, so the enum's own methods are ordinary methods on it,
+  and the backend generates its codecs (§3.4). `Variant` is exported so another package can
+  construct and match the enum.
 
 - The **unexported** `isNAME()` is what makes the set genuinely closed in the generated Go: no
   other package can spell that method, so no other package can add a variant — mirroring goal's
@@ -48,15 +54,15 @@ func examples() {
 ```
 
 ```go
-type Status interface{ isStatus() }
+type Status struct{ Variant interface{ isStatus() } }
 
 type Status_Pending struct{}
 type Status_Active struct {
-	Since Time
+	Since Time `json:"since" yaml:"since"`
 }
 type Status_Cancelled struct {
-	Reason string
-	At     Time
+	Reason string `json:"reason" yaml:"reason"`
+	At     Time   `json:"at" yaml:"at"`
 }
 
 func (Status_Pending) isStatus()   {}
@@ -64,11 +70,13 @@ func (Status_Active) isStatus()    {}
 func (Status_Cancelled) isStatus() {}
 
 func examples() {
-	p := Status(Status_Pending{})
-	a := Status(Status_Active{Since: now()})
-	c := Status(Status_Cancelled{Reason: "timeout", At: now()})
+	p := Status{Variant: Status_Pending{}}
+	a := Status{Variant: Status_Active{Since: now()}}
+	c := Status{Variant: Status_Cancelled{Reason: "timeout", At: now()}}
 	_, _, _ = p, a, c
 }
+
+// … followed by Status's generated codecs (§3.4).
 ```
 
 ### 2.2 All-data-less (`examples/traffic`)
@@ -86,7 +94,7 @@ func first() Light {
 ```
 
 ```go
-type Light interface{ isLight() }
+type Light struct{ Variant interface{ isLight() } }
 
 type Light_Red struct{}
 type Light_Yellow struct{}
@@ -97,8 +105,10 @@ func (Light_Yellow) isLight() {}
 func (Light_Green) isLight()  {}
 
 func first() Light {
-	return Light(Light_Red{})
+	return Light{Variant: Light_Red{}}
 }
+
+// … followed by Light's generated MarshalText/UnmarshalText (§3.4).
 ```
 
 ### 2.3 Sealed-interface form (`examples/shape`)
@@ -146,30 +156,33 @@ func unit() Shape {
 
 ### 3.1 Single-block `enum NAME { ... }`
 
-1. Emit the sealed interface: `type NAME interface{ isNAME() }`. The marker name is `is` + the
+1. Emit the box: `type NAME struct{ Variant interface{ isNAME() } }`. The marker name is `is` + the
    enum name.
 2. For each variant `V`:
    - **data-less** → `type NAME_V struct{}`.
-   - **with payload** `{ f1: T1, f2: T2 }` → `type NAME_V struct { F1 T1; F2 T2 }`, where each Go
-     field name `Fi` is the goal field name with its **first letter capitalized** (so the field is
-     exported), and the type `Ti` is the goal type expression **passed through verbatim**.
+   - **with payload** `{ f1: T1, f2: T2 }` → `type NAME_V struct { F1 T1 \`json:"f1" yaml:"f1"\`; … }`,
+     where each Go field name `Fi` is the goal field name with its **first letter capitalized** (so
+     the field is exported), the type `Ti` is the goal type expression **passed through
+     verbatim**, and the tag spells the goal name for the codecs.
 3. For each variant `V`, emit the marker impl: `func (NAME_V) isNAME() {}`.
+4. A value-receiver method on the enum is an ordinary method on the box.
 
 ### 3.2 Construction `NAME.V(...)` / `NAME.V`
 
 Recognized only when `NAME` is a declared enum and `V` one of its variants.
 
-- **data-less** `NAME.V` → `NAME(NAME_V{})`.
-- **with args** `NAME.V(label1: e1, label2: e2)` → `NAME(NAME_V{Label1: e1, Label2: e2})`, where
-  each label is capitalized to match the exported Go field and each `ei` is the argument
+- **data-less** `NAME.V` → `NAME{Variant: NAME_V{}}`.
+- **with args** `NAME.V(label1: e1, label2: e2)` → `NAME{Variant: NAME_V{Label1: e1, Label2: e2}}`,
+  where each label is capitalized to match the exported Go field and each `ei` is the argument
   expression **passed through verbatim**. Argument order is preserved as written.
 
-The outer `NAME(...)` conversion gives the value the **interface type** `NAME` (so it is usable
-anywhere a `NAME` is expected), exactly per §8.1.
+In an `if`/`for`/`switch` header the construction is parenthesized, `(NAME{Variant: …})`, since Go
+would otherwise read its brace as the start of the statement's block.
 
 ### 3.3 Sealed-interface form
 
-1. `sealed interface NAME {}` → `type NAME interface{ isNAME() }` (identical interface to §3.1).
+1. `sealed interface NAME {}` → `type NAME interface{ isNAME() }` (the variant interface of §3.1,
+   unboxed: the user's own types are its variants).
 2. `type T struct implements NAME { ... }` → strip the `implements` clause (leaving an ordinary
    `type T struct { ... }`) and emit `func (T) isNAME() {}` right after the struct's closing brace
    (the marker name is `is` + the interface name). A clause listing several interfaces emits one
@@ -178,7 +191,26 @@ anywhere a `NAME` is expected), exactly per §8.1.
    **ordinary Go** and pass through untouched. Because they now have the `isNAME` method, they
    satisfy `NAME`.
 
-### 3.4 Everything else
+### 3.4 Codecs
+
+Every single-block enum gets encoding methods, so it survives `encoding/json` and YAML
+(`gopkg.in/yaml.v2`/`v3`) in both directions with no dependency:
+
+- **Unit-only** → `MarshalText`/`UnmarshalText`: the variant name, a plain string that can also key
+  a JSON map.
+- **With a payload variant** → externally tagged: a unit variant is its bare name, a payload variant
+  the one-key object `{"V": {fields}}`. Methods: `MarshalJSON`/`UnmarshalJSON`, `MarshalYAML() (any,
+  error)` and the yaml.v2-style `UnmarshalYAML(func(any) error) error`, plus an unexported helper
+  `goalWire`.
+- Encoding a zero enum, and decoding an unknown variant name or a malformed object, are errors.
+- The codec method names and `Variant` are reserved on an enum (`[enum-reserved-method]`), so the
+  variant name is the fixed wire format.
+- A package's codecs live in one generated file, `goal_enums.go`; a single-file transpile appends
+  them to the file and imports `fmt` (and `encoding/json`) as needed.
+
+A sealed interface gets no codecs: its variants are the user's own types.
+
+### 3.5 Everything else
 
 Package clause, imports, plain `type`/`func`/`var`, comments, and any expression that is not an
 enum-variant construction are **passed through verbatim**. Output is run through `go/format`, so
@@ -191,7 +223,7 @@ it is gofmt-clean regardless of the spacing the splicer produced.
 | Aspect | Fate | Why |
 |---|---|---|
 | **Closedness / exhaustiveness-readiness** | **Erased** as a *check* — but the **unexported marker method is preserved** | The checker already proved the set is closed; the generated Go does not re-verify it. The marker is kept because it *encodes* the closedness in Go's own type system (no other package can implement it), keeping the output honest against hand-edits and separate packages (§8.1). It is not a runtime check, it is a structural guarantee. |
-| **Variant identity (the tag)** | **Preserved** at runtime | Which variant a value is *is* runtime data — it is the concrete struct type behind the interface, observed later by `match` (feature 02). The encoding must carry it. |
+| **Variant identity (the tag)** | **Preserved** at runtime | Which variant a value is *is* runtime data — it is the concrete struct type held in the box's `Variant` field, observed later by `match` (feature 02). The encoding must carry it. |
 | **Payload values** | **Preserved** at runtime | The fields are real data the program uses. |
 | **Field/variant *names*** | **Preserved** (as exported Go identifiers) | They are how `match` arms and field accesses refer to the data downstream. |
 
@@ -211,9 +243,10 @@ the native-tuple/pointer strategy and *this* sum encoding. Enums always use this
 are the encoding the fork falls back to. Features 03/04 own that fork.
 
 The only branch within this feature is **single-block vs sealed-interface form**, and it is not a
-strategy fork in the §8.7 sense — both forms converge on the identical Go encoding. The selector
-is purely syntactic: `enum { ... }` synthesizes `NAME_V` structs; `sealed interface` + standalone
-types attach the marker to the user's own types and emit no synthesized structs.
+strategy fork in the §8.7 sense — both forms close their set with the same marker interface. The
+selector is purely syntactic: `enum { ... }` synthesizes the box and the `NAME_V` structs;
+`sealed interface` + standalone types attach the marker to the user's own types and emit no
+synthesized structs.
 
 ---
 

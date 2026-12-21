@@ -1,12 +1,17 @@
 package demo
 
-type Shape interface{ isShape() }
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type Shape struct{ Variant interface{ isShape() } }
 
 type Shape_Circle struct {
-	Radius int
+	Radius int `json:"radius" yaml:"radius"`
 }
 type Shape_Square struct {
-	Side int
+	Side int `json:"side" yaml:"side"`
 }
 
 func (Shape_Circle) isShape() {}
@@ -17,7 +22,7 @@ func lookup(s Shape) (ok int, err error) {
 }
 
 func area(s Shape) (ok int, err error) {
-	switch v1 := s.(type) {
+	switch v1 := s.Variant.(type) {
 	case Shape_Circle:
 		{
 			v, err := lookup(s)
@@ -31,6 +36,103 @@ func area(s Shape) (ok int, err error) {
 			return v1.Side, nil
 		}
 	default:
-		panic("unreachable: non-exhaustive Shape (compiler invariant violated)")
+		panic("goal: a Shape with no variant (a zero value) reached the match at line 13")
 	}
+}
+
+func (x Shape) goalWire() (any, error) {
+	switch v := x.Variant.(type) {
+	case Shape_Circle:
+		return map[string]Shape_Circle{"Circle": v}, nil
+	case Shape_Square:
+		return map[string]Shape_Square{"Square": v}, nil
+	}
+	return nil, fmt.Errorf("Shape: no variant (zero value)")
+}
+
+func (x Shape) MarshalJSON() ([]byte, error) {
+	w, err := x.goalWire()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(w)
+}
+
+func (x *Shape) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	var name string
+	if json.Unmarshal(b, &name) == nil {
+		return fmt.Errorf("Shape: unknown unit variant %q", name)
+	}
+	var tagged map[string]json.RawMessage
+	if err := json.Unmarshal(b, &tagged); err != nil {
+		return fmt.Errorf("Shape: want a variant name or a one-key object: %w", err)
+	}
+	if len(tagged) != 1 {
+		return fmt.Errorf("Shape: want a one-key object, got %d keys", len(tagged))
+	}
+	for name, raw := range tagged {
+		switch name {
+		case "Circle":
+			var v Shape_Circle
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return fmt.Errorf("Shape.Circle: %w", err)
+			}
+			x.Variant = v
+			return nil
+		case "Square":
+			var v Shape_Square
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return fmt.Errorf("Shape.Square: %w", err)
+			}
+			x.Variant = v
+			return nil
+		}
+		return fmt.Errorf("Shape: unknown variant %q", name)
+	}
+	return nil
+}
+
+func (x Shape) MarshalYAML() (any, error) {
+	return x.goalWire()
+}
+
+func (x *Shape) UnmarshalYAML(unmarshal func(any) error) error {
+	var name string
+	if unmarshal(&name) == nil {
+		return fmt.Errorf("Shape: unknown unit variant %q", name)
+	}
+	var keys map[string]any
+	if err := unmarshal(&keys); err != nil {
+		return fmt.Errorf("Shape: want a variant name or a one-key mapping: %w", err)
+	}
+	if len(keys) != 1 {
+		return fmt.Errorf("Shape: want a one-key mapping, got %d keys", len(keys))
+	}
+	for name := range keys {
+		switch name {
+		case "Circle":
+			var t struct {
+				V Shape_Circle `yaml:"Circle"`
+			}
+			if err := unmarshal(&t); err != nil {
+				return fmt.Errorf("Shape.Circle: %w", err)
+			}
+			x.Variant = t.V
+			return nil
+		case "Square":
+			var t struct {
+				V Shape_Square `yaml:"Square"`
+			}
+			if err := unmarshal(&t); err != nil {
+				return fmt.Errorf("Shape.Square: %w", err)
+			}
+			x.Variant = t.V
+			return nil
+		}
+		return fmt.Errorf("Shape: unknown variant %q", name)
+	}
+	return nil
 }

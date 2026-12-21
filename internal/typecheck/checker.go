@@ -16,18 +16,18 @@ type GoTypesChecker struct {
 	Shared *Importers
 }
 
-//line checker.goal:38
+//line checker.goal:39
 func (c GoTypesChecker) Check(pkg *project.Package) (ok []Diagnostic, err error) {
-	/*line checker.goal:39*/ p, err := Load(pkg, c.Shared)
+	/*line checker.goal:40*/ p, err := Load(pkg, c.Shared)
 	if err != nil {
 		return ok, err
 	}
-	/*line checker.goal:40*/ var diags []Diagnostic
-
-	/*line checker.goal:41*/
-	diags = append(diags, CheckImplements(p)...)
-	/*line checker.goal:42*/ diags = append(diags, CheckMustUse(p)...)
-	/*line checker.goal:43*/ diags = append(diags, CheckNoZeroValue(p)...)
-	/*line checker.goal:44*/ diags = append(diags, goTypeDiags(p)...)
-	/*line checker.goal:45*/ return diags, nil
+	/*line checker.goal:41*/ var diags []Diagnostic
+	/*line checker.goal:42*/ diags = append(diags, CheckImplements(p)...)
+	/*line checker.goal:43*/ diags = append(diags, CheckMustUse(p)...)
+	/*line checker.goal:44*/ diags = append(diags, CheckNoZeroValue(p)...)
+	/*line checker.goal:45*/ diags = append(diags, CheckSumTypeEncoding(p)...)
+	/*line checker.goal:46*/ diags = append(diags, CheckNilMapWrite(p)...)
+	/*line checker.goal:47*/ diags = append(diags, goTypeDiags(p)...)
+	/*line checker.goal:48*/ return diags, nil
 }

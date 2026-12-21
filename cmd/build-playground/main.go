@@ -118,6 +118,10 @@ func buildManifest(doc, docPath string) (Manifest, error) {
 			if err := verify(f.Source, f.LockedExpected, f.OutputKind, f.SourceName); err != nil {
 				return Manifest{}, fmt.Errorf("feature %q: %w", f.Title, err)
 			}
+			expected, err := manifestExpected(f)
+			if err != nil {
+				return Manifest{}, fmt.Errorf("feature %q: %w", f.Title, err)
+			}
 			// The doc keeps keyword headings lowercase (implements, assert) and
 			// numbers feature headings; the playground display drops a redundant
 			// "Category: " prefix and sentence-cases the first letter so nav reads
@@ -132,7 +136,7 @@ func buildManifest(doc, docPath string) (Manifest, error) {
 				Source:          f.Source,
 				SourceName:      f.SourceName,
 				OutputKind:      f.OutputKind,
-				Expected:        f.LockedExpected,
+				Expected:        expected,
 				ExpectedLabel:   expectedLabel(f.OutputKind),
 			})
 		}
@@ -164,6 +168,21 @@ func expectedLabel(kind string) string {
 	}
 }
 
+// manifestExpected is the output the playground seeds a feature with. The doc locks a
+// transpile without its generated enum codecs, but goal.wasm returns the whole output —
+// codecs included — and the e2e gate compares against this field, so a Go feature
+// carries the full live transpile (already verified to elide to the doc's block).
+func manifestExpected(f byexample.Feature) (string, error) {
+	if f.OutputKind != "go" {
+		return f.LockedExpected, nil
+	}
+	res, err := backend.Transpile(f.Source)
+	if err != nil {
+		return "", fmt.Errorf("live transpile failed: %w", err)
+	}
+	return strings.TrimRight(res.Go, "\n"), nil
+}
+
 // verify re-runs source through the live toolchain and asserts the result matches
 // the doc's locked block, so the manifest cannot drift. For an error feature it
 // delegates to verifyError; a doctest-failure feature is compiled and run via
@@ -179,7 +198,9 @@ func verify(source, expected, kind, sourceName string) error {
 	if err != nil {
 		return fmt.Errorf("live transpile failed: %w", err)
 	}
-	got := res.Go
+	// A locked Go block shows the lowering without the generated enum codecs, as the
+	// `goal ai` guide does.
+	got := backend.ElideEnumCodecs(res.Go)
 	if kind == "test" {
 		got = res.Test
 	}

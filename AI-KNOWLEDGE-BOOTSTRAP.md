@@ -64,15 +64,21 @@ message:
 
 **Commands:**
 
-- `goal build [--emit[=dir]] [--prune] [path]` — transpile and `go build` the package(s)
+- `goal build [--emit[=dir]] [--prune] [--strict] [--nocheck] [path]` — transpile and `go build` the package(s)
     - `--emit[=dir]` — also write generated .go beside each .goal (or under dir)
     - `--prune` — with --emit, delete orphaned goal-generated .go files (ones a prior emit produced but this run did not); only files goal generated are removed
-- `goal run [--engine=ast|interp] [--emit[=dir]] [path] [args...]` — transpile and `go run` the sole main package
+    - `--strict` — refuse to build on any checker finding, warnings included
+    - `--nocheck` — build without the checker's gate (an escape hatch; the program may then panic where the checker would have refused it)
+- `goal run [--engine=ast|interp] [--emit[=dir]] [--nocheck] [path] [args...]` — transpile and `go run` the sole main package
     - `--engine=ast|interp` — ast (default) transpiles and `go run`s; interp runs a single .goal file under the goscript tree-walking interpreter
     - `--emit[=dir]` — also write generated .go beside each .goal (or under dir)
+    - `--nocheck` — run without the checker's gate
     - `[args...]` — arguments after the path are passed through to the running program (default engine), as with `go run <pkg> [args...]`
-- `goal check [path]` — run the static checker over the package(s)
-- `goal test [path]` — transpile and `go test` the package's doctests (ephemeral, via -overlay)
+- `goal check [--json] [--strict] [path]` — run the static checker over the package(s)
+    - `--json` — print the diagnostics to stdout as one JSON array
+    - `--strict` — fail (exit 1) on a warning as well as an error, and on a single file the typed stage could not check
+- `goal test [--nocheck] [path]` — transpile and `go test` the package's doctests (ephemeral, via -overlay)
+    - `--nocheck` — test without the checker's gate
 - `goal fix [-inplace] [path]` — rewrite plain-Go patterns into idiomatic goal (Result + `?`)
     - `-inplace` — write changes back to each file instead of printing to stdout
 - `goal fmt [-w] [path]` — format .goal source into the canonical, comment-preserving layout
@@ -129,7 +135,9 @@ _transpiles to:_
 ```go
 package traffic
 
-type Light interface{ isLight() }
+import "fmt"
+
+type Light struct{ Variant interface{ isLight() } }
 
 type Light_Red struct{}
 type Light_Yellow struct{}
@@ -140,12 +148,17 @@ func (Light_Yellow) isLight() {}
 func (Light_Green) isLight()  {}
 
 func first() Light {
-	return Light(Light_Red{})
+	return Light{Variant: Light_Red{}}
 }
+
+// … plus each enum's generated JSON/YAML codecs (MarshalText/UnmarshalText,
+// or MarshalJSON/UnmarshalJSON/MarshalYAML/UnmarshalYAML), elided here.
 ```
 
-**Lowers to:** a sealed interface (`interface{ isLight() }`) with one per-variant struct
-and an unexported marker method each — closing the set in Go's own type system.
+**Lowers to:** a box struct, `Light{Variant: …}`, whose `Variant` field holds one of the
+per-variant structs. Each variant struct carries an unexported marker method, which closes
+the set in Go's own type system. The box can carry methods, and goal generates its JSON and
+YAML codecs: `Light` encodes as its variant name, `"Red"`, and decodes back from it.
 
 ### Match
 
@@ -196,6 +209,11 @@ _transpiles to:_
 ```go
 package status
 
+import (
+	"encoding/json"
+	"fmt"
+)
+
 type Time = int64
 
 func render(t Time) {
@@ -204,15 +222,15 @@ func render(t Time) {
 func showPlaceholder() {
 }
 
-type Status interface{ isStatus() }
+type Status struct{ Variant interface{ isStatus() } }
 
 type Status_Pending struct{}
 type Status_Active struct {
-	Since Time
+	Since Time `json:"since" yaml:"since"`
 }
 type Status_Cancelled struct {
-	Reason string
-	At     Time
+	Reason string `json:"reason" yaml:"reason"`
+	At     Time   `json:"at" yaml:"at"`
 }
 
 func (Status_Pending) isStatus()   {}
@@ -220,17 +238,21 @@ func (Status_Active) isStatus()    {}
 func (Status_Cancelled) isStatus() {}
 
 func handle2(s Status) {
-	switch v := s.(type) {
+	switch v := s.Variant.(type) {
 	case Status_Active:
 		render(v.Since)
 	default:
 		showPlaceholder()
 	}
 }
+
+// … plus each enum's generated JSON/YAML codecs (MarshalText/UnmarshalText,
+// or MarshalJSON/UnmarshalJSON/MarshalYAML/UnmarshalYAML), elided here.
 ```
 
-**Lowers to:** a Go type switch over the variant structs. An exhaustive `match` emits a
-defensive panicking `default`; an explicit `_` arm becomes a real `default:` block.
+**Lowers to:** a Go type switch on the enum box's `Variant` field, over the variant
+structs. An exhaustive `match` emits a defensive panicking `default`; an explicit `_` arm
+becomes a real `default:` block.
 
 ### Doctests
 

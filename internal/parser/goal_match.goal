@@ -24,7 +24,7 @@ import (
 // `{` opens the arms block, not a composite literal.
 func (p *parser) parseMatchExpr() *ast.MatchExpr {
 	matchTok := p.expect(token.MATCH)
-	m := &ast.MatchExpr{Match: matchTok.Pos}
+	m := &ast.MatchExpr{Subject: nil, Match: matchTok.Pos}
 
 	prev := p.exprLev
 	p.exprLev = -1
@@ -47,7 +47,7 @@ func (p *parser) parseMatchExpr() *ast.MatchExpr {
 // (value-position arm such as `=> 1`). MatchArm.Body is a generic ast.Node, so
 // all three forms fit.
 func (p *parser) parseMatchArm() *ast.MatchArm {
-	arm := &ast.MatchArm{Pattern: p.parsePattern()}
+	arm := &ast.MatchArm{Body: nil, Pattern: p.parsePattern()}
 	arrow := p.expect(token.FAT_ARROW)
 	arm.Arrow = arrow.Pos
 	switch {
@@ -100,7 +100,7 @@ func (p *parser) parsePattern() ast.Expr {
 // sealed-interface scrutinee. The type is a full type expression (a `*T`
 // StarExpr); an optional parenthesized identifier binds the narrowed value.
 func (p *parser) parseTypePattern() ast.Expr {
-	tp := &ast.TypePattern{Type: p.parseType()}
+	tp := &ast.TypePattern{Binding: nil, Type: p.parseType()}
 	if p.at(token.LPAREN) {
 		lp := p.advance()
 		tp.Lparen = lp.Pos
@@ -118,7 +118,7 @@ func (p *parser) parseTypePattern() ast.Expr {
 // the enum reference (an *ast.Ident or, when further qualified, a
 // *ast.SelectorExpr). An optional parenthesized identifier binds the payload.
 func (p *parser) parseVariantPattern() ast.Expr {
-	vp := &ast.VariantPattern{Variant: p.ident()}
+	vp := &ast.VariantPattern{Enum: nil, Binding: nil, Variant: p.ident()}
 	for p.at(token.PERIOD) {
 		p.advance()
 		next := p.ident()

@@ -23,9 +23,7 @@ type sigCand struct {
 //line resultsig.goal:40
 func fixResultSig(src string, file *ast.File, info *sema.Info, decls map[string]string, changes *[]Change, reports *[]Report) []textedit.Replacement {
 	/*line resultsig.goal:43*/ var cands []*sigCand
-
-	/*line resultsig.goal:44*/
-	for _, d := range file.Decls {
+	/*line resultsig.goal:44*/ for _, d := range file.Decls {
 		/*line resultsig.goal:45*/ c, rep := classifyResultSig(src, d, info, decls)
 		/*line resultsig.goal:46*/ if rep != nil {
 			/*line resultsig.goal:47*/ addReport(reports, *rep)
@@ -50,9 +48,7 @@ func fixResultSig(src string, file *ast.File, info *sema.Info, decls map[string]
 	}
 	/*line resultsig.goal:71*/ safe := safeLocalPropagationCalls(src, file, info, decls, successTOf, willResult)
 	/*line resultsig.goal:74*/ var reps []textedit.Replacement
-
-	/*line resultsig.goal:75*/
-	for _, c := range cands {
+	/*line resultsig.goal:75*/ for _, c := range cands {
 		/*line resultsig.goal:76*/ name := c.fn.Name.Name
 		/*line resultsig.goal:77*/ if isExported(name) {
 			/*line resultsig.goal:78*/ addReport(reports, Report{c.nameLine, Skip, "result-sig", "exported `" + name + "` has callers fix cannot see; not auto-converted to Result"})

@@ -1,0 +1,36 @@
+package app
+
+// `nil` is never a variant: an enum always holds one. Keyed to an enum field, passed as
+// an enum payload field, returned as an enum, or initializing an enum `var`, it is
+// rejected at the nil.
+
+enum Kind {
+	A
+	B
+}
+
+enum Event {
+	Changed { to: Kind }
+}
+
+type Job struct {
+	Name string
+	K    Kind
+}
+
+func explicit() Job {
+	return Job{Name: "x", K: nil} // want "`nil` used as a value of enum `Kind`"
+}
+
+func payload() Event {
+	return Event.Changed(to: nil) // want "`nil` used as a value of enum `Kind`"
+}
+
+func returned() Kind {
+	return nil // want "`nil` used as a value of enum `Kind`"
+}
+
+func initialized() Kind {
+	var k Kind = nil // want "`nil` used as a value of enum `Kind`"
+	return k
+}

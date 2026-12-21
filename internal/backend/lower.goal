@@ -341,21 +341,23 @@ func collectSealedEmbeds(info *sema.Info, name string, seen map[string]bool, out
 	return out
 }
 
-// genEnum emits the §8.1 encoding for an enum: a marker interface, one struct per
-// variant, and a marker method per variant. It mirrors internal/pass.genEnum but
-// reads its variants from the resolved sema.Enum.
+// genEnum emits the §8.1 boxed encoding for an enum: a struct whose exported Variant
+// field holds the active variant, one struct per variant, and a marker method per
+// variant that keeps the variant set closed. The box is a struct, not the variant
+// interface itself, because Go forbids methods on an interface type: the box can carry
+// the enum's own methods and the generated codecs (genEnumCodecs). Variant is
+// exported so that another package can construct and match the enum.
 func genEnum(e *sema.Enum) string {
-	marker := "is" + e.Name
 	var b strings.Builder
-	fmt.Fprintf(&b, "type %s interface{ %s() }\n\n", e.Name, marker)
+	fmt.Fprintf(&b, "type %s struct{ Variant interface{ is%s() } }\n\n", e.Name, e.Name)
 	b.WriteString(genEnumVariants(e))
 	return b.String()
 }
 
 // genEnumVariants emits the variant-carrying half of the §8.1 encoding: one struct
-// per variant followed by one marker method per variant. It is split out of genEnum
-// so the methods-on-sum-types path (enumDecl) can reuse the variant structs and
-// markers after emitting a folded interface in place of the marker-only interface.
+// per variant followed by one marker method per variant. A payload field is
+// exported for Go, and tagged with its goal name so the externally tagged wire
+// format (genEnumCodecs) spells it as the source does.
 func genEnumVariants(e *sema.Enum) string {
 	marker := "is" + e.Name
 	var b strings.Builder
@@ -366,7 +368,7 @@ func genEnumVariants(e *sema.Enum) string {
 		}
 		fmt.Fprintf(&b, "type %s_%s struct {\n", e.Name, v.Name)
 		for _, f := range v.Fields {
-			fmt.Fprintf(&b, "\t%s %s\n", exported(f.Name), f.Type)
+			fmt.Fprintf(&b, "\t%s %s `json:%q yaml:%q`\n", exported(f.Name), f.Type, f.Name, f.Name)
 		}
 		b.WriteString("}\n")
 	}
@@ -374,6 +376,192 @@ func genEnumVariants(e *sema.Enum) string {
 	for _, v := range e.Variants {
 		fmt.Fprintf(&b, "func (%s_%s) %s() {}\n", e.Name, v.Name, marker)
 	}
+	return b.String()
+}
+
+// enumHasPayload reports whether any variant of e carries fields, which selects the
+// externally tagged codecs over the variant-name text codecs.
+func enumHasPayload(e *sema.Enum) bool {
+	for _, v := range e.Variants {
+		if len(v.Fields) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// anyEnumHasPayload reports whether any of enums has a payload variant, so the codecs
+// need encoding/json.
+func anyEnumHasPayload(enums []*sema.Enum) bool {
+	for _, en := range enums {
+		if enumHasPayload(en) {
+			return true
+		}
+	}
+	return false
+}
+
+// genEnumCodecs emits the encoding methods for an enum box, so that an enum survives
+// encoding/json and YAML (gopkg.in/yaml.v2 and v3) in both directions.
+//
+//   - A unit-only enum encodes as its variant name, through MarshalText and
+//     UnmarshalText: a JSON or YAML string, also usable as a JSON map key.
+//   - An enum with a payload variant is externally tagged: a unit variant is its bare
+//     name, a payload variant a one-key object `{"Name": {fields}}`. It gets
+//     MarshalJSON/UnmarshalJSON and the yaml.v2-style MarshalYAML/UnmarshalYAML
+//     hooks, which yaml.v3 also honours and which need no yaml import.
+//
+// Encoding a zero enum, and decoding an unknown variant name, are errors. fmtQ and
+// jsonQ are the qualifiers the emitted file imports fmt and encoding/json under. The
+// method names are reserved on an enum ([enum-reserved-method]), so none collides.
+func genEnumCodecs(e *sema.Enum, fmtQ, jsonQ string) string {
+	var methods []string
+	if !enumHasPayload(e) {
+		methods = []string{genEnumMarshalText(e, fmtQ), genEnumUnmarshalText(e, fmtQ)}
+	} else {
+		methods = []string{
+			genEnumWire(e, fmtQ),
+			fmt.Sprintf("func (x %s) MarshalJSON() ([]byte, error) {\nw, err := x.goalWire()\nif err != nil {\nreturn nil, err\n}\nreturn %s.Marshal(w)\n}\n", e.Name, jsonQ),
+			genEnumUnmarshalJSON(e, fmtQ, jsonQ),
+			fmt.Sprintf("func (x %s) MarshalYAML() (any, error) {\nreturn x.goalWire()\n}\n", e.Name),
+			genEnumUnmarshalYAML(e, fmtQ),
+		}
+	}
+	return strings.Join(methods, "\n") + "\n"
+}
+
+// enumCodecsNote stands in for the generated codecs ElideEnumCodecs removes.
+const enumCodecsNote = "// … plus each enum's generated JSON/YAML codecs (MarshalText/UnmarshalText,\n// or MarshalJSON/UnmarshalJSON/MarshalYAML/UnmarshalYAML), elided here.\n"
+
+// ElideEnumCodecs replaces the enum codecs at the end of a single-file transpile with a
+// one-line note, for documentation that shows the lowering a reader learns from
+// without the codec boilerplate. A single-file transpile appends the codecs after
+// every source declaration, each enum's starting with its MarshalText (unit-only) or
+// goalWire (payload) method on receiver x. Output with no codecs is returned unchanged.
+func ElideEnumCodecs(goSrc string) string {
+	cut := -1
+	markers := []string{") MarshalText() ([]byte, error) {", ") goalWire() (any, error) {"}
+	for _, marker := range markers {
+		i := strings.Index(goSrc, marker)
+		if i < 0 {
+			continue
+		}
+		start := strings.LastIndex(goSrc[:i], "\nfunc (x ")
+		if start >= 0 && (cut < 0 || start < cut) {
+			cut = start
+		}
+	}
+	if cut < 0 {
+		return goSrc
+	}
+	return goSrc[:cut+1] + enumCodecsNote
+}
+
+// genEnumMarshalText emits a unit-only enum's MarshalText: the active variant's name.
+func genEnumMarshalText(e *sema.Enum, fmtQ string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "func (x %s) MarshalText() ([]byte, error) {\nswitch x.Variant.(type) {\n", e.Name)
+	for _, v := range e.Variants {
+		fmt.Fprintf(&b, "case %s_%s:\nreturn []byte(%q), nil\n", e.Name, v.Name, v.Name)
+	}
+	fmt.Fprintf(&b, "}\nreturn nil, %s.Errorf(%q)\n}\n", fmtQ, e.Name+": no variant (zero value)")
+	return b.String()
+}
+
+// genEnumUnmarshalText emits a unit-only enum's UnmarshalText: a variant by name.
+func genEnumUnmarshalText(e *sema.Enum, fmtQ string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "func (x *%s) UnmarshalText(b []byte) error {\nswitch string(b) {\n", e.Name)
+	for _, v := range e.Variants {
+		fmt.Fprintf(&b, "case %q:\nx.Variant = %s_%s{}\n", v.Name, e.Name, v.Name)
+	}
+	fmt.Fprintf(&b, "default:\nreturn %s.Errorf(%q, b)\n}\nreturn nil\n}\n", fmtQ, e.Name+": unknown variant %q")
+	return b.String()
+}
+
+// genEnumWire emits goalWire, the externally tagged value both MarshalJSON and
+// MarshalYAML encode: a unit variant's name, or a one-key map from a payload
+// variant's name to its struct.
+func genEnumWire(e *sema.Enum, fmtQ string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "func (x %s) goalWire() (any, error) {\nswitch v := x.Variant.(type) {\n", e.Name)
+	for _, v := range e.Variants {
+		vt := e.Name + "_" + v.Name
+		if len(v.Fields) == 0 {
+			fmt.Fprintf(&b, "case %s:\nreturn %q, nil\n", vt, v.Name)
+			continue
+		}
+		fmt.Fprintf(&b, "case %s:\nreturn map[string]%s{%q: v}, nil\n", vt, vt, v.Name)
+	}
+	fmt.Fprintf(&b, "}\nreturn nil, %s.Errorf(%q)\n}\n", fmtQ, e.Name+": no variant (zero value)")
+	return b.String()
+}
+
+// genEnumUnitCase emits the statements that decode a unit variant from its bare name
+// held in the string variable `name`, returning from the enclosing Unmarshal method.
+func genEnumUnitCase(e *sema.Enum, fmtQ string) string {
+	var b strings.Builder
+	units := 0
+	for _, v := range e.Variants {
+		if len(v.Fields) == 0 {
+			units++
+		}
+	}
+	if units > 0 {
+		b.WriteString("switch name {\n")
+		for _, v := range e.Variants {
+			if len(v.Fields) == 0 {
+				fmt.Fprintf(&b, "case %q:\nx.Variant = %s_%s{}\nreturn nil\n", v.Name, e.Name, v.Name)
+			}
+		}
+		b.WriteString("}\n")
+	}
+	fmt.Fprintf(&b, "return %s.Errorf(%q, name)\n", fmtQ, e.Name+": unknown unit variant %q")
+	return b.String()
+}
+
+// genEnumUnmarshalJSON emits UnmarshalJSON for an externally tagged enum. A JSON
+// null is a no-op, as encoding/json's own convention asks of an Unmarshaler.
+func genEnumUnmarshalJSON(e *sema.Enum, fmtQ, jsonQ string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "func (x *%s) UnmarshalJSON(b []byte) error {\nif string(b) == \"null\" {\nreturn nil\n}\n", e.Name)
+	fmt.Fprintf(&b, "var name string\nif %s.Unmarshal(b, &name) == nil {\n%s}\n", jsonQ, genEnumUnitCase(e, fmtQ))
+	fmt.Fprintf(&b, "var tagged map[string]%s.RawMessage\nif err := %s.Unmarshal(b, &tagged); err != nil {\nreturn %s.Errorf(%q, err)\n}\n",
+		jsonQ, jsonQ, fmtQ, e.Name+": want a variant name or a one-key object: %w")
+	fmt.Fprintf(&b, "if len(tagged) != 1 {\nreturn %s.Errorf(%q, len(tagged))\n}\n", fmtQ, e.Name+": want a one-key object, got %d keys")
+	b.WriteString("for name, raw := range tagged {\nswitch name {\n")
+	for _, v := range e.Variants {
+		if len(v.Fields) == 0 {
+			continue
+		}
+		vt := e.Name + "_" + v.Name
+		fmt.Fprintf(&b, "case %q:\nvar v %s\nif err := %s.Unmarshal(raw, &v); err != nil {\nreturn %s.Errorf(%q, err)\n}\nx.Variant = v\nreturn nil\n",
+			v.Name, vt, jsonQ, fmtQ, e.Name+"."+v.Name+": %w")
+	}
+	fmt.Fprintf(&b, "}\nreturn %s.Errorf(%q, name)\n}\nreturn nil\n}\n", fmtQ, e.Name+": unknown variant %q")
+	return b.String()
+}
+
+// genEnumUnmarshalYAML emits the yaml.v2-style UnmarshalYAML for an externally tagged
+// enum. The hook sees no raw node, so it decodes the mapping twice: once to read the
+// variant name, then into a one-field struct keyed by that name.
+func genEnumUnmarshalYAML(e *sema.Enum, fmtQ string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "func (x *%s) UnmarshalYAML(unmarshal func(any) error) error {\n", e.Name)
+	fmt.Fprintf(&b, "var name string\nif unmarshal(&name) == nil {\n%s}\n", genEnumUnitCase(e, fmtQ))
+	fmt.Fprintf(&b, "var keys map[string]any\nif err := unmarshal(&keys); err != nil {\nreturn %s.Errorf(%q, err)\n}\n",
+		fmtQ, e.Name+": want a variant name or a one-key mapping: %w")
+	fmt.Fprintf(&b, "if len(keys) != 1 {\nreturn %s.Errorf(%q, len(keys))\n}\n", fmtQ, e.Name+": want a one-key mapping, got %d keys")
+	b.WriteString("for name := range keys {\nswitch name {\n")
+	for _, v := range e.Variants {
+		if len(v.Fields) == 0 {
+			continue
+		}
+		vt := e.Name + "_" + v.Name
+		fmt.Fprintf(&b, "case %q:\nvar t struct {\nV %s `yaml:%q`\n}\nif err := unmarshal(&t); err != nil {\nreturn %s.Errorf(%q, err)\n}\nx.Variant = t.V\nreturn nil\n",
+			v.Name, vt, v.Name, fmtQ, e.Name+"."+v.Name+": %w")
+	}
+	fmt.Fprintf(&b, "}\nreturn %s.Errorf(%q, name)\n}\nreturn nil\n}\n", fmtQ, e.Name+": unknown variant %q")
 	return b.String()
 }
 
@@ -400,23 +588,15 @@ func exported(name string) string {
 	return string(r)
 }
 
-// baseType strips a leading "*" and any "pkg." qualifier, yielding the bare type
-// name (used to look up a local type). Mirrors textedit.BaseType so lower.go need
-// not import internal/textedit.
-func baseType(t string) string {
-	t = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(t), "*"))
-	if i := strings.LastIndexByte(t, '.'); i >= 0 {
-		t = t[i+1:]
-	}
-	return t
-}
-
 // zeroLit returns the explicit Go zero literal for a declared type (§8.5). Mirrors
 // textedit.ZeroLit: an untyped constant (`0`, `""`, `false`, `nil`) assignable to the
-// field's defined type. decls maps a named type to its underlying form ("struct",
-// "interface", or a type expression) so the zero is recoverable through alias
-// chains; depth guards those chains. The `...defaults` expansion uses it.
-func zeroLit(typ string, decls map[string]string, depth int) string {
+// field's defined type. info.TypeDecls maps a named type to its underlying form
+// ("struct", "interface", or a type expression) so the zero is recoverable through
+// alias chains; depth guards those chains. An Option lowers to a pointer, so its zero
+// is nil. A named type with no declaration here (one from a plain-Go import) gets
+// `*new(T)`, which is the zero of any type, struct or not. The `...defaults`
+// expansion uses it.
+func zeroLit(typ string, info *sema.Info, depth int) string {
 	typ = strings.TrimSpace(typ)
 	switch sema.TypeShape(typ) {
 	case "pointer", "slice", "map", "chan", "func", "interface":
@@ -436,20 +616,22 @@ func zeroLit(typ string, decls map[string]string, depth int) string {
 		"byte", "rune", "float32", "float64", "complex64", "complex128":
 		return "0"
 	}
-	if depth < 8 {
-		if under, ok := decls[baseType(typ)]; ok {
+	if strings.HasPrefix(typ, "Option[") {
+		return "nil"
+	}
+	if depth < 8 && info != nil {
+		if under, ok := info.TypeDecls[sema.NamedTypeKey(typ)]; ok {
 			switch under {
 			case "struct":
 				return typ + "{}"
 			case "interface":
 				return "nil"
 			default:
-				return zeroLit(under, decls, depth+1)
+				return zeroLit(under, info, depth+1)
 			}
 		}
 	}
-	// Unknown named type with no local declaration: assume a struct-like composite zero.
-	return typ + "{}"
+	return "*new(" + typ + ")"
 }
 
 // needsFmtImport reports whether f contains a printf-message `assert` (one whose
@@ -720,28 +902,76 @@ func pointerReceiverSet(f *ast.File) map[string]bool {
 	return set
 }
 
-// buildEnumMethods groups every enum-receiver method in f by the enum's name, in
-// source order. enumDecl folds each method's signature into the enum interface, and
-// funcDecl lowers each method to a shared free function plus one per-variant
-// forwarder. A method whose receiver base type is not an enum (a struct or sealed
-// interface) is ignored, so ordinary methods keep their direct lowering; the
-// returned map is empty for a file with no enum methods, so existing enums emit
-// byte-identical Go. Nil-safe on both arguments.
-func buildEnumMethods(f *ast.File, info *sema.Info) map[string][]*ast.FuncDecl {
-	out := map[string][]*ast.FuncDecl{}
-	if f == nil {
-		return out
-	}
-	for _, d := range f.Decls {
-		fd, ok := d.(*ast.FuncDecl)
-		if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 {
+// fileEnums returns the enums declared in files, in source order.
+func fileEnums(files []*ast.File, info *sema.Info) []*sema.Enum {
+	var out []*sema.Enum
+	for _, f := range files {
+		if f == nil {
 			continue
 		}
-		base := recvBaseType(fd.Recv.List[0].Type)
-		if base == "" || enumOf(info, base) == nil {
-			continue
+		for _, d := range f.Decls {
+			if ed, ok := d.(*ast.EnumDecl); ok && ed.Name != nil {
+				if en := enumOf(info, ed.Name.Name); en != nil {
+					out = append(out, en)
+				}
+			}
 		}
-		out[base] = append(out[base], fd)
 	}
 	return out
+}
+
+// importName reports the name f imports path under: its alias, or the path's last
+// element when unaliased. ok is false when f does not import path, or imports it only
+// as `_` or `.`, neither of which gives generated code a qualifier to use.
+func importName(f *ast.File, path string) (string, bool) {
+	if f == nil {
+		return "", false
+	}
+	quoted := strconv.Quote(path)
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok.String() != "import" {
+			continue
+		}
+		for _, sp := range gd.Specs {
+			is, ok := sp.(*ast.ImportSpec)
+			if !ok || is.Path == nil || is.Path.Value != quoted {
+				continue
+			}
+			if is.Name == nil {
+				return path[strings.LastIndex(path, "/")+1:], true
+			}
+			if is.Name.Name != "_" && is.Name.Name != "." {
+				return is.Name.Name, true
+			}
+		}
+	}
+	return "", false
+}
+
+// genPackageEnumCodecs renders the package-mode shared file holding every enum's
+// codecs (goal_enums.go), or "" when the package declares no enum. Its imports are
+// its own, so they never collide with a user file's.
+func genPackageEnumCodecs(pkgName string, files []*ast.File, info *sema.Info) string {
+	enums := fileEnums(files, info)
+	if len(enums) == 0 {
+		return ""
+	}
+	var body strings.Builder
+	usesJSON := false
+	for _, en := range enums {
+		if enumHasPayload(en) {
+			usesJSON = true
+		}
+		body.WriteString(genEnumCodecs(en, "fmt", "json"))
+	}
+	var b strings.Builder
+	b.WriteString("package " + pkgName + "\n\n")
+	if usesJSON {
+		b.WriteString("import (\n\"encoding/json\"\n\"fmt\"\n)\n\n")
+	} else {
+		b.WriteString("import \"fmt\"\n\n")
+	}
+	b.WriteString(body.String())
+	return b.String()
 }

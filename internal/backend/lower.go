@@ -94,7 +94,7 @@ func needsResultPrelude(info *sema.Info) bool {
 	}
 	/*line lower.goal:133*/ for _, sig := range info.FuncSignatures {
 		/*line lower.goal:134*/ var isClosed bool
-		switch sig.Mode.(type) {
+		switch sig.Mode.Variant.(type) {
 		case sema.Mode_ModeResultClosed:
 			isClosed = true
 		case sema.Mode_ModeResult:
@@ -104,7 +104,7 @@ func needsResultPrelude(info *sema.Info) bool {
 		case sema.Mode_ModeNone:
 			isClosed = false
 		default:
-			panic("unreachable: non-exhaustive sema.Mode (compiler invariant violated)")
+			/*line lower.goal:134*/ panic("goal: a sema.Mode with no variant (a zero value) reached the match at lower.goal:134")
 		}
 		/*line lower.goal:140*/ if isClosed {
 			/*line lower.goal:141*/ return true
@@ -283,80 +283,218 @@ func collectSealedEmbeds(info *sema.Info, name string, seen map[string]bool, out
 	/*line lower.goal:341*/ return out
 }
 
-//line lower.goal:347
+//line lower.goal:350
 func genEnum(e *sema.Enum) string {
-	/*line lower.goal:348*/ marker := "is" + e.Name
-	/*line lower.goal:349*/ var b strings.Builder
-
-	/*line lower.goal:350*/
-	fmt.Fprintf(&b, "type %s interface{ %s() }\n\n", e.Name, marker)
-	/*line lower.goal:351*/ b.WriteString(genEnumVariants(e))
-	/*line lower.goal:352*/ return b.String()
+	/*line lower.goal:351*/ var b strings.Builder
+	/*line lower.goal:352*/ fmt.Fprintf(&b, "type %s struct{ Variant interface{ is%s() } }\n\n", e.Name, e.Name)
+	/*line lower.goal:353*/ b.WriteString(genEnumVariants(e))
+	/*line lower.goal:354*/ return b.String()
 }
 
-//line lower.goal:359
+//line lower.goal:361
 func genEnumVariants(e *sema.Enum) string {
-	/*line lower.goal:360*/ marker := "is" + e.Name
-	/*line lower.goal:361*/ var b strings.Builder
-
-	/*line lower.goal:362*/
-	for _, v := range e.Variants {
-		/*line lower.goal:363*/ if len(v.Fields) == 0 {
-			/*line lower.goal:364*/ fmt.Fprintf(&b, "type %s_%s struct{}\n", e.Name, v.Name)
-			/*line lower.goal:365*/ continue
+	/*line lower.goal:362*/ marker := "is" + e.Name
+	/*line lower.goal:363*/ var b strings.Builder
+	/*line lower.goal:364*/ for _, v := range e.Variants {
+		/*line lower.goal:365*/ if len(v.Fields) == 0 {
+			/*line lower.goal:366*/ fmt.Fprintf(&b, "type %s_%s struct{}\n", e.Name, v.Name)
+			/*line lower.goal:367*/ continue
 		}
-		/*line lower.goal:367*/ fmt.Fprintf(&b, "type %s_%s struct {\n", e.Name, v.Name)
-		/*line lower.goal:368*/ for _, f := range v.Fields {
-			/*line lower.goal:369*/ fmt.Fprintf(&b, "\t%s %s\n", exported(f.Name), f.Type)
+		/*line lower.goal:369*/ fmt.Fprintf(&b, "type %s_%s struct {\n", e.Name, v.Name)
+		/*line lower.goal:370*/ for _, f := range v.Fields {
+			/*line lower.goal:371*/ fmt.Fprintf(&b, "\t%s %s `json:%q yaml:%q`\n", exported(f.Name), f.Type, f.Name, f.Name)
 		}
-		/*line lower.goal:371*/ b.WriteString("}\n")
+		/*line lower.goal:373*/ b.WriteString("}\n")
 	}
-	/*line lower.goal:373*/ b.WriteString("\n")
-	/*line lower.goal:374*/ for _, v := range e.Variants {
-		/*line lower.goal:375*/ fmt.Fprintf(&b, "func (%s_%s) %s() {}\n", e.Name, v.Name, marker)
+	/*line lower.goal:375*/ b.WriteString("\n")
+	/*line lower.goal:376*/ for _, v := range e.Variants {
+		/*line lower.goal:377*/ fmt.Fprintf(&b, "func (%s_%s) %s() {}\n", e.Name, v.Name, marker)
 	}
-	/*line lower.goal:377*/ return b.String()
+	/*line lower.goal:379*/ return b.String()
 }
 
-//line lower.goal:382
+//line lower.goal:384
+func enumHasPayload(e *sema.Enum) bool {
+	/*line lower.goal:385*/ for _, v := range e.Variants {
+		/*line lower.goal:386*/ if len(v.Fields) > 0 {
+			/*line lower.goal:387*/ return true
+		}
+	}
+	/*line lower.goal:390*/ return false
+}
+
+//line lower.goal:395
+func anyEnumHasPayload(enums []*sema.Enum) bool {
+	/*line lower.goal:396*/ for _, en := range enums {
+		/*line lower.goal:397*/ if enumHasPayload(en) {
+			/*line lower.goal:398*/ return true
+		}
+	}
+	/*line lower.goal:401*/ return false
+}
+
+//line lower.goal:417
+func genEnumCodecs(e *sema.Enum, fmtQ, jsonQ string) string {
+	/*line lower.goal:418*/ var methods []string
+	/*line lower.goal:419*/ if !enumHasPayload(e) {
+		/*line lower.goal:420*/ methods = []string{genEnumMarshalText(e, fmtQ), genEnumUnmarshalText(e, fmtQ)}
+	} else {
+		/*line lower.goal:422*/ methods = []string{genEnumWire(e, fmtQ), fmt.Sprintf("func (x %s) MarshalJSON() ([]byte, error) {\nw, err := x.goalWire()\nif err != nil {\nreturn nil, err\n}\nreturn %s.Marshal(w)\n}\n", e.Name, jsonQ), genEnumUnmarshalJSON(e, fmtQ, jsonQ), fmt.Sprintf("func (x %s) MarshalYAML() (any, error) {\nreturn x.goalWire()\n}\n", e.Name), genEnumUnmarshalYAML(e, fmtQ)}
+	}
+	/*line lower.goal:430*/ return strings.Join(methods, "\n") + "\n"
+}
+
+//line lower.goal:434
+const enumCodecsNote = "// … plus each enum's generated JSON/YAML codecs (MarshalText/UnmarshalText,\n// or MarshalJSON/UnmarshalJSON/MarshalYAML/UnmarshalYAML), elided here.\n"
+
+//line lower.goal:441
+func ElideEnumCodecs(goSrc string) string {
+	/*line lower.goal:442*/ cut := -1
+	/*line lower.goal:443*/ markers := []string{") MarshalText() ([]byte, error) {", ") goalWire() (any, error) {"}
+	/*line lower.goal:444*/ for _, marker := range markers {
+		/*line lower.goal:445*/ i := strings.Index(goSrc, marker)
+		/*line lower.goal:446*/ if i < 0 {
+			/*line lower.goal:447*/ continue
+		}
+		/*line lower.goal:449*/ start := strings.LastIndex(goSrc[:i], "\nfunc (x ")
+		/*line lower.goal:450*/ if start >= 0 && (cut < 0 || start < cut) {
+			/*line lower.goal:451*/ cut = start
+		}
+	}
+	/*line lower.goal:454*/ if cut < 0 {
+		/*line lower.goal:455*/ return goSrc
+	}
+	/*line lower.goal:457*/ return goSrc[:cut+1] + enumCodecsNote
+}
+
+//line lower.goal:461
+func genEnumMarshalText(e *sema.Enum, fmtQ string) string {
+	/*line lower.goal:462*/ var b strings.Builder
+	/*line lower.goal:463*/ fmt.Fprintf(&b, "func (x %s) MarshalText() ([]byte, error) {\nswitch x.Variant.(type) {\n", e.Name)
+	/*line lower.goal:464*/ for _, v := range e.Variants {
+		/*line lower.goal:465*/ fmt.Fprintf(&b, "case %s_%s:\nreturn []byte(%q), nil\n", e.Name, v.Name, v.Name)
+	}
+	/*line lower.goal:467*/ fmt.Fprintf(&b, "}\nreturn nil, %s.Errorf(%q)\n}\n", fmtQ, e.Name+": no variant (zero value)")
+	/*line lower.goal:468*/ return b.String()
+}
+
+//line lower.goal:472
+func genEnumUnmarshalText(e *sema.Enum, fmtQ string) string {
+	/*line lower.goal:473*/ var b strings.Builder
+	/*line lower.goal:474*/ fmt.Fprintf(&b, "func (x *%s) UnmarshalText(b []byte) error {\nswitch string(b) {\n", e.Name)
+	/*line lower.goal:475*/ for _, v := range e.Variants {
+		/*line lower.goal:476*/ fmt.Fprintf(&b, "case %q:\nx.Variant = %s_%s{}\n", v.Name, e.Name, v.Name)
+	}
+	/*line lower.goal:478*/ fmt.Fprintf(&b, "default:\nreturn %s.Errorf(%q, b)\n}\nreturn nil\n}\n", fmtQ, e.Name+": unknown variant %q")
+	/*line lower.goal:479*/ return b.String()
+}
+
+//line lower.goal:485
+func genEnumWire(e *sema.Enum, fmtQ string) string {
+	/*line lower.goal:486*/ var b strings.Builder
+	/*line lower.goal:487*/ fmt.Fprintf(&b, "func (x %s) goalWire() (any, error) {\nswitch v := x.Variant.(type) {\n", e.Name)
+	/*line lower.goal:488*/ for _, v := range e.Variants {
+		/*line lower.goal:489*/ vt := e.Name + "_" + v.Name
+		/*line lower.goal:490*/ if len(v.Fields) == 0 {
+			/*line lower.goal:491*/ fmt.Fprintf(&b, "case %s:\nreturn %q, nil\n", vt, v.Name)
+			/*line lower.goal:492*/ continue
+		}
+		/*line lower.goal:494*/ fmt.Fprintf(&b, "case %s:\nreturn map[string]%s{%q: v}, nil\n", vt, vt, v.Name)
+	}
+	/*line lower.goal:496*/ fmt.Fprintf(&b, "}\nreturn nil, %s.Errorf(%q)\n}\n", fmtQ, e.Name+": no variant (zero value)")
+	/*line lower.goal:497*/ return b.String()
+}
+
+//line lower.goal:502
+func genEnumUnitCase(e *sema.Enum, fmtQ string) string {
+	/*line lower.goal:503*/ var b strings.Builder
+	/*line lower.goal:504*/ units := 0
+	/*line lower.goal:505*/ for _, v := range e.Variants {
+		/*line lower.goal:506*/ if len(v.Fields) == 0 {
+			/*line lower.goal:507*/ units++
+		}
+	}
+	/*line lower.goal:510*/ if units > 0 {
+		/*line lower.goal:511*/ b.WriteString("switch name {\n")
+		/*line lower.goal:512*/ for _, v := range e.Variants {
+			/*line lower.goal:513*/ if len(v.Fields) == 0 {
+				/*line lower.goal:514*/ fmt.Fprintf(&b, "case %q:\nx.Variant = %s_%s{}\nreturn nil\n", v.Name, e.Name, v.Name)
+			}
+		}
+		/*line lower.goal:517*/ b.WriteString("}\n")
+	}
+	/*line lower.goal:519*/ fmt.Fprintf(&b, "return %s.Errorf(%q, name)\n", fmtQ, e.Name+": unknown unit variant %q")
+	/*line lower.goal:520*/ return b.String()
+}
+
+//line lower.goal:525
+func genEnumUnmarshalJSON(e *sema.Enum, fmtQ, jsonQ string) string {
+	/*line lower.goal:526*/ var b strings.Builder
+	/*line lower.goal:527*/ fmt.Fprintf(&b, "func (x *%s) UnmarshalJSON(b []byte) error {\nif string(b) == \"null\" {\nreturn nil\n}\n", e.Name)
+	/*line lower.goal:528*/ fmt.Fprintf(&b, "var name string\nif %s.Unmarshal(b, &name) == nil {\n%s}\n", jsonQ, genEnumUnitCase(e, fmtQ))
+	/*line lower.goal:529*/ fmt.Fprintf(&b, "var tagged map[string]%s.RawMessage\nif err := %s.Unmarshal(b, &tagged); err != nil {\nreturn %s.Errorf(%q, err)\n}\n", jsonQ, jsonQ, fmtQ, e.Name+": want a variant name or a one-key object: %w")
+	/*line lower.goal:531*/ fmt.Fprintf(&b, "if len(tagged) != 1 {\nreturn %s.Errorf(%q, len(tagged))\n}\n", fmtQ, e.Name+": want a one-key object, got %d keys")
+	/*line lower.goal:532*/ b.WriteString("for name, raw := range tagged {\nswitch name {\n")
+	/*line lower.goal:533*/ for _, v := range e.Variants {
+		/*line lower.goal:534*/ if len(v.Fields) == 0 {
+			/*line lower.goal:535*/ continue
+		}
+		/*line lower.goal:537*/ vt := e.Name + "_" + v.Name
+		/*line lower.goal:538*/ fmt.Fprintf(&b, "case %q:\nvar v %s\nif err := %s.Unmarshal(raw, &v); err != nil {\nreturn %s.Errorf(%q, err)\n}\nx.Variant = v\nreturn nil\n", v.Name, vt, jsonQ, fmtQ, e.Name+"."+v.Name+": %w")
+	}
+	/*line lower.goal:541*/ fmt.Fprintf(&b, "}\nreturn %s.Errorf(%q, name)\n}\nreturn nil\n}\n", fmtQ, e.Name+": unknown variant %q")
+	/*line lower.goal:542*/ return b.String()
+}
+
+//line lower.goal:548
+func genEnumUnmarshalYAML(e *sema.Enum, fmtQ string) string {
+	/*line lower.goal:549*/ var b strings.Builder
+	/*line lower.goal:550*/ fmt.Fprintf(&b, "func (x *%s) UnmarshalYAML(unmarshal func(any) error) error {\n", e.Name)
+	/*line lower.goal:551*/ fmt.Fprintf(&b, "var name string\nif unmarshal(&name) == nil {\n%s}\n", genEnumUnitCase(e, fmtQ))
+	/*line lower.goal:552*/ fmt.Fprintf(&b, "var keys map[string]any\nif err := unmarshal(&keys); err != nil {\nreturn %s.Errorf(%q, err)\n}\n", fmtQ, e.Name+": want a variant name or a one-key mapping: %w")
+	/*line lower.goal:554*/ fmt.Fprintf(&b, "if len(keys) != 1 {\nreturn %s.Errorf(%q, len(keys))\n}\n", fmtQ, e.Name+": want a one-key mapping, got %d keys")
+	/*line lower.goal:555*/ b.WriteString("for name := range keys {\nswitch name {\n")
+	/*line lower.goal:556*/ for _, v := range e.Variants {
+		/*line lower.goal:557*/ if len(v.Fields) == 0 {
+			/*line lower.goal:558*/ continue
+		}
+		/*line lower.goal:560*/ vt := e.Name + "_" + v.Name
+		/*line lower.goal:561*/ fmt.Fprintf(&b, "case %q:\nvar t struct {\nV %s `yaml:%q`\n}\nif err := unmarshal(&t); err != nil {\nreturn %s.Errorf(%q, err)\n}\nx.Variant = t.V\nreturn nil\n", v.Name, vt, v.Name, fmtQ, e.Name+"."+v.Name+": %w")
+	}
+	/*line lower.goal:564*/ fmt.Fprintf(&b, "}\nreturn %s.Errorf(%q, name)\n}\nreturn nil\n}\n", fmtQ, e.Name+": unknown variant %q")
+	/*line lower.goal:565*/ return b.String()
+}
+
+//line lower.goal:570
 func genSealedInterface(name string) string {
-	/*line lower.goal:383*/ return fmt.Sprintf("type %s interface{ is%s() }", name, name)
+	/*line lower.goal:571*/ return fmt.Sprintf("type %s interface{ is%s() }", name, name)
 }
 
-//line lower.goal:388
+//line lower.goal:576
 func genMarkerMethod(typ, iface string) string {
-	/*line lower.goal:389*/ return fmt.Sprintf("func (%s) is%s() {}", typ, iface)
+	/*line lower.goal:577*/ return fmt.Sprintf("func (%s) is%s() {}", typ, iface)
 }
 
-//line lower.goal:394
+//line lower.goal:582
 func exported(name string) string {
-	/*line lower.goal:395*/ if name == "" {
-		/*line lower.goal:396*/ return name
+	/*line lower.goal:583*/ if name == "" {
+		/*line lower.goal:584*/ return name
 	}
-	/*line lower.goal:398*/ r := []rune(name)
-	/*line lower.goal:399*/ r[0] = unicode.ToUpper(r[0])
-	/*line lower.goal:400*/ return string(r)
+	/*line lower.goal:586*/ r := []rune(name)
+	/*line lower.goal:587*/ r[0] = unicode.ToUpper(r[0])
+	/*line lower.goal:588*/ return string(r)
 }
 
-//line lower.goal:406
-func baseType(t string) string {
-	/*line lower.goal:407*/ t = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(t), "*"))
-	/*line lower.goal:408*/ if i := strings.LastIndexByte(t, '.'); i >= 0 {
-		/*line lower.goal:409*/ t = t[i+1:]
-	}
-	/*line lower.goal:411*/ return t
-}
-
-//line lower.goal:419
-func zeroLit(typ string, decls map[string]string, depth int) string {
-	/*line lower.goal:420*/ typ = strings.TrimSpace(typ)
-	/*line lower.goal:421*/ switch sema.TypeShape(typ) {
+//line lower.goal:599
+func zeroLit(typ string, info *sema.Info, depth int) string {
+	/*line lower.goal:600*/ typ = strings.TrimSpace(typ)
+	/*line lower.goal:601*/ switch sema.TypeShape(typ) {
 	case "pointer", "slice", "map", "chan", "func", "interface":
 		return "nil"
 	case "array":
 		return typ + "{}"
 	}
-	/*line lower.goal:427*/ switch typ {
+	/*line lower.goal:607*/ switch typ {
 	case "any", "error":
 		return "nil"
 	case "string":
@@ -366,279 +504,332 @@ func zeroLit(typ string, decls map[string]string, depth int) string {
 	case "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr", "byte", "rune", "float32", "float64", "complex64", "complex128":
 		return "0"
 	}
-	/*line lower.goal:439*/ if depth < 8 {
-		/*line lower.goal:440*/ if under, ok := decls[baseType(typ)]; ok {
-			/*line lower.goal:441*/ switch under {
+	/*line lower.goal:619*/ if strings.HasPrefix(typ, "Option[") {
+		/*line lower.goal:620*/ return "nil"
+	}
+	/*line lower.goal:622*/ if depth < 8 && info != nil {
+		/*line lower.goal:623*/ if under, ok := info.TypeDecls[sema.NamedTypeKey(typ)]; ok {
+			/*line lower.goal:624*/ switch under {
 			case "struct":
 				return typ + "{}"
 			case "interface":
 				return "nil"
 			default:
-				return zeroLit(under, decls, depth+1)
+				return zeroLit(under, info, depth+1)
 			}
 		}
 	}
-	/*line lower.goal:452*/ return typ + "{}"
+	/*line lower.goal:634*/ return "*new(" + typ + ")"
 }
 
-//line lower.goal:457
+//line lower.goal:639
 func needsFmtImport(f *ast.File) bool {
-	/*line lower.goal:458*/ need := false
-	/*line lower.goal:459*/ ast.Walk(identFinder(func(n ast.Node) bool {
-		/*line lower.goal:460*/ if a, ok := n.(*ast.AssertStmt); ok && a.Msg != nil {
-			/*line lower.goal:461*/ need = true
+	/*line lower.goal:640*/ need := false
+	/*line lower.goal:641*/ ast.Walk(identFinder(func(n ast.Node) bool {
+		/*line lower.goal:642*/ if a, ok := n.(*ast.AssertStmt); ok && a.Msg != nil {
+			/*line lower.goal:643*/ need = true
 		}
-		/*line lower.goal:463*/ return !need
+		/*line lower.goal:645*/ return !need
 	}), f)
-	/*line lower.goal:465*/ return need
+	/*line lower.goal:647*/ return need
 }
 
-//line lower.goal:470
+//line lower.goal:652
 func importsPkg(f *ast.File, path string) bool {
-	/*line lower.goal:471*/ if f == nil {
-		/*line lower.goal:472*/ return false
+	/*line lower.goal:653*/ if f == nil {
+		/*line lower.goal:654*/ return false
 	}
-	/*line lower.goal:474*/ quoted := strconv.Quote(path)
-	/*line lower.goal:475*/ for _, d := range f.Decls {
-		/*line lower.goal:476*/ gd, ok := d.(*ast.GenDecl)
-		/*line lower.goal:477*/ if !ok || gd.Tok.String() != "import" {
-			/*line lower.goal:478*/ continue
+	/*line lower.goal:656*/ quoted := strconv.Quote(path)
+	/*line lower.goal:657*/ for _, d := range f.Decls {
+		/*line lower.goal:658*/ gd, ok := d.(*ast.GenDecl)
+		/*line lower.goal:659*/ if !ok || gd.Tok.String() != "import" {
+			/*line lower.goal:660*/ continue
 		}
-		/*line lower.goal:480*/ for _, s := range gd.Specs {
-			/*line lower.goal:481*/ if is, ok := s.(*ast.ImportSpec); ok && is.Path != nil && is.Path.Value == quoted {
-				/*line lower.goal:482*/ return true
+		/*line lower.goal:662*/ for _, s := range gd.Specs {
+			/*line lower.goal:663*/ if is, ok := s.(*ast.ImportSpec); ok && is.Path != nil && is.Path.Value == quoted {
+				/*line lower.goal:664*/ return true
 			}
 		}
 	}
-	/*line lower.goal:486*/ return false
+	/*line lower.goal:668*/ return false
 }
 
-//line lower.goal:492
+//line lower.goal:674
 func presentFieldNames(elts []ast.Expr) map[string]bool {
-	/*line lower.goal:493*/ present := map[string]bool{}
-	/*line lower.goal:494*/ for _, el := range elts {
-		/*line lower.goal:495*/ kv, ok := el.(*ast.KeyValueExpr)
-		/*line lower.goal:496*/ if !ok {
-			/*line lower.goal:497*/ continue
+	/*line lower.goal:675*/ present := map[string]bool{}
+	/*line lower.goal:676*/ for _, el := range elts {
+		/*line lower.goal:677*/ kv, ok := el.(*ast.KeyValueExpr)
+		/*line lower.goal:678*/ if !ok {
+			/*line lower.goal:679*/ continue
 		}
-		/*line lower.goal:499*/ if id, ok := kv.Key.(*ast.Ident); ok {
-			/*line lower.goal:500*/ present[id.Name] = true
+		/*line lower.goal:681*/ if id, ok := kv.Key.(*ast.Ident); ok {
+			/*line lower.goal:682*/ present[id.Name] = true
 		}
 	}
-	/*line lower.goal:503*/ return present
+	/*line lower.goal:685*/ return present
 }
 
-//line lower.goal:507
+//line lower.goal:689
 func structFieldsOf(info *sema.Info, name string) ([]sema.Field, bool) {
-	/*line lower.goal:508*/ if info == nil || info.Structs == nil {
-		/*line lower.goal:509*/ return nil, false
+	/*line lower.goal:690*/ if info == nil || info.Structs == nil {
+		/*line lower.goal:691*/ return nil, false
 	}
-	/*line lower.goal:511*/ fs, ok := info.Structs[name]
-	/*line lower.goal:512*/ return fs, ok
+	/*line lower.goal:693*/ fs, ok := info.Structs[name]
+	/*line lower.goal:694*/ return fs, ok
 }
 
-//line lower.goal:527
+//line lower.goal:709
 func findSemaField(fields []sema.Field, name string) (sema.Field, bool) {
-	/*line lower.goal:528*/ for _, f := range fields {
-		/*line lower.goal:529*/ if f.Name == name {
-			/*line lower.goal:530*/ return f, true
+	/*line lower.goal:710*/ for _, f := range fields {
+		/*line lower.goal:711*/ if f.Name == name {
+			/*line lower.goal:712*/ return f, true
 		}
 	}
-	/*line lower.goal:533*/ for _, f := range fields {
-		/*line lower.goal:534*/ if strings.EqualFold(f.Name, name) {
-			/*line lower.goal:535*/ return f, true
+	/*line lower.goal:715*/ for _, f := range fields {
+		/*line lower.goal:716*/ if strings.EqualFold(f.Name, name) {
+			/*line lower.goal:717*/ return f, true
 		}
 	}
-	/*line lower.goal:538*/ return sema.Field{}, false
+	/*line lower.goal:720*/ return sema.Field{}, false
 }
 
-//line lower.goal:544
+//line lower.goal:726
 func derefType(s string) string {
-	/*line lower.goal:545*/ s = strings.TrimSpace(s)
-	/*line lower.goal:546*/ if rest, ok := strings.CutPrefix(s, "*"); ok {
-		/*line lower.goal:547*/ return strings.TrimSpace(rest)
+	/*line lower.goal:727*/ s = strings.TrimSpace(s)
+	/*line lower.goal:728*/ if rest, ok := strings.CutPrefix(s, "*"); ok {
+		/*line lower.goal:729*/ return strings.TrimSpace(rest)
 	}
-	/*line lower.goal:549*/ return s
+	/*line lower.goal:731*/ return s
 }
 
-//line lower.goal:555
+//line lower.goal:737
 func ptrInner(s string) (string, bool) {
-	/*line lower.goal:556*/ s = strings.TrimSpace(s)
-	/*line lower.goal:557*/ if strings.HasPrefix(s, "*") {
-		/*line lower.goal:558*/ return strings.TrimSpace(s[1:]), true
+	/*line lower.goal:738*/ s = strings.TrimSpace(s)
+	/*line lower.goal:739*/ if strings.HasPrefix(s, "*") {
+		/*line lower.goal:740*/ return strings.TrimSpace(s[1:]), true
 	}
-	/*line lower.goal:560*/ if strings.HasPrefix(s, "Option[") && strings.HasSuffix(s, "]") {
-		/*line lower.goal:561*/ return strings.TrimSpace(s[len("Option[") : len(s)-1]), true
+	/*line lower.goal:742*/ if strings.HasPrefix(s, "Option[") && strings.HasSuffix(s, "]") {
+		/*line lower.goal:743*/ return strings.TrimSpace(s[len("Option[") : len(s)-1]), true
 	}
-	/*line lower.goal:563*/ return "", false
+	/*line lower.goal:745*/ return "", false
 }
 
-//line lower.goal:568
+//line lower.goal:750
 func arrElem(s string) (n, elem string, ok bool) {
-	/*line lower.goal:569*/ s = strings.TrimSpace(s)
-	/*line lower.goal:570*/ if !strings.HasPrefix(s, "[") || strings.HasPrefix(s, "[]") {
-		/*line lower.goal:571*/ return "", "", false
+	/*line lower.goal:751*/ s = strings.TrimSpace(s)
+	/*line lower.goal:752*/ if !strings.HasPrefix(s, "[") || strings.HasPrefix(s, "[]") {
+		/*line lower.goal:753*/ return "", "", false
 	}
-	/*line lower.goal:573*/ close := strings.IndexByte(s, ']')
-	/*line lower.goal:574*/ if close < 0 {
-		/*line lower.goal:575*/ return "", "", false
+	/*line lower.goal:755*/ close := strings.IndexByte(s, ']')
+	/*line lower.goal:756*/ if close < 0 {
+		/*line lower.goal:757*/ return "", "", false
 	}
-	/*line lower.goal:577*/ n = strings.TrimSpace(s[1:close])
-	/*line lower.goal:578*/ if n == "" {
-		/*line lower.goal:579*/ return "", "", false
+	/*line lower.goal:759*/ n = strings.TrimSpace(s[1:close])
+	/*line lower.goal:760*/ if n == "" {
+		/*line lower.goal:761*/ return "", "", false
 	}
-	/*line lower.goal:581*/ return n, strings.TrimSpace(s[close+1:]), true
+	/*line lower.goal:763*/ return n, strings.TrimSpace(s[close+1:]), true
 }
 
-//line lower.goal:586
+//line lower.goal:768
 func mapKV(s string) (k, v string, ok bool) {
-	/*line lower.goal:587*/ s = strings.TrimSpace(s)
-	/*line lower.goal:588*/ if !strings.HasPrefix(s, "map[") {
-		/*line lower.goal:589*/ return "", "", false
+	/*line lower.goal:769*/ s = strings.TrimSpace(s)
+	/*line lower.goal:770*/ if !strings.HasPrefix(s, "map[") {
+		/*line lower.goal:771*/ return "", "", false
 	}
-	/*line lower.goal:591*/ depth := 0
-	/*line lower.goal:592*/ for i := len("map[") - 1; i < len(s); i++ {
-		/*line lower.goal:593*/ switch s[i] {
+	/*line lower.goal:773*/ depth := 0
+	/*line lower.goal:774*/ for i := len("map[") - 1; i < len(s); i++ {
+		/*line lower.goal:775*/ switch s[i] {
 		case '[':
 			depth++
 		case ']':
 			depth--
 			if depth == 0 {
-				/*line lower.goal:599*/ return strings.TrimSpace(s[len("map["):i]), strings.TrimSpace(s[i+1:]), true
+				/*line lower.goal:781*/ return strings.TrimSpace(s[len("map["):i]), strings.TrimSpace(s[i+1:]), true
 			}
 		}
 	}
-	/*line lower.goal:603*/ return "", "", false
+	/*line lower.goal:785*/ return "", "", false
 }
 
-//line lower.goal:609
+//line lower.goal:791
 func elemConv(a, b string, reg map[[2]string]sema.ConvEntry) (func(string) string, error) {
-	/*line lower.goal:610*/ a, b = strings.TrimSpace(a), strings.TrimSpace(b)
-	/*line lower.goal:611*/ if a == b {
-		/*line lower.goal:612*/ return func(x string) string {
-			/*line lower.goal:612*/ return x
+	/*line lower.goal:792*/ a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	/*line lower.goal:793*/ if a == b {
+		/*line lower.goal:794*/ return func(x string) string {
+			/*line lower.goal:794*/ return x
 		}, nil
 	}
-	/*line lower.goal:614*/ if e, ok := reg[[2]string{a, b}]; ok && !e.Fallible {
-		/*line lower.goal:615*/ return func(x string) string {
-			/*line lower.goal:615*/ return e.Name + "(" + x + ")"
+	/*line lower.goal:796*/ if e, ok := reg[[2]string{a, b}]; ok && !e.Fallible {
+		/*line lower.goal:797*/ return func(x string) string {
+			/*line lower.goal:797*/ return e.Name + "(" + x + ")"
 		}, nil
 	}
-	/*line lower.goal:617*/ return nil, fmt.Errorf("no total element conversion %s -> %s for container recursion", a, b)
+	/*line lower.goal:799*/ return nil, fmt.Errorf("no total element conversion %s -> %s for container recursion", a, b)
 }
 
-//line lower.goal:623
+//line lower.goal:805
 func deriveTarget(fl *ast.FieldList) (tgt string, fallible bool, ok bool) {
-	/*line lower.goal:624*/ if fl == nil || len(fl.List) == 0 {
-		/*line lower.goal:625*/ return "", false, false
+	/*line lower.goal:806*/ if fl == nil || len(fl.List) == 0 {
+		/*line lower.goal:807*/ return "", false, false
 	}
-	/*line lower.goal:629*/ tgt = typeExprString(fl.List[0].Type)
-	/*line lower.goal:630*/ if tgt == "" {
-		/*line lower.goal:631*/ return "", false, false
+	/*line lower.goal:811*/ tgt = typeExprString(fl.List[0].Type)
+	/*line lower.goal:812*/ if tgt == "" {
+		/*line lower.goal:813*/ return "", false, false
 	}
-	/*line lower.goal:634*/ count := 0
-	/*line lower.goal:635*/ for _, f := range fl.List {
-		/*line lower.goal:636*/ if n := len(f.Names); n > 0 {
-			/*line lower.goal:637*/ count += n
+	/*line lower.goal:816*/ count := 0
+	/*line lower.goal:817*/ for _, f := range fl.List {
+		/*line lower.goal:818*/ if n := len(f.Names); n > 0 {
+			/*line lower.goal:819*/ count += n
 		} else {
-			/*line lower.goal:639*/ count++
+			/*line lower.goal:821*/ count++
 		}
 	}
-	/*line lower.goal:642*/ return tgt, count > 1, true
+	/*line lower.goal:824*/ return tgt, count > 1, true
 }
 
-//line lower.goal:649
+//line lower.goal:831
 func typeExprString(x ast.Expr) string {
-	/*line lower.goal:652*/ if x == nil {
-		/*line lower.goal:653*/ return ""
+	/*line lower.goal:834*/ if x == nil {
+		/*line lower.goal:835*/ return ""
 	}
-	/*line lower.goal:655*/ switch v1 := x.(type) {
+	/*line lower.goal:837*/ switch v1 := x.(type) {
 	case *ast.Ident:
 		{
-			/*line lower.goal:657*/ return v1.Name
+			/*line lower.goal:839*/ return v1.Name
 		}
 	case *ast.StarExpr:
 		{
-			/*line lower.goal:660*/ return "*" + typeExprString(v1.X)
+			/*line lower.goal:842*/ return "*" + typeExprString(v1.X)
 		}
 	case *ast.SelectorExpr:
 		{
-			/*line lower.goal:663*/ base := typeExprString(v1.X)
-			/*line lower.goal:664*/ if base == "" || v1.Sel == nil {
-				/*line lower.goal:665*/ return ""
+			/*line lower.goal:845*/ base := typeExprString(v1.X)
+			/*line lower.goal:846*/ if base == "" || v1.Sel == nil {
+				/*line lower.goal:847*/ return ""
 			}
-			/*line lower.goal:667*/ return base + "." + v1.Sel.Name
+			/*line lower.goal:849*/ return base + "." + v1.Sel.Name
 		}
 	case *ast.ArrayType:
 		{
-			/*line lower.goal:670*/ if v1.Len != nil {
-				/*line lower.goal:671*/ return "[" + typeExprString(v1.Len) + "]" + typeExprString(v1.Elt)
+			/*line lower.goal:852*/ if v1.Len != nil {
+				/*line lower.goal:853*/ return "[" + typeExprString(v1.Len) + "]" + typeExprString(v1.Elt)
 			}
-			/*line lower.goal:673*/ return "[]" + typeExprString(v1.Elt)
+			/*line lower.goal:855*/ return "[]" + typeExprString(v1.Elt)
 		}
 	case *ast.MapType:
 		{
-			/*line lower.goal:676*/ return "map[" + typeExprString(v1.Key) + "]" + typeExprString(v1.Value)
+			/*line lower.goal:858*/ return "map[" + typeExprString(v1.Key) + "]" + typeExprString(v1.Value)
 		}
 	case *ast.IndexExpr:
 		{
-			/*line lower.goal:679*/ return typeExprString(v1.X) + "[" + typeExprString(v1.Index) + "]"
+			/*line lower.goal:861*/ return typeExprString(v1.X) + "[" + typeExprString(v1.Index) + "]"
 		}
 	case *ast.IndexListExpr:
 		{
-			/*line lower.goal:682*/ parts := make([]string, 0, len(v1.Indices))
-			/*line lower.goal:683*/ for _, idx := range v1.Indices {
-				/*line lower.goal:684*/ parts = append(parts, typeExprString(idx))
+			/*line lower.goal:864*/ parts := make([]string, 0, len(v1.Indices))
+			/*line lower.goal:865*/ for _, idx := range v1.Indices {
+				/*line lower.goal:866*/ parts = append(parts, typeExprString(idx))
 			}
-			/*line lower.goal:686*/ return typeExprString(v1.X) + "[" + strings.Join(parts, ", ") + "]"
+			/*line lower.goal:868*/ return typeExprString(v1.X) + "[" + strings.Join(parts, ", ") + "]"
 		}
 	case *ast.BasicLit:
 		{
-			/*line lower.goal:689*/ return v1.Value
+			/*line lower.goal:871*/ return v1.Value
 		}
 	default:
 		{
-			/*line lower.goal:692*/ return ""
+			/*line lower.goal:874*/ return ""
 		}
 	}
 }
 
-//line lower.goal:704
+//line lower.goal:886
 func pointerReceiverSet(f *ast.File) map[string]bool {
-	/*line lower.goal:705*/ set := map[string]bool{}
-	/*line lower.goal:706*/ if f == nil {
-		/*line lower.goal:707*/ return set
+	/*line lower.goal:887*/ set := map[string]bool{}
+	/*line lower.goal:888*/ if f == nil {
+		/*line lower.goal:889*/ return set
 	}
-	/*line lower.goal:709*/ for _, d := range f.Decls {
-		/*line lower.goal:710*/ fd, ok := d.(*ast.FuncDecl)
-		/*line lower.goal:711*/ if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 {
-			/*line lower.goal:712*/ continue
+	/*line lower.goal:891*/ for _, d := range f.Decls {
+		/*line lower.goal:892*/ fd, ok := d.(*ast.FuncDecl)
+		/*line lower.goal:893*/ if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 {
+			/*line lower.goal:894*/ continue
 		}
-		/*line lower.goal:714*/ if star, ok := fd.Recv.List[0].Type.(*ast.StarExpr); ok {
-			/*line lower.goal:715*/ if id, ok := star.X.(*ast.Ident); ok {
-				/*line lower.goal:716*/ set[id.Name] = true
+		/*line lower.goal:896*/ if star, ok := fd.Recv.List[0].Type.(*ast.StarExpr); ok {
+			/*line lower.goal:897*/ if id, ok := star.X.(*ast.Ident); ok {
+				/*line lower.goal:898*/ set[id.Name] = true
 			}
 		}
 	}
-	/*line lower.goal:720*/ return set
+	/*line lower.goal:902*/ return set
 }
 
-//line lower.goal:730
-func buildEnumMethods(f *ast.File, info *sema.Info) map[string][]*ast.FuncDecl {
-	/*line lower.goal:731*/ out := map[string][]*ast.FuncDecl{}
-	/*line lower.goal:732*/ if f == nil {
-		/*line lower.goal:733*/ return out
-	}
-	/*line lower.goal:735*/ for _, d := range f.Decls {
-		/*line lower.goal:736*/ fd, ok := d.(*ast.FuncDecl)
-		/*line lower.goal:737*/ if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 {
-			/*line lower.goal:738*/ continue
+//line lower.goal:906
+func fileEnums(files []*ast.File, info *sema.Info) []*sema.Enum {
+	/*line lower.goal:907*/ var out []*sema.Enum
+	/*line lower.goal:908*/ for _, f := range files {
+		/*line lower.goal:909*/ if f == nil {
+			/*line lower.goal:910*/ continue
 		}
-		/*line lower.goal:740*/ base := recvBaseType(fd.Recv.List[0].Type)
-		/*line lower.goal:741*/ if base == "" || enumOf(info, base) == nil {
-			/*line lower.goal:742*/ continue
+		/*line lower.goal:912*/ for _, d := range f.Decls {
+			/*line lower.goal:913*/ if ed, ok := d.(*ast.EnumDecl); ok && ed.Name != nil {
+				/*line lower.goal:914*/ if en := enumOf(info, ed.Name.Name); en != nil {
+					/*line lower.goal:915*/ out = append(out, en)
+				}
+			}
 		}
-		/*line lower.goal:744*/ out[base] = append(out[base], fd)
 	}
-	/*line lower.goal:746*/ return out
+	/*line lower.goal:920*/ return out
+}
+
+//line lower.goal:926
+func importName(f *ast.File, path string) (string, bool) {
+	/*line lower.goal:927*/ if f == nil {
+		/*line lower.goal:928*/ return "", false
+	}
+	/*line lower.goal:930*/ quoted := strconv.Quote(path)
+	/*line lower.goal:931*/ for _, d := range f.Decls {
+		/*line lower.goal:932*/ gd, ok := d.(*ast.GenDecl)
+		/*line lower.goal:933*/ if !ok || gd.Tok.String() != "import" {
+			/*line lower.goal:934*/ continue
+		}
+		/*line lower.goal:936*/ for _, sp := range gd.Specs {
+			/*line lower.goal:937*/ is, ok := sp.(*ast.ImportSpec)
+			/*line lower.goal:938*/ if !ok || is.Path == nil || is.Path.Value != quoted {
+				/*line lower.goal:939*/ continue
+			}
+			/*line lower.goal:941*/ if is.Name == nil {
+				/*line lower.goal:942*/ return path[strings.LastIndex(path, "/")+1:], true
+			}
+			/*line lower.goal:944*/ if is.Name.Name != "_" && is.Name.Name != "." {
+				/*line lower.goal:945*/ return is.Name.Name, true
+			}
+		}
+	}
+	/*line lower.goal:949*/ return "", false
+}
+
+//line lower.goal:955
+func genPackageEnumCodecs(pkgName string, files []*ast.File, info *sema.Info) string {
+	/*line lower.goal:956*/ enums := fileEnums(files, info)
+	/*line lower.goal:957*/ if len(enums) == 0 {
+		/*line lower.goal:958*/ return ""
+	}
+	/*line lower.goal:960*/ var body strings.Builder
+	/*line lower.goal:961*/ usesJSON := false
+	/*line lower.goal:962*/ for _, en := range enums {
+		/*line lower.goal:963*/ if enumHasPayload(en) {
+			/*line lower.goal:964*/ usesJSON = true
+		}
+		/*line lower.goal:966*/ body.WriteString(genEnumCodecs(en, "fmt", "json"))
+	}
+	/*line lower.goal:968*/ var b strings.Builder
+	/*line lower.goal:969*/ b.WriteString("package " + pkgName + "\n\n")
+	/*line lower.goal:970*/ if usesJSON {
+		/*line lower.goal:971*/ b.WriteString("import (\n\"encoding/json\"\n\"fmt\"\n)\n\n")
+	} else {
+		/*line lower.goal:973*/ b.WriteString("import \"fmt\"\n\n")
+	}
+	/*line lower.goal:975*/ b.WriteString(body.String())
+	/*line lower.goal:976*/ return b.String()
 }

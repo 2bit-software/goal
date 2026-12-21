@@ -1,0 +1,112 @@
+package app
+
+import (
+	"encoding/json"
+	"errors"
+)
+
+// A `var`, `new(T)` or named result of an enum, or of a struct holding one, starts with
+// the enum unset; reading it before assigning it reads an enum with no variant, and a
+// `match` on it panics. The rule goes by source order, so assigning first is clean, as
+// are a decode target (`&x`) and the zero value returned beside an error.
+
+enum Kind {
+	A
+	B
+}
+
+type Job struct {
+	Name string
+	K    Kind
+}
+
+func label(k Kind) string {
+	return match k {
+		Kind.A => "a"
+		Kind.B => "b"
+	}
+}
+
+func readEnum() string {
+	var k Kind // want "`k` of type `Kind` leaves enum `Kind` without a variant and is read at line 32"
+	return label(k)
+}
+
+func readStruct() string {
+	var j Job // want "`j` of type `Job` leaves `K` (enum `Kind`) without a variant"
+	return label(j.K)
+}
+
+func readNew() string {
+	j := new(Job) // want "`j` of type `Job` leaves `K` (enum `Kind`) without a variant"
+	return label(j.K)
+}
+
+func namedResult() (k Kind) { // want "`k` of type `Kind` leaves enum `Kind` without a variant"
+	return
+}
+
+func assignedFirst() string {
+	var j Job
+	j.K = Kind.A
+	return label(j.K)
+}
+
+func nonEnumFieldRead() string {
+	var j Job
+	name := j.Name
+	j.K = Kind.B
+	return name + label(j.K)
+}
+
+func decodeTarget(b []byte) Job {
+	var j Job
+	if err := json.Unmarshal(b, &j); err != nil {
+		return Job{Name: "", K: Kind.A}
+	}
+	return j
+}
+
+func zeroWithError(fail bool) (Job, error) {
+	var j Job
+	if fail {
+		return j, errors.New("failed")
+	}
+	j.K = Kind.A
+	return j, nil
+}
+
+func namedWithError() (k Kind, err error) {
+	return
+}
+
+type wrap struct {
+	inner Job
+}
+
+// A selected field that shares the variable's name is not a use of the variable.
+func selectorOfField(w wrap) string {
+	var K Kind
+	name := w.inner.Name + label(w.inner.K)
+	K = Kind.A
+	return name + label(K)
+}
+
+// A range variable of the same name shadows the tracked one.
+func shadowed(ks []Kind) string {
+	var k Kind
+	out := ""
+	for _, k := range ks {
+		out += label(k)
+	}
+	k = Kind.A
+	return out + label(k)
+}
+
+// A variable declared and read inside a function literal is reported once.
+func inClosure() func() string {
+	return func() string {
+		var k Kind // want "`k` of type `Kind` leaves enum `Kind` without a variant"
+		return label(k)
+	}
+}

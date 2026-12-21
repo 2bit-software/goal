@@ -63,46 +63,24 @@ func main() {
 `
 
 // TestEnumMethodLowering asserts the lowered Go for an enum with value-receiver
-// methods: each method's signature is folded into the enum interface, each method
-// body lives in exactly one shared free function, and each variant gets one
-// forwarding method that delegates to that free function.
+// methods: the enum lowers to its §8.1 box, and each method is one ordinary method on
+// the box whose body holds the source body, with no per-variant forwarders.
 func TestEnumMethodLowering(t *testing.T) {
 	goSrc := mustTranspile(t, readFixture(t, enumMethodFixture))
 
-	// The interface method set folds in every method signature plus the marker.
-	wantInterface := []string{"Area() float64", "Scaled(factor float64) float64", "Dims() (float64, bool)", "isShape()"}
-	iface := interfaceBlock(goSrc, "Shape")
-	if iface == "" {
-		t.Fatalf("no `type Shape interface` block in lowered source:\n%s", goSrc)
+	if !strings.Contains(goSrc, "type Shape struct{ Variant interface{ isShape() } }") {
+		t.Fatalf("no §8.1 box for Shape in lowered source:\n%s", goSrc)
 	}
-	for _, m := range wantInterface {
-		if !strings.Contains(iface, m) {
-			t.Errorf("enum interface is missing method %q; got:\n%s", m, iface)
+	for _, m := range []string{"func (s Shape) Area() float64", "func (s Shape) Scaled(factor float64) float64", "func (s Shape) Dims() (float64, bool)"} {
+		if got := strings.Count(goSrc, m); got != 1 {
+			t.Errorf("expected exactly one method %q on the box, found %d:\n%s", m, got, goSrc)
 		}
 	}
-
-	// Exactly one shared free function per method holds the body.
-	for _, free := range []string{"func Shape_Area(s Shape) float64", "func Shape_Scaled(s Shape, factor float64) float64", "func Shape_Dims(s Shape) (float64, bool)"} {
-		if got := strings.Count(goSrc, free); got != 1 {
-			t.Errorf("expected exactly one shared free function %q, found %d:\n%s", free, got, goSrc)
-		}
-	}
-
-	// One forwarding method per variant per method, delegating to the free function.
-	forwarders := map[string]string{
-		"func (s Shape_Circle) Area() float64":                 "return Shape_Area(s)",
-		"func (s Shape_Rect) Area() float64":                   "return Shape_Area(s)",
-		"func (s Shape_Circle) Scaled(factor float64) float64": "return Shape_Scaled(s, factor)",
-		"func (s Shape_Rect) Scaled(factor float64) float64":   "return Shape_Scaled(s, factor)",
-		"func (s Shape_Circle) Dims() (float64, bool)":         "return Shape_Dims(s)",
-		"func (s Shape_Rect) Dims() (float64, bool)":           "return Shape_Dims(s)",
-	}
-	for sig, body := range forwarders {
-		if got := strings.Count(goSrc, sig); got != 1 {
-			t.Errorf("expected exactly one forwarding method %q, found %d:\n%s", sig, got, goSrc)
-		}
-		if !strings.Contains(goSrc, body) {
-			t.Errorf("forwarding method body %q not found in lowered source:\n%s", body, goSrc)
+	for _, variant := range []string{"Shape_Circle", "Shape_Rect"} {
+		for _, name := range []string{"Area", "Scaled", "Dims"} {
+			if fwd := "func (s " + variant + ") " + name; strings.Contains(goSrc, fwd) {
+				t.Errorf("unexpected per-variant forwarder %q in lowered source:\n%s", fwd, goSrc)
+			}
 		}
 	}
 }
@@ -127,29 +105,6 @@ func readFixture(t *testing.T, path string) string {
 		t.Fatalf("read fixture %s: %v", path, err)
 	}
 	return string(b)
-}
-
-// interfaceBlock returns the `type <name> interface { ... }` block from goSrc, or
-// "" when absent. It scans brace depth so a nested signature does not end it early.
-func interfaceBlock(goSrc, name string) string {
-	marker := "type " + name + " interface {"
-	start := strings.Index(goSrc, marker)
-	if start < 0 {
-		return ""
-	}
-	depth := 0
-	for i := start + len(marker) - 1; i < len(goSrc); i++ {
-		switch goSrc[i] {
-		case '{':
-			depth++
-		case '}':
-			depth--
-			if depth == 0 {
-				return goSrc[start : i+1]
-			}
-		}
-	}
-	return goSrc[start:]
 }
 
 // runGoMain writes a `package main` Go source into an isolated module, runs it, and

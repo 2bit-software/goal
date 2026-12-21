@@ -14,9 +14,7 @@ import (
 //line implements.goal:31
 func CheckImplements(file *ast.File, info *Info) []Diagnostic {
 	/*line implements.goal:32*/ var diags []Diagnostic
-
-	/*line implements.goal:33*/
-	if file == nil {
+	/*line implements.goal:33*/ if file == nil {
 		/*line implements.goal:34*/ return diags
 	}
 	/*line implements.goal:36*/ for _, d := range file.Decls {
@@ -60,15 +58,13 @@ func checkOneImplements(info *Info, typeName, iface string, impPos token.Pos) []
 		/*line implements.goal:85*/ have[m.Name] = m
 	}
 	/*line implements.goal:88*/ var diags []Diagnostic
-
-	/*line implements.goal:89*/
-	for _, want := range required {
+	/*line implements.goal:89*/ for _, want := range required {
 		/*line implements.goal:90*/ got, ok := have[want.Name]
 		/*line implements.goal:91*/ switch {
 		case !ok:
-			diags = append(diags, Diagnostic{Pos: impPos, Severity: Severity(Severity_Error{}), Feature: "07-implements", Code: "unimplemented-method", Message: fmt.Sprintf("type `%s` does not implement `%s`: missing method `%s%s` — declare `func (%s) %s%s`", typeName, iface, want.Name, sigForMsg(want), recvHint(typeName), want.Name, sigForMsg(want))})
+			diags = append(diags, Diagnostic{Pos: impPos, Severity: Severity{Variant: Severity_Error{}}, Feature: "07-implements", Code: "unimplemented-method", Message: fmt.Sprintf("type `%s` does not implement `%s`: missing method `%s%s` — declare `func (%s) %s%s`", typeName, iface, want.Name, sigForMsg(want), recvHint(typeName), want.Name, sigForMsg(want))})
 		case got.Sig != want.Sig:
-			diags = append(diags, Diagnostic{Pos: impPos, Severity: Severity(Severity_Error{}), Feature: "07-implements", Code: "method-signature-mismatch", Message: fmt.Sprintf("type `%s` does not implement `%s`: method `%s` has signature `%s` but `%s` requires `%s`", typeName, iface, want.Name, sigText(got), iface, sigText(want))})
+			diags = append(diags, Diagnostic{Pos: impPos, Severity: Severity{Variant: Severity_Error{}}, Feature: "07-implements", Code: "method-signature-mismatch", Message: fmt.Sprintf("type `%s` does not implement `%s`: method `%s` has signature `%s` but `%s` requires `%s`", typeName, iface, want.Name, sigText(got), iface, sigText(want))})
 		}
 	}
 	/*line implements.goal:112*/ return diags
@@ -100,7 +96,7 @@ func requiredMethods(info *Info, iface string, seen map[string]bool) (methods []
 
 //line implements.goal:146
 func deferImplements(typeName, iface string, impPos token.Pos, reason string) []Diagnostic {
-	/*line implements.goal:147*/ return []Diagnostic{{Pos: impPos, Severity: Severity(Severity_Warning{}), Feature: "07-implements", Code: "unresolved-interface", Message: fmt.Sprintf("cannot verify `%s implements %s`: %s — interface-satisfaction deferred", typeName, iface, reason)}}
+	/*line implements.goal:147*/ return []Diagnostic{{Pos: impPos, Severity: Severity{Variant: Severity_Warning{}}, Feature: "07-implements", Code: "unresolved-interface", Message: fmt.Sprintf("cannot verify `%s implements %s`: %s — interface-satisfaction deferred", typeName, iface, reason)}}
 }
 
 //line implements.goal:159

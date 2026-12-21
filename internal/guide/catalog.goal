@@ -25,9 +25,12 @@ var diagnosticCatalog = []diagDoc{
 	{"invalid-number-literal", "00-lex", "error", "a numeric literal has a digit outside its radix (e.g. `0o889`, `0b77`) or no digits after its `0x`/`0o`/`0b` prefix."},
 	// 01-enums
 	{"unknown-variant", "01-enums", "error", "constructing an enum variant the enum doesn't declare (its closed set is enforced at construction, not only at `match`)."},
-	{"sum-type-pointer-receiver", "01-enums", "error", "a method's receiver is a pointer to a sum type (an `enum` or `sealed interface`), which lowers to a Go interface and cannot carry a pointer receiver; declare the method with a value receiver."},
+	{"nil-sum-type", "01-enums", "error", "`nil` is used as an enum value — keyed to an enum field, returned as an enum, or initializing an enum `var`; an enum always holds one of its variants, so name one."},
+	{"sum-type-encoding", "01-enums", "error", "a struct field tagged for encoding/json or YAML (or a value passed to their encode/decode calls) holds a sealed interface or a Result, which those codecs cannot decode — it lowers to a Go interface with no concrete type to decode into; an enum, which encodes by variant, can."},
+	{"enum-reserved-method", "01-enums", "error", "an enum declares a method named `Variant` (its box's field) or after one of the codecs goal generates for it (`MarshalText`, `UnmarshalJSON`, …); rename the method."},
+	{"sum-type-pointer-receiver", "01-enums", "error", "a method's receiver is a pointer to a sum type (an `enum` or `sealed interface`), which is matched by variant and never mutated in place; declare the method with a value receiver."},
 	// 02-match
-	{"non-exhaustive-match", "02-match", "error", "a `match` on an enum omits a variant and has no `_` rest-arm."},
+	{"non-exhaustive-match", "02-match", "error", "a `match` on an enum, a sealed interface, an `Option` or a `Result` omits a variant (or an implementor) and has no `_` rest-arm."},
 	{"unresolved-match-enum", "02-match", "warning", "the matched value's enum type can't be resolved lexically; deferred to the typed stage."},
 	{"unresolved-match-sealed", "02-match", "warning", "a type-pattern `match` names a concrete type no same-package sealed interface registers as an implementor; exhaustiveness deferred."},
 	// 03-result
@@ -54,11 +57,13 @@ var diagnosticCatalog = []diagDoc{
 	{"unresolved-question-error", "06-error-e", "warning", "a `?` site's error type can't be resolved lexically; deferred."},
 	// go-types (typed depth stage — go/types over the lowered Go)
 	{"go-type-error", "go-types", "error", "the lowered Go fails go/types type-checking (e.g. a type mismatch like `int + string`, or a call to an undefined function); the typed depth stage surfaces the go/types error at its `.goal` position so `ok` means the package actually compiles."},
+	{"depth-import", "go-types", "warning", "the typed depth stage could not load an imported goal package of the same module (it does not transpile, say), so every use of it in this package goes unchecked by the typed stage."},
 	// 07-implements
 	{"unimplemented-method", "07-implements", "error", "a `struct implements I` is missing a method required by interface `I`."},
 	{"method-signature-mismatch", "07-implements", "error", "a method exists but its signature doesn't satisfy the declared interface."},
 	{"unresolved-interface", "07-implements", "warning", "the named interface of an `implements` clause can't be resolved lexically; deferred."},
 	// 08-no-zero-value
+	{"nil-map-write", "08-no-zero-value", "error", "a write `x.m[k] = v` to an unexported map field that no code in the package ever sets (no non-nil literal value, assignment or `&x.m`), so the map is always nil and the write panics."},
 	{"unsafe-zero", "08-no-zero-value", "error", "a struct or variant literal (including an elided or generic one, caught at the typed stage) omits a field whose zero is unsafe (nil pointer/map/chan/func, method-bearing interface, or sum type); safe-zero omissions default silently."},
 	{"unresolved-literal-type", "08-no-zero-value", "warning", "a struct literal's type can't be resolved lexically; deferred to the typed stage."},
 	{"unsafe-default", "08-no-zero-value", "error", "a `...defaults` literal omits a field whose zero is unsafe (nil pointer/map/chan/func, method-bearing interface, or sum type)."},

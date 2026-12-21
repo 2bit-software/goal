@@ -25,7 +25,7 @@ import (
 // top-level commas separate the format arguments.
 func (p *parser) parseAssertStmt() *ast.AssertStmt {
 	kw := p.expect(token.ASSERT)
-	s := &ast.AssertStmt{Assert: kw.Pos}
+	s := &ast.AssertStmt{Cond: nil, Msg: nil, Assert: kw.Pos}
 	s.Cond = p.parseExpr()
 	if p.at(token.COMMA) {
 		comma := p.advance()

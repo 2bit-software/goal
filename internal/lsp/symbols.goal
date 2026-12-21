@@ -57,18 +57,7 @@ func symbolsFor(src string, d ast.Decl) []DocumentSymbol {
 		if decl.Recv != nil {
 			kind = symMethod // func (recv T) name(...)
 		}
-		// The ported internal/ast models FuncMod as a goal `enum`, which
-		// lowers to a sealed interface (ast.FuncMod_FuncFrom, ast.FuncMod_FuncDerive,
-		// ...), so the legacy `switch decl.Mod { case ast.FuncFrom: ... }` over iota
-		// constants becomes a type switch over the variants.
-		detail := ""
-		switch decl.Mod.(type) {
-		case ast.FuncMod_FuncFrom:
-			detail = "from func"
-		case ast.FuncMod_FuncDerive:
-			detail = "derive func"
-		}
-		return single(src, decl.Name, kind, detail, decl.Pos(), decl.End())
+		return single(src, decl.Name, kind, funcModDetail(decl.Mod), decl.Pos(), decl.End())
 	case *ast.GenDecl:
 		if decl.Tok != token.TYPE {
 			return nil // import/const/var declarations are not part of the outline
@@ -129,5 +118,16 @@ func rangeOf(srcText string, startOff, endOff int) Range {
 	return Range{
 		Start: Position{Line: s.Line - 1, Character: s.Col - 1},
 		End:   Position{Line: e.Line - 1, Character: e.Col - 1},
+	}
+}
+
+// funcModDetail is the outline detail for a function's modifier: "from func",
+// "derive func", or "" otherwise. The rest-arm keeps an unset modifier (an AST built
+// by hand, not by the parser) quiet, as the type switch it replaced did.
+func funcModDetail(m ast.FuncMod) string {
+	return match m {
+		ast.FuncMod.FuncFrom => "from func"
+		ast.FuncMod.FuncDerive => "derive func"
+		_ => ""
 	}
 }

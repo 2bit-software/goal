@@ -67,34 +67,20 @@ func main() {
 `
 
 // TestResultOptionMethodLowering asserts the lowered Go for an enum whose methods
-// return Option[T] and Result[T, error]: both signatures fold into the enum
-// interface, each method body lives in exactly one shared free function with the
-// native lowered return shape (Option -> *T, open-E Result -> (ok T, err error)),
-// each variant forwards to that free function, and — critically for US-002 — the
-// Result.Ok/Err constructors are lowered inside the enum-match return arms rather
-// than emitted verbatim.
+// return Option[T] and Result[T, error]: each is one ordinary method on the §8.1 box
+// with the native lowered return shape (Option -> *T, open-E Result -> (ok T, err
+// error)), and — critically for US-002 — the Result.Ok/Err constructors are lowered
+// inside the enum-match return arms rather than emitted verbatim.
 func TestResultOptionMethodLowering(t *testing.T) {
 	goSrc := mustTranspile(t, readFixture(t, resultOptionMethodFixture))
 
-	// The interface method set folds in both method signatures plus the marker.
-	iface := interfaceBlock(goSrc, "Grade")
-	if iface == "" {
-		t.Fatalf("no `type Grade interface` block in lowered source:\n%s", goSrc)
+	if got := strings.Count(goSrc, "func (g Grade) Points() *int"); got != 1 {
+		t.Errorf("expected exactly one `func (g Grade) Points() *int`, found %d:\n%s", got, goSrc)
 	}
-	for _, m := range []string{"Points() *int", "Validate() (", "isGrade()"} {
-		if !strings.Contains(iface, m) {
-			t.Errorf("enum interface is missing method %q; got:\n%s", m, iface)
-		}
-	}
-
-	// Exactly one shared free function per method, with the native lowered result.
-	if got := strings.Count(goSrc, "func Grade_Points(g Grade) *int"); got != 1 {
-		t.Errorf("expected exactly one `func Grade_Points(g Grade) *int`, found %d:\n%s", got, goSrc)
-	}
-	// The open-E Result free function lowers to a native (ok T, err error) pair;
-	// the error return name is a scope-aware gensym, so match the shape loosely.
-	if !strings.Contains(goSrc, "func Grade_Validate(g Grade) (ok int, err") {
-		t.Errorf("Grade_Validate must lower to native `(ok int, err ...error)` returns; got:\n%s", goSrc)
+	// The open-E Result method lowers to a native (ok T, err error) pair; the error
+	// return name is a scope-aware gensym, so match the shape loosely.
+	if !strings.Contains(goSrc, "func (g Grade) Validate() (ok int, err") {
+		t.Errorf("Validate must lower to native `(ok int, err ...error)` returns; got:\n%s", goSrc)
 	}
 
 	// US-002 core: no verbatim Result constructor survives in the emitted Go.
@@ -105,21 +91,6 @@ func TestResultOptionMethodLowering(t *testing.T) {
 	// lowers to `return nil`.
 	if !strings.Contains(goSrc, "return v1.Score, nil") {
 		t.Errorf("Result.Ok arm did not lower to `return v1.Score, nil`; got:\n%s", goSrc)
-	}
-
-	// One forwarding method per variant per method, delegating to the free function.
-	forwarders := map[string]string{
-		"func (g Grade_Pass) Points() *int": "return Grade_Points(g)",
-		"func (g Grade_Fail) Points() *int": "return Grade_Points(g)",
-		"Validate() (ok int, err":           "return Grade_Validate(g)",
-	}
-	for sig, body := range forwarders {
-		if !strings.Contains(goSrc, sig) {
-			t.Errorf("expected forwarding method signature %q in lowered source:\n%s", sig, goSrc)
-		}
-		if !strings.Contains(goSrc, body) {
-			t.Errorf("forwarding method body %q not found in lowered source:\n%s", body, goSrc)
-		}
 	}
 }
 

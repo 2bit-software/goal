@@ -1,0 +1,25 @@
+package dep
+
+// A goal-authored dependency with no generated Go beside it: its exported structs
+// carry feature 08's zero-value promise to every package that builds them.
+
+enum Kind {
+    A
+    B
+}
+
+type Reader interface {
+    Read() string
+}
+
+type Cfg struct {
+    N int
+}
+
+type Def struct {
+    Name      string
+    Resources map[string]string
+    hidden    map[string]int
+}
+
+type Index map[string]int

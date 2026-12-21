@@ -920,33 +920,129 @@ func TestCheckDirectoryHardFailsOnTranspileError(t *testing.T) {
 }
 
 func TestParseFlags(t *testing.T) {
-	emit, jsonOut, prune, emitDir, root, err := parseFlags([]string{"--emit=out", "./pkg/..."})
+	f, err := parseFlags([]string{"--emit=out", "./pkg/..."})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !emit || jsonOut || prune || emitDir != "out" || root != "./pkg" {
-		t.Errorf("parseFlags = (%v, %v, %v, %q, %q), want (true, false, false, out, ./pkg)", emit, jsonOut, prune, emitDir, root)
+	if want := (cliFlags{emit: true, emitDir: "out", root: "./pkg"}); f != want {
+		t.Errorf("parseFlags = %+v, want %+v", f, want)
 	}
-	_, jsonOut, _, _, root, err = parseFlags([]string{"--json", "./pkg"})
+	f, err = parseFlags([]string{"--json", "./pkg"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !jsonOut || root != "./pkg" {
-		t.Errorf("parseFlags --json = (json=%v, root=%q), want (true, ./pkg)", jsonOut, root)
+	if want := (cliFlags{jsonOut: true, root: "./pkg"}); f != want {
+		t.Errorf("parseFlags --json = %+v, want %+v", f, want)
 	}
-	emit, _, prune, _, root, err = parseFlags([]string{"--emit", "--prune", "./pkg"})
+	f, err = parseFlags([]string{"--emit", "--prune", "./pkg"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !emit || !prune || root != "./pkg" {
-		t.Errorf("parseFlags --emit --prune = (emit=%v, prune=%v, root=%q), want (true, true, ./pkg)", emit, prune, root)
+	if want := (cliFlags{emit: true, prune: true, root: "./pkg"}); f != want {
+		t.Errorf("parseFlags --emit --prune = %+v, want %+v", f, want)
+	}
+	f, err = parseFlags([]string{"--strict"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (cliFlags{strict: true, root: "."}); f != want {
+		t.Errorf("parseFlags --strict = %+v, want %+v", f, want)
 	}
 }
 
 func TestParseFlagsUnknownFlag(t *testing.T) {
 	// The legacy --engine flag was removed in US-043; it is now an unknown flag.
-	if _, _, _, _, _, err := parseFlags([]string{"--engine=splice"}); err == nil {
+	if _, err := parseFlags([]string{"--engine=splice"}); err == nil {
 		t.Error("--engine should be rejected as an unknown flag")
+	}
+}
+
+// warnOnlyGoal reports exactly one Warning and no Error: an exported Option field that
+// is never read in its own package (gap 4 of docs/checker-hardening.md, probe A.5).
+const warnOnlyGoal = `package warnp
+
+type Box struct {
+    Val Option[int]
+}
+
+func Make() Box {
+    return Box{Val: Option.None}
+}
+`
+
+// TestCheckStrictFailsOnWarnings pins `goal check --strict`: a Warning alone fails the
+// run (exit 1) in text and --json modes, while plain `goal check` still prints ok.
+func TestCheckStrictFailsOnWarnings(t *testing.T) {
+	dir := goalModule(t, map[string]string{"warnp/warnp.goal": warnOnlyGoal})
+
+	var out, errOut bytes.Buffer
+	if err := run([]string{"check", dir}, &out, &errOut); err != nil {
+		t.Fatalf("plain check failed on a warning: %v\n%s", err, errOut.String())
+	}
+	if strings.TrimSpace(out.String()) != "ok" || !strings.Contains(errOut.String(), "[unresolved-dropped-field]") {
+		t.Errorf("plain check: stdout %q, stderr %q; want ok plus the warning", out.String(), errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	err := run([]string{"check", "--strict", dir}, &out, &errOut)
+	if exitCode(err) != 1 {
+		t.Fatalf("check --strict exit = %d (%v), want 1", exitCode(err), err)
+	}
+	if want := "0 checker error(s), 1 warning(s) (--strict)"; err.Error() != want {
+		t.Errorf("check --strict error = %q, want %q", err.Error(), want)
+	}
+	if strings.Contains(out.String(), "ok") {
+		t.Errorf("check --strict printed ok despite a warning: %q", out.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	err = run([]string{"check", "--strict", "--json", dir}, &out, &errOut)
+	if exitCode(err) != 1 {
+		t.Fatalf("check --strict --json exit = %d (%v), want 1", exitCode(err), err)
+	}
+	if !strings.Contains(out.String(), `"code": "unresolved-dropped-field"`) {
+		t.Errorf("check --strict --json did not print the warning: %s", out.String())
+	}
+}
+
+// TestCheckStrictCleanIsOK pins that --strict changes nothing for a clean module.
+func TestCheckStrictCleanIsOK(t *testing.T) {
+	dir := goalModule(t, map[string]string{"main.goal": mainGoal})
+	var out, errOut bytes.Buffer
+	if err := run([]string{"check", "--strict", dir}, &out, &errOut); err != nil {
+		t.Fatalf("check --strict on a clean module: %v\n%s", err, errOut.String())
+	}
+	if strings.TrimSpace(out.String()) != "ok" {
+		t.Errorf("check --strict on a clean module printed %q, want ok", out.String())
+	}
+}
+
+// TestCheckStrictSingleFileDepthUnavailable pins that --strict turns a single-file
+// target's soft "depth stage unavailable" note into a [depth-unavailable] Error.
+func TestCheckStrictSingleFileDepthUnavailable(t *testing.T) {
+	// a.goal matches an enum declared in b.goal, so a.goal alone does not transpile.
+	dir := goalModule(t, map[string]string{
+		"p/a.goal": "package p\n\nfunc Name(k Kind) string {\n    return match k {\n        Kind.A => \"a\"\n        Kind.B => \"b\"\n    }\n}\n",
+		"p/b.goal": "package p\n\nenum Kind {\n    A\n    B\n}\n",
+	})
+	file := filepath.Join(dir, "p", "a.goal")
+	var out, errOut bytes.Buffer
+	err := run([]string{"check", file}, &out, &errOut)
+	if err != nil {
+		t.Fatalf("plain single-file check failed: %v\n%s", err, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "depth stage unavailable") || strings.Contains(errOut.String(), "[depth-unavailable]") {
+		t.Fatalf("plain single-file check: want only the soft depth note, got:\n%s", errOut.String())
+	}
+	errOut.Reset()
+	err = run([]string{"check", "--strict", file}, &out, &errOut)
+	if !strings.Contains(errOut.String(), "error: [depth-unavailable]") {
+		t.Errorf("check --strict did not promote the depth note to [depth-unavailable]:\n%s", errOut.String())
+	}
+	if exitCode(err) != 1 {
+		t.Errorf("check --strict with [depth-unavailable] exit = %d, want 1", exitCode(err))
 	}
 }
 
@@ -1040,7 +1136,7 @@ func main() {
 // flags included — is collected verbatim as a program argument rather than
 // interpreted by goal.
 func TestParseRunFlagsCollectsProgramArgs(t *testing.T) {
-	engine, _, _, root, progArgs, err := parseRunFlags([]string{"--engine=ast", "./cmd/hob", "connect", "--dev"})
+	engine, _, _, _, root, progArgs, err := parseRunFlags([]string{"--engine=ast", "./cmd/hob", "connect", "--dev"})
 	if err != nil {
 		t.Fatalf("parseRunFlags returned error: %v", err)
 	}
@@ -1189,6 +1285,7 @@ func f() []Inner {
 		{"unknown-subcommand", []string{"bogus-subcommand"}, 2},
 		{"unknown-flag", []string{"check", "--nope"}, 2},
 		{"user-code-diagnostic", []string{"check", badUserCode}, 1},
+		{"build-non-exhaustive", []string{"build", goalModule(t, map[string]string{"m/m.goal": gateNonExhaustiveGoal})}, 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1197,6 +1294,234 @@ func f() []Inner {
 				t.Errorf("exitCode(run(%v)) = %d, want %d\nstderr: %s", tc.args, got, tc.want, errOut.String())
 			}
 		})
+	}
+}
+
+// gateNonExhaustiveGoal is a package whose enum match omits a variant: `goal check` rejects
+// it, and since the build gate (docs/checker-hardening.md gap 3) so do build, run and test.
+const gateNonExhaustiveGoal = `package m
+
+enum Kind {
+    A
+    B
+    C
+}
+
+func Name(k Kind) string {
+    return match k {
+        Kind.A => "a"
+        Kind.B => "b"
+    }
+}
+`
+
+// TestBuildGateRefusesNonExhaustiveMatch pins gap 3: build, run and test refuse a
+// non-exhaustive match with the located checker error (exit 1), write nothing, and
+// --nocheck lowers it anyway.
+func TestBuildGateRefusesNonExhaustiveMatch(t *testing.T) {
+	sealed := `package m
+
+type Circle struct implements Shape {
+    R float64
+}
+
+type Square struct implements Shape {
+    Side float64
+}
+
+sealed interface Shape {}
+
+func Area(s Shape) float64 {
+    return match s {
+        *Circle(c) => c.R
+    }
+}
+`
+	option := `package m
+
+func Get(o Option[int]) int {
+    n := 0
+    match o {
+        Option.Some(v) => { n = v }
+    }
+    return n
+}
+`
+	cases := []struct {
+		name, src, want string
+		args          []string
+	}{
+		{"build-enum", gateNonExhaustiveGoal, "m.goal:10:12: error: [non-exhaustive-match]", []string{"build"}},
+		{"build-emit-enum", gateNonExhaustiveGoal, "m.goal:10:12: error: [non-exhaustive-match]", []string{"build", "--emit"}},
+		{"test-enum", gateNonExhaustiveGoal, "m.goal:10:12: error: [non-exhaustive-match]", []string{"test"}},
+		{"build-sealed", sealed, "missing implementor `*Square`", []string{"build"}},
+		{"build-option", option, "m.goal:5:5: error: [non-exhaustive-match] non-exhaustive `match` on `Option`: missing variant `Option.None`", []string{"build"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := goalModule(t, map[string]string{"m/m.goal": tc.src})
+			var out, errOut bytes.Buffer
+			err := run(append(tc.args, dir), &out, &errOut)
+			if exitCode(err) != 1 {
+				t.Fatalf("exit = %d (%v), want 1\nstderr: %s", exitCode(err), err, errOut.String())
+			}
+			if !strings.Contains(errOut.String(), tc.want) {
+				t.Errorf("stderr does not contain %q:\n%s", tc.want, errOut.String())
+			}
+			if _, statErr := os.Stat(filepath.Join(dir, "m", "m.go")); statErr == nil {
+				t.Errorf("a refused build wrote m/m.go")
+			}
+		})
+	}
+
+	dir := goalModule(t, map[string]string{"m/m.goal": option})
+	var out, errOut bytes.Buffer
+	if err := run([]string{"build", "--nocheck", dir}, &out, &errOut); err != nil {
+		t.Errorf("build --nocheck refused a non-exhaustive Option match: %v\n%s", err, errOut.String())
+	}
+}
+
+// TestBuildGateRefusesEveryCheckerError pins step 2 of the gate: any AST-stage Error
+// stops the build (here an [unsafe-zero]), --nocheck still builds it, and a
+// warning-only package builds unless --strict.
+func TestBuildGateRefusesEveryCheckerError(t *testing.T) {
+	const unsafeZero = `package m
+
+type Box struct {
+    m map[string]int
+}
+
+func Make() Box {
+    return Box{}
+}
+`
+	dir := goalModule(t, map[string]string{"m/m.goal": unsafeZero})
+	var out, errOut bytes.Buffer
+	err := run([]string{"build", dir}, &out, &errOut)
+	if exitCode(err) != 1 || !strings.Contains(errOut.String(), "m.goal:8:12: error: [unsafe-zero]") {
+		t.Errorf("build of an [unsafe-zero]: exit %d (%v), want 1 with the located error\n%s", exitCode(err), err, errOut.String())
+	}
+	errOut.Reset()
+	if err := run([]string{"build", "--nocheck", dir}, &out, &errOut); err != nil {
+		t.Errorf("build --nocheck refused an [unsafe-zero]: %v\n%s", err, errOut.String())
+	}
+
+	// An always-true assert is an AST-stage warning; the build gate sees it.
+	const deadAssert = "package a\n\nfunc F() int {\n    assert true\n    return 1\n}\n"
+	dir = goalModule(t, map[string]string{"a/a.goal": deadAssert})
+	errOut.Reset()
+	if err := run([]string{"build", dir}, &out, &errOut); err != nil {
+		t.Errorf("build of a warning-only package failed: %v\n%s", err, errOut.String())
+	}
+	errOut.Reset()
+	err = run([]string{"build", "--strict", dir}, &out, &errOut)
+	if exitCode(err) != 1 || !strings.Contains(errOut.String(), "warning: [assert-always-true]") {
+		t.Errorf("build --strict of a warning-only package: exit %d (%v), want 1 with the warning\n%s", exitCode(err), err, errOut.String())
+	}
+}
+
+// TestRunRefusesNonExhaustiveMatch pins that `goal run` is gated like build.
+func TestRunRefusesNonExhaustiveMatch(t *testing.T) {
+	dir := goalModule(t, map[string]string{
+		"m/m.goal":       gateNonExhaustiveGoal,
+		"cmd/app/main.goal": "package main\n\nimport (\n    \"fmt\"\n\n    \"demo/m\"\n)\n\nfunc main() {\n    fmt.Println(m.Name(m.Kind.C))\n}\n",
+	})
+	var out, errOut bytes.Buffer
+	err := run([]string{"run", filepath.Join(dir, "cmd", "app")}, &out, &errOut)
+	if exitCode(err) != 1 || !strings.Contains(errOut.String(), "[non-exhaustive-match]") {
+		t.Errorf("run of a non-exhaustive match: exit %d (%v), want 1 with the located error\nstderr: %s", exitCode(err), err, errOut.String())
+	}
+}
+
+// TestOptionResultRestArmRuns pins that a `_` rest-arm closes an Option or Result
+// match — it builds and takes the `_` branch for the variant the match does not name.
+func TestOptionResultRestArmRuns(t *testing.T) {
+	const src = `package main
+
+import (
+    "errors"
+    "fmt"
+)
+
+func parse(s string) Result[int, error] {
+    if s == "" {
+        return Result.Err(errors.New("empty"))
+    }
+    return Result.Ok(1)
+}
+
+func opt(o Option[int]) int {
+    n := 0
+    match o {
+        Option.Some(v) => { n = v }
+        _ => { n = -1 }
+    }
+    return n
+}
+
+func res(s string) int {
+    n := 0
+    match parse(s) {
+        Result.Ok(v) => { n = v }
+        _ => { n = -2 }
+    }
+    return n
+}
+
+func main() {
+    fmt.Println(opt(Option.Some(4)), opt(Option.None), res("x"), res(""))
+}
+`
+	dir := goalModule(t, map[string]string{"main.goal": src})
+	var out, errOut bytes.Buffer
+	if err := run([]string{"run", dir}, &out, &errOut); err != nil {
+		t.Fatalf("run: %v\nstderr: %s", err, errOut.String())
+	}
+	if got := strings.TrimSpace(out.String()); got != "4 -1 1 -2" {
+		t.Errorf("output = %q, want %q", got, "4 -1 1 -2")
+	}
+}
+
+// TestZeroEnumPanicNamesTheMatch pins the truthful default arm: an exhaustive match
+// reached by a zero enum panics with a message that says so, at the match's own line.
+func TestZeroEnumPanicNamesTheMatch(t *testing.T) {
+	const src = `package main
+
+import "fmt"
+
+enum Kind {
+    A
+    B
+}
+
+type Job struct {
+    Name string
+    K    Kind
+}
+
+func label(k Kind) string {
+    return match k {
+        Kind.A => "a"
+        Kind.B => "b"
+    }
+}
+
+func main() {
+    var j Job
+    fmt.Println(label(j.K))
+}
+`
+	dir := goalModule(t, map[string]string{"main.goal": src})
+	var out, errOut bytes.Buffer
+	if err := run([]string{"run", "--nocheck", dir}, &out, &errOut); err == nil {
+		t.Fatal("run of a zero-enum match succeeded; want a panic")
+	}
+	want := "goal: a Kind with no variant (a zero value) reached the match at main.goal:16"
+	if !strings.Contains(errOut.String(), want) {
+		t.Errorf("panic does not say %q:\n%s", want, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "main.label(...)\n\tmain.goal:16") {
+		t.Errorf("the panic's main.label frame is not at the match line, main.goal:16:\n%s", errOut.String())
 	}
 }
 
@@ -1707,8 +2032,9 @@ func TestRunValueMatchInfersCallArm(t *testing.T) {
 	if err := run([]string{"run", dir}, &out, &errOut); err != nil {
 		t.Fatalf("run failed: %v\nstderr: %s", err, errOut.String())
 	}
-	// Some(["a"]) => fromList(["a"]) => J.JStr{s:"x"} prints {x}; None => J.JNull prints {}.
-	if got := strings.TrimSpace(out.String()); got != "{x}\n{}" {
-		t.Errorf("program output = %q, want %q\nstderr: %s", got, "{x}\n{}", errOut.String())
+	// Some(["a"]) => fromList(["a"]) => J.JStr{s:"x"} prints {{x}}; None => J.JNull
+	// prints {{}}. %v prints the §8.1 box around the variant struct.
+	if got := strings.TrimSpace(out.String()); got != "{{x}}\n{{}}" {
+		t.Errorf("program output = %q, want %q\nstderr: %s", got, "{{x}}\n{{}}", errOut.String())
 	}
 }

@@ -26,9 +26,7 @@ func AddLineDirectives(goalSrc, genGo, goalFile, genFile string) (string, error)
 		/*line sourcemap.goal:39*/ return genGo, nil
 	}
 	/*line sourcemap.goal:42*/ var b strings.Builder
-
-	/*line sourcemap.goal:43*/
-	prev := 0
+	/*line sourcemap.goal:43*/ prev := 0
 	/*line sourcemap.goal:44*/ written := 0
 	/*line sourcemap.goal:45*/ for _, s := range sites {
 		/*line sourcemap.goal:46*/ b.WriteString(genGo[prev:s.off])

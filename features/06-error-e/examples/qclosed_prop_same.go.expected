@@ -1,5 +1,10 @@
 package parse
 
+import (
+	"encoding/json"
+	"fmt"
+)
+
 type Result[T, E any] interface{ isResult() }
 type Ok[T, E any] struct{ Value T }
 type Err[T, E any] struct{ Value E }
@@ -7,11 +12,11 @@ type Err[T, E any] struct{ Value E }
 func (Ok[T, E]) isResult()  {}
 func (Err[T, E]) isResult() {}
 
-type ParseError interface{ isParseError() }
+type ParseError struct{ Variant interface{ isParseError() } }
 
 type ParseError_Empty struct{}
 type ParseError_BadKey struct {
-	Key string
+	Key string `json:"key" yaml:"key"`
 }
 
 func (ParseError_Empty) isParseError()  {}
@@ -23,7 +28,7 @@ type Config struct {
 
 func parse(s string) Result[Config, ParseError] {
 	if s == "" {
-		return Err[Config, ParseError]{Value: ParseError(ParseError_Empty{})}
+		return Err[Config, ParseError]{Value: ParseError{Variant: ParseError_Empty{}}}
 	}
 	return Ok[Config, ParseError]{Value: Config{Raw: s}}
 }
@@ -36,7 +41,98 @@ func loadFirst(a string) Result[Config, ParseError] {
 	case Err[Config, ParseError]:
 		return Err[Config, ParseError]{Value: r.Value}
 	default:
-		panic("unreachable: non-exhaustive Result[Config, ParseError] (compiler invariant violated)")
+		panic("goal: a nil Result[Config, ParseError] reached the `?` at line 20")
 	}
 	return Ok[Config, ParseError]{Value: cfg}
+}
+
+func (x ParseError) goalWire() (any, error) {
+	switch v := x.Variant.(type) {
+	case ParseError_Empty:
+		return "Empty", nil
+	case ParseError_BadKey:
+		return map[string]ParseError_BadKey{"BadKey": v}, nil
+	}
+	return nil, fmt.Errorf("ParseError: no variant (zero value)")
+}
+
+func (x ParseError) MarshalJSON() ([]byte, error) {
+	w, err := x.goalWire()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(w)
+}
+
+func (x *ParseError) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	var name string
+	if json.Unmarshal(b, &name) == nil {
+		switch name {
+		case "Empty":
+			x.Variant = ParseError_Empty{}
+			return nil
+		}
+		return fmt.Errorf("ParseError: unknown unit variant %q", name)
+	}
+	var tagged map[string]json.RawMessage
+	if err := json.Unmarshal(b, &tagged); err != nil {
+		return fmt.Errorf("ParseError: want a variant name or a one-key object: %w", err)
+	}
+	if len(tagged) != 1 {
+		return fmt.Errorf("ParseError: want a one-key object, got %d keys", len(tagged))
+	}
+	for name, raw := range tagged {
+		switch name {
+		case "BadKey":
+			var v ParseError_BadKey
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return fmt.Errorf("ParseError.BadKey: %w", err)
+			}
+			x.Variant = v
+			return nil
+		}
+		return fmt.Errorf("ParseError: unknown variant %q", name)
+	}
+	return nil
+}
+
+func (x ParseError) MarshalYAML() (any, error) {
+	return x.goalWire()
+}
+
+func (x *ParseError) UnmarshalYAML(unmarshal func(any) error) error {
+	var name string
+	if unmarshal(&name) == nil {
+		switch name {
+		case "Empty":
+			x.Variant = ParseError_Empty{}
+			return nil
+		}
+		return fmt.Errorf("ParseError: unknown unit variant %q", name)
+	}
+	var keys map[string]any
+	if err := unmarshal(&keys); err != nil {
+		return fmt.Errorf("ParseError: want a variant name or a one-key mapping: %w", err)
+	}
+	if len(keys) != 1 {
+		return fmt.Errorf("ParseError: want a one-key mapping, got %d keys", len(keys))
+	}
+	for name := range keys {
+		switch name {
+		case "BadKey":
+			var t struct {
+				V ParseError_BadKey `yaml:"BadKey"`
+			}
+			if err := unmarshal(&t); err != nil {
+				return fmt.Errorf("ParseError.BadKey: %w", err)
+			}
+			x.Variant = t.V
+			return nil
+		}
+		return fmt.Errorf("ParseError: unknown variant %q", name)
+	}
+	return nil
 }

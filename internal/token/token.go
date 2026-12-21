@@ -124,9 +124,7 @@ func itoa(n int) string {
 		/*line token.goal:248*/ n = -n
 	}
 	/*line token.goal:250*/ var buf [20]byte
-
-	/*line token.goal:251*/
-	i := len(buf)
+	/*line token.goal:251*/ i := len(buf)
 	/*line token.goal:252*/ for n > 0 {
 		/*line token.goal:253*/ i--
 		/*line token.goal:254*/ buf[i] = byte('0' + n%10)

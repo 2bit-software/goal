@@ -109,8 +109,9 @@ func main() {
 	fmt.Println(swap(Value.Int(n: 3)))
 }
 `
-	if got := strings.TrimSpace(runGoMain(t, mustTranspile(t, src))); got != "{3}" {
-		t.Errorf("swap = %q, want %q", got, "{3}")
+	// %v prints the §8.1 box around the Int variant's payload.
+	if got := strings.TrimSpace(runGoMain(t, mustTranspile(t, src))); got != "{{3}}" {
+		t.Errorf("swap = %q, want %q", got, "{{3}}")
 	}
 }
 

@@ -12,7 +12,7 @@ import (
 )
 
 //line check.goal:25
-type Severity interface{ isSeverity() }
+type Severity struct{ Variant interface{ isSeverity() } }
 
 //line check.go:15
 type Severity_Error struct{}
@@ -24,9 +24,9 @@ func (Severity_Error) isSeverity()   {}
 //line check.go:22
 func (Severity_Warning) isSeverity() {}
 
-//line check.goal:37
+//line check.goal:33
 func SeverityLabel(s Severity) string {
-	/*line check.goal:38*/ switch s.(type) {
+	/*line check.goal:34*/ switch s.Variant.(type) {
 	case Severity_Warning:
 		return "warning"
 	default:
@@ -34,7 +34,22 @@ func SeverityLabel(s Severity) string {
 	}
 }
 
-//line check.goal:49
+//line check.goal:42
+func ErrorSeverity() Severity {
+	/*line check.goal:43*/ return Severity{Variant: Severity_Error{}}
+}
+
+//line check.goal:48
+func IsError(s Severity) bool {
+	/*line check.goal:49*/ switch s.Variant.(type) {
+	case Severity_Error:
+		return true
+	default:
+		return false
+	}
+}
+
+//line check.goal:60
 type Diagnostic struct {
 	Pos      token.Pos
 	Severity Severity
@@ -44,72 +59,72 @@ type Diagnostic struct {
 	Fix      *SuggestedFix
 }
 
-//line check.goal:63
+//line check.goal:74
 type SuggestedFix struct {
 	Pos     token.Pos
 	NewText string
 }
 
-//line check.goal:73
+//line check.goal:84
 func Check(file *ast.File, info *Info) []Diagnostic {
-	/*line check.goal:74*/ var diags []Diagnostic
-
-	/*line check.goal:75*/
-	diags = append(diags, CheckEnumConstruction(file, info)...)
-	/*line check.goal:76*/ diags = append(diags, CheckEnumReceiver(file, info)...)
-	/*line check.goal:77*/ diags = append(diags, CheckExhaustive(file, info)...)
-	/*line check.goal:78*/ diags = append(diags, CheckFields(file, info)...)
-	/*line check.goal:79*/ diags = append(diags, CheckUnsafeDefaults(file, info)...)
-	/*line check.goal:80*/ diags = append(diags, CheckMustUse(file, info)...)
-	/*line check.goal:81*/ diags = append(diags, CheckImplements(file, info)...)
-	/*line check.goal:82*/ diags = append(diags, CheckQuestion(file, info)...)
-	/*line check.goal:83*/ diags = append(diags, CheckQuestionOutsideResult(file, info)...)
-	/*line check.goal:84*/ diags = append(diags, CheckQuestionAssignForm(file, info)...)
-	/*line check.goal:85*/ diags = append(diags, CheckMultiFailureResult(file, info)...)
-	/*line check.goal:86*/ diags = append(diags, CheckClosed(file, info)...)
-	/*line check.goal:87*/ diags = append(diags, CheckAssert(file, info)...)
-	/*line check.goal:88*/ diags = append(diags, CheckConvert(file, info)...)
-	/*line check.goal:89*/ return diags
+	/*line check.goal:85*/ var diags []Diagnostic
+	/*line check.goal:86*/ diags = append(diags, CheckEnumConstruction(file, info)...)
+	/*line check.goal:87*/ diags = append(diags, CheckEnumReceiver(file, info)...)
+	/*line check.goal:88*/ diags = append(diags, CheckEnumReservedMethod(file, info)...)
+	/*line check.goal:89*/ diags = append(diags, CheckExhaustive(file, info)...)
+	/*line check.goal:90*/ diags = append(diags, CheckFields(file, info)...)
+	/*line check.goal:91*/ diags = append(diags, CheckUnsafeDefaults(file, info)...)
+	/*line check.goal:92*/ diags = append(diags, CheckMustUse(file, info)...)
+	/*line check.goal:93*/ diags = append(diags, CheckImplements(file, info)...)
+	/*line check.goal:94*/ diags = append(diags, CheckQuestion(file, info)...)
+	/*line check.goal:95*/ diags = append(diags, CheckQuestionOutsideResult(file, info)...)
+	/*line check.goal:96*/ diags = append(diags, CheckQuestionAssignForm(file, info)...)
+	/*line check.goal:97*/ diags = append(diags, CheckMultiFailureResult(file, info)...)
+	/*line check.goal:98*/ diags = append(diags, CheckClosed(file, info)...)
+	/*line check.goal:99*/ diags = append(diags, CheckAssert(file, info)...)
+	/*line check.goal:100*/ diags = append(diags, CheckConvert(file, info)...)
+	/*line check.goal:101*/ diags = append(diags, CheckSumTypeEncoding(file, info)...)
+	/*line check.goal:102*/ diags = append(diags, CheckNilEnum(file, info)...)
+	/*line check.goal:103*/ diags = append(diags, CheckZeroEnumRead(file, info)...)
+	/*line check.goal:104*/ return diags
 }
 
-//line check.goal:108
+//line check.goal:123
 func CheckExhaustive(file *ast.File, info *Info) []Diagnostic {
-	/*line check.goal:109*/ var diags []Diagnostic
-
-	/*line check.goal:110*/
-	for _, m := range collectMatches(file) {
-		/*line check.goal:111*/ diags = append(diags, checkOneMatch(m, info)...)
+	/*line check.goal:124*/ var diags []Diagnostic
+	/*line check.goal:125*/ for _, m := range collectMatches(file) {
+		/*line check.goal:126*/ diags = append(diags, checkOneMatch(m, info)...)
 	}
-	/*line check.goal:113*/ return diags
+	/*line check.goal:128*/ return diags
 }
 
-//line check.goal:120
+//line check.goal:135
 func checkOneMatch(m *ast.MatchExpr, info *Info) []Diagnostic {
-	/*line check.goal:121*/ for _, arm := range m.Arms {
-		/*line check.goal:122*/ if _, ok := arm.Pattern.(*ast.TypePattern); ok {
-			/*line check.goal:123*/ return checkOneSealedMatch(m, info)
+	/*line check.goal:136*/ for _, arm := range m.Arms {
+		/*line check.goal:137*/ if _, ok := arm.Pattern.(*ast.TypePattern); ok {
+			/*line check.goal:138*/ return checkOneSealedMatch(m, info)
 		}
 	}
-	/*line check.goal:127*/ enumName := ""
-	/*line check.goal:128*/ covered := map[string]bool{}
-	/*line check.goal:129*/ hasRest := false
-	/*line check.goal:130*/ for _, arm := range m.Arms {
-		/*line check.goal:131*/ switch v1 := arm.Pattern.(type) {
+	/*line check.goal:142*/ enumName := ""
+	/*line check.goal:143*/ covered := map[string]bool{}
+	/*line check.goal:144*/ hasRest := false
+	/*line check.goal:145*/ for _, arm := range m.Arms {
+		/*line check.goal:146*/ switch v1 := arm.Pattern.(type) {
 		case *ast.RestPattern:
 			{
-				/*line check.goal:133*/ hasRest = true
+				/*line check.goal:148*/ hasRest = true
 			}
 		case *ast.VariantPattern:
 			{
-				/*line check.goal:136*/ qual := patternEnumName(v1)
-				/*line check.goal:137*/ if qual == "" || v1.Variant == nil {
-					/*line check.goal:138*/ continue
+				/*line check.goal:151*/ qual := patternEnumName(v1)
+				/*line check.goal:152*/ if qual == "" || v1.Variant == nil {
+					/*line check.goal:153*/ continue
 				}
-				/*line check.goal:140*/ if enumName == "" {
-					/*line check.goal:141*/ enumName = qual
+				/*line check.goal:155*/ if enumName == "" {
+					/*line check.goal:156*/ enumName = qual
 				}
-				/*line check.goal:143*/ if qual == enumName {
-					/*line check.goal:144*/ covered[v1.Variant.Name] = true
+				/*line check.goal:158*/ if qual == enumName {
+					/*line check.goal:159*/ covered[v1.Variant.Name] = true
 				}
 			}
 		default:
@@ -117,227 +132,256 @@ func checkOneMatch(m *ast.MatchExpr, info *Info) []Diagnostic {
 			}
 		}
 	}
-	/*line check.goal:152*/ if enumName == "" {
-		/*line check.goal:153*/ return nil
+	/*line check.goal:167*/ if enumName == "" {
+		/*line check.goal:168*/ return nil
 	}
-	/*line check.goal:159*/ if enumName == "Result" || enumName == "Option" {
-		/*line check.goal:160*/ return nil
+	/*line check.goal:173*/ if builtin := builtinSum(enumName); builtin != nil {
+		/*line check.goal:174*/ return builtinSumExhaustive(builtin, covered, hasRest, m)
 	}
-	/*line check.goal:163*/ enumDecl := info.Enums[enumName]
-	/*line check.goal:164*/ if enumDecl == nil {
-		/*line check.goal:168*/ return []Diagnostic{{Pos: m.Match, Severity: Severity(Severity_Warning{}), Feature: "02-match", Code: "unresolved-match-enum", Message: fmt.Sprintf("cannot verify exhaustiveness of `match` on `%s`: enum `%s` is not declared in this file — exhaustiveness deferred", enumName, enumName)}}
+	/*line check.goal:177*/ enumDecl := info.Enums[enumName]
+	/*line check.goal:178*/ if enumDecl == nil {
+		/*line check.goal:182*/ return []Diagnostic{{Pos: m.Match, Severity: Severity{Variant: Severity_Warning{}}, Feature: "02-match", Code: "unresolved-match-enum", Message: fmt.Sprintf("cannot verify exhaustiveness of `match` on `%s`: enum `%s` is not declared in this file — exhaustiveness deferred", enumName, enumName)}}
 	}
-	/*line check.goal:179*/ if hasRest {
-		/*line check.goal:180*/ return nil
+	/*line check.goal:193*/ if hasRest {
+		/*line check.goal:194*/ return nil
 	}
-	/*line check.goal:183*/ missing := missingVariants(enumDecl, covered)
-	/*line check.goal:184*/ if len(missing) == 0 {
-		/*line check.goal:185*/ return nil
+	/*line check.goal:197*/ missing := missingVariants(enumDecl, covered)
+	/*line check.goal:198*/ if len(missing) == 0 {
+		/*line check.goal:199*/ return nil
 	}
-	/*line check.goal:187*/ return []Diagnostic{{Pos: m.Match, Severity: Severity(Severity_Error{}), Feature: "02-match", Code: "non-exhaustive-match", Message: fmt.Sprintf("non-exhaustive `match` on enum `%s`: missing variant%s %s — handle %s, or add a `_` rest-arm to dismiss the rest", enumDecl.Name, plural(len(missing)), quoteVariants(enumDecl.Name, missing), pronoun(len(missing))), Fix: exhaustiveFix(enumDecl.Name, missing, m)}}
+	/*line check.goal:201*/ return []Diagnostic{{Pos: m.Match, Severity: Severity{Variant: Severity_Error{}}, Feature: "02-match", Code: "non-exhaustive-match", Message: fmt.Sprintf("non-exhaustive `match` on enum `%s`: missing variant%s %s — handle %s, or add a `_` rest-arm to dismiss the rest", enumDecl.Name, plural(len(missing)), quoteVariants(enumDecl.Name, missing), pronoun(len(missing))), Fix: exhaustiveFix(enumDecl.Name, missing, m)}}
 }
 
-//line check.goal:204
+//line check.goal:214
+func builtinSum(name string) *Enum {
+	/*line check.goal:215*/ var variants []string
+	/*line check.goal:216*/ switch name {
+	case "Option":
+		variants = []string{"Some", "None"}
+	case "Result":
+		variants = []string{"Ok", "Err"}
+	default:
+		return nil
+	}
+	/*line check.goal:224*/ en := &Enum{Name: name, VSet: map[string]bool{}, FieldSet: map[string]map[string]bool{}}
+	/*line check.goal:225*/ for _, v := range variants {
+		/*line check.goal:226*/ en.Variants = append(en.Variants, Variant{Name: v})
+		/*line check.goal:227*/ en.VSet[v] = true
+	}
+	/*line check.goal:229*/ return en
+}
+
+//line check.goal:235
+func builtinSumExhaustive(builtin *Enum, covered map[string]bool, hasRest bool, m *ast.MatchExpr) []Diagnostic {
+	/*line check.goal:236*/ if hasRest {
+		/*line check.goal:237*/ return nil
+	}
+	/*line check.goal:239*/ missing := missingVariants(builtin, covered)
+	/*line check.goal:240*/ if len(missing) == 0 {
+		/*line check.goal:241*/ return nil
+	}
+	/*line check.goal:243*/ diag := Diagnostic{Pos: m.Match, Severity: Severity{Variant: Severity_Error{}}, Feature: "02-match", Code: "non-exhaustive-match", Message: fmt.Sprintf("non-exhaustive `match` on `%s`: missing variant%s %s — handle %s, or add a `_` rest-arm to dismiss the rest", builtin.Name, plural(len(missing)), quoteVariants(builtin.Name, missing), pronoun(len(missing))), Fix: nil}
+	/*line check.goal:252*/ if len(missing) == 1 && missing[0] == "None" {
+		/*line check.goal:253*/ diag.Fix = exhaustiveFix(builtin.Name, missing, m)
+	}
+	/*line check.goal:255*/ return []Diagnostic{diag}
+}
+
+//line check.goal:264
 func exhaustiveFix(enumName string, missing []string, m *ast.MatchExpr) *SuggestedFix {
-	/*line check.goal:205*/ if len(missing) == 0 || m.Rbrace == (token.Pos{}) {
-		/*line check.goal:206*/ return nil
+	/*line check.goal:265*/ if len(missing) == 0 || m.Rbrace == (token.Pos{}) {
+		/*line check.goal:266*/ return nil
 	}
-	/*line check.goal:208*/ text := ""
-	/*line check.goal:209*/ for _, v := range missing {
-		/*line check.goal:210*/ text += "\n\t\t" + enumName + "." + v + ` => panic("TODO")`
+	/*line check.goal:268*/ text := ""
+	/*line check.goal:269*/ for _, v := range missing {
+		/*line check.goal:270*/ text += "\n\t\t" + enumName + "." + v + ` => panic("TODO")`
 	}
-	/*line check.goal:212*/ some := SuggestedFix{Pos: m.Rbrace, NewText: text}
+	/*line check.goal:272*/ some := SuggestedFix{Pos: m.Rbrace, NewText: text}
 	return &some
 }
 
-//line check.goal:224
+//line check.goal:284
 func checkOneSealedMatch(m *ast.MatchExpr, info *Info) []Diagnostic {
-	/*line check.goal:225*/ covered := map[string]bool{}
-	/*line check.goal:226*/ hasRest := false
-	/*line check.goal:227*/ firstType := ""
-	/*line check.goal:228*/ for _, arm := range m.Arms {
-		/*line check.goal:229*/ switch v1 := arm.Pattern.(type) {
+	/*line check.goal:285*/ covered := map[string]bool{}
+	/*line check.goal:286*/ hasRest := false
+	/*line check.goal:287*/ firstType := ""
+	/*line check.goal:288*/ for _, arm := range m.Arms {
+		/*line check.goal:289*/ switch v1 := arm.Pattern.(type) {
 		case *ast.RestPattern:
 			{
-				/*line check.goal:231*/ hasRest = true
+				/*line check.goal:291*/ hasRest = true
 			}
 		case *ast.TypePattern:
 			{
-				/*line check.goal:234*/ name := typeString(v1.Type)
-				/*line check.goal:235*/ if name == "" {
-					/*line check.goal:236*/ continue
+				/*line check.goal:294*/ name := typeString(v1.Type)
+				/*line check.goal:295*/ if name == "" {
+					/*line check.goal:296*/ continue
 				}
-				/*line check.goal:238*/ if firstType == "" {
-					/*line check.goal:239*/ firstType = name
+				/*line check.goal:298*/ if firstType == "" {
+					/*line check.goal:299*/ firstType = name
 				}
-				/*line check.goal:241*/ covered[name] = true
+				/*line check.goal:301*/ covered[name] = true
 			}
 		default:
 			{
 			}
 		}
 	}
-	/*line check.goal:246*/ if firstType == "" {
-		/*line check.goal:247*/ return nil
+	/*line check.goal:306*/ if firstType == "" {
+		/*line check.goal:307*/ return nil
 	}
-	/*line check.goal:250*/ iface := sealedInterfaceOf(info, covered)
-	/*line check.goal:251*/ if iface == "" {
-		/*line check.goal:252*/ return []Diagnostic{{Pos: m.Match, Severity: Severity(Severity_Warning{}), Feature: "02-match", Code: "unresolved-match-sealed", Message: fmt.Sprintf("cannot verify exhaustiveness of `match` on `%s`: no same-package sealed interface declares it as an implementor — exhaustiveness deferred", firstType)}}
+	/*line check.goal:310*/ iface := sealedInterfaceOf(info, covered)
+	/*line check.goal:311*/ if iface == "" {
+		/*line check.goal:312*/ return []Diagnostic{{Pos: m.Match, Severity: Severity{Variant: Severity_Warning{}}, Feature: "02-match", Code: "unresolved-match-sealed", Message: fmt.Sprintf("cannot verify exhaustiveness of `match` on `%s`: no same-package sealed interface declares it as an implementor — exhaustiveness deferred", firstType)}}
 	}
-	/*line check.goal:263*/ if hasRest {
-		/*line check.goal:264*/ return nil
+	/*line check.goal:323*/ if hasRest {
+		/*line check.goal:324*/ return nil
 	}
-	/*line check.goal:267*/ missing := missingImplementors(info.SealedImpls[iface], covered)
-	/*line check.goal:268*/ if len(missing) == 0 {
-		/*line check.goal:269*/ return nil
+	/*line check.goal:327*/ missing := missingImplementors(info.SealedImpls[iface], covered)
+	/*line check.goal:328*/ if len(missing) == 0 {
+		/*line check.goal:329*/ return nil
 	}
-	/*line check.goal:271*/ return []Diagnostic{{Pos: m.Match, Severity: Severity(Severity_Error{}), Feature: "02-match", Code: "non-exhaustive-match", Message: fmt.Sprintf("non-exhaustive `match` on sealed interface `%s`: missing implementor%s %s — handle %s, or add a `_` rest-arm to dismiss the rest", iface, plural(len(missing)), quoteImplementors(missing), pronoun(len(missing)))}}
+	/*line check.goal:331*/ return []Diagnostic{{Pos: m.Match, Severity: Severity{Variant: Severity_Error{}}, Feature: "02-match", Code: "non-exhaustive-match", Message: fmt.Sprintf("non-exhaustive `match` on sealed interface `%s`: missing implementor%s %s — handle %s, or add a `_` rest-arm to dismiss the rest", iface, plural(len(missing)), quoteImplementors(missing), pronoun(len(missing)))}}
 }
 
-//line check.goal:295
+//line check.goal:355
 func sealedInterfaceOf(info *Info, covered map[string]bool) string {
-	/*line check.goal:296*/ if info == nil || info.SealedImpls == nil {
-		/*line check.goal:297*/ return ""
+	/*line check.goal:356*/ if info == nil || info.SealedImpls == nil {
+		/*line check.goal:357*/ return ""
 	}
-	/*line check.goal:299*/ best := ""
-	/*line check.goal:300*/ bestSize := 0
-	/*line check.goal:301*/ for iface, impls := range info.SealedImpls {
-		/*line check.goal:302*/ if !info.Sealed[iface] {
-			/*line check.goal:303*/ continue
+	/*line check.goal:359*/ best := ""
+	/*line check.goal:360*/ bestSize := 0
+	/*line check.goal:361*/ for iface, impls := range info.SealedImpls {
+		/*line check.goal:362*/ if !info.Sealed[iface] {
+			/*line check.goal:363*/ continue
 		}
-		/*line check.goal:305*/ set := map[string]bool{}
-		/*line check.goal:306*/ for _, t := range impls {
-			/*line check.goal:307*/ set[t] = true
+		/*line check.goal:365*/ set := map[string]bool{}
+		/*line check.goal:366*/ for _, t := range impls {
+			/*line check.goal:367*/ set[t] = true
 		}
-		/*line check.goal:309*/ containsAll := true
-		/*line check.goal:310*/ for c := range covered {
-			/*line check.goal:311*/ if !set[c] {
-				/*line check.goal:312*/ containsAll = false
-				/*line check.goal:313*/ break
+		/*line check.goal:369*/ containsAll := true
+		/*line check.goal:370*/ for c := range covered {
+			/*line check.goal:371*/ if !set[c] {
+				/*line check.goal:372*/ containsAll = false
+				/*line check.goal:373*/ break
 			}
 		}
-		/*line check.goal:316*/ if !containsAll {
-			/*line check.goal:317*/ continue
+		/*line check.goal:376*/ if !containsAll {
+			/*line check.goal:377*/ continue
 		}
-		/*line check.goal:319*/ if best == "" || len(impls) < bestSize || (len(impls) == bestSize && iface < best) {
-			/*line check.goal:320*/ best = iface
-			/*line check.goal:321*/ bestSize = len(impls)
+		/*line check.goal:379*/ if best == "" || len(impls) < bestSize || (len(impls) == bestSize && iface < best) {
+			/*line check.goal:380*/ best = iface
+			/*line check.goal:381*/ bestSize = len(impls)
 		}
 	}
-	/*line check.goal:324*/ return best
+	/*line check.goal:384*/ return best
 }
 
-//line check.goal:329
+//line check.goal:389
 func missingImplementors(impls []string, covered map[string]bool) []string {
-	/*line check.goal:330*/ var missing []string
-
-	/*line check.goal:331*/
-	for _, t := range impls {
-		/*line check.goal:332*/ if !covered[t] {
-			/*line check.goal:333*/ missing = append(missing, t)
+	/*line check.goal:390*/ var missing []string
+	/*line check.goal:391*/ for _, t := range impls {
+		/*line check.goal:392*/ if !covered[t] {
+			/*line check.goal:393*/ missing = append(missing, t)
 		}
 	}
-	/*line check.goal:336*/ return missing
+	/*line check.goal:396*/ return missing
 }
 
-//line check.goal:341
+//line check.goal:401
 func quoteImplementors(types []string) string {
-	/*line check.goal:342*/ quoted := make([]string, len(types))
-	/*line check.goal:343*/ for i, t := range types {
-		/*line check.goal:344*/ quoted[i] = "`" + t + "`"
+	/*line check.goal:402*/ quoted := make([]string, len(types))
+	/*line check.goal:403*/ for i, t := range types {
+		/*line check.goal:404*/ quoted[i] = "`" + t + "`"
 	}
-	/*line check.goal:346*/ return strings.Join(quoted, ", ")
+	/*line check.goal:406*/ return strings.Join(quoted, ", ")
 }
 
-//line check.goal:350
+//line check.goal:410
 func collectMatches(file *ast.File) []*ast.MatchExpr {
-	/*line check.goal:351*/ var matches []*ast.MatchExpr
-
-	/*line check.goal:352*/
-	ast.Walk(visitorFunc(func(n ast.Node) bool {
-		/*line check.goal:353*/ if m, ok := n.(*ast.MatchExpr); ok {
-			/*line check.goal:354*/ matches = append(matches, m)
+	/*line check.goal:411*/ var matches []*ast.MatchExpr
+	/*line check.goal:412*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
+		/*line check.goal:413*/ if m, ok := n.(*ast.MatchExpr); ok {
+			/*line check.goal:414*/ matches = append(matches, m)
 		}
-		/*line check.goal:356*/ return true
+		/*line check.goal:416*/ return true
 	}), file)
-	/*line check.goal:358*/ return matches
+	/*line check.goal:418*/ return matches
 }
 
-//line check.goal:363
+//line check.goal:423
 type visitorFunc func(ast.Node) bool
 
-//line check.goal:365
+//line check.goal:425
 func (f visitorFunc) Visit(n ast.Node) ast.Visitor {
-	/*line check.goal:366*/ if n == nil {
-		/*line check.goal:367*/ return nil
+	/*line check.goal:426*/ if n == nil {
+		/*line check.goal:427*/ return nil
 	}
-	/*line check.goal:369*/ if f(n) {
-		/*line check.goal:370*/ return f
+	/*line check.goal:429*/ if f(n) {
+		/*line check.goal:430*/ return f
 	}
-	/*line check.goal:372*/ return nil
+	/*line check.goal:432*/ return nil
 }
 
-//line check.goal:378
+//line check.goal:438
 func patternEnumName(p *ast.VariantPattern) string {
-	/*line check.goal:379*/ return exprName(p.Enum)
+	/*line check.goal:439*/ return exprName(p.Enum)
 }
 
-//line check.goal:384
+//line check.goal:444
 func exprName(e ast.Expr) string {
-	/*line check.goal:385*/ switch v1 := e.(type) {
+	/*line check.goal:445*/ switch v1 := e.(type) {
 	case *ast.Ident:
 		{
-			/*line check.goal:387*/ return v1.Name
+			/*line check.goal:447*/ return v1.Name
 		}
 	case *ast.SelectorExpr:
 		{
-			/*line check.goal:390*/ base := exprName(v1.X)
-			/*line check.goal:391*/ if base == "" || v1.Sel == nil {
-				/*line check.goal:392*/ return ""
+			/*line check.goal:450*/ base := exprName(v1.X)
+			/*line check.goal:451*/ if base == "" || v1.Sel == nil {
+				/*line check.goal:452*/ return ""
 			}
-			/*line check.goal:394*/ return base + "." + v1.Sel.Name
+			/*line check.goal:454*/ return base + "." + v1.Sel.Name
 		}
 	default:
 		{
-			/*line check.goal:397*/ return ""
+			/*line check.goal:457*/ return ""
 		}
 	}
 }
 
-//line check.goal:404
+//line check.goal:464
 func missingVariants(enumDecl *Enum, covered map[string]bool) []string {
-	/*line check.goal:405*/ var missing []string
-
-	/*line check.goal:406*/
-	for _, v := range enumDecl.Variants {
-		/*line check.goal:407*/ if !covered[v.Name] {
-			/*line check.goal:408*/ missing = append(missing, v.Name)
+	/*line check.goal:465*/ var missing []string
+	/*line check.goal:466*/ for _, v := range enumDecl.Variants {
+		/*line check.goal:467*/ if !covered[v.Name] {
+			/*line check.goal:468*/ missing = append(missing, v.Name)
 		}
 	}
-	/*line check.goal:411*/ return missing
+	/*line check.goal:471*/ return missing
 }
 
-//line check.goal:416
+//line check.goal:476
 func quoteVariants(enumName string, variants []string) string {
-	/*line check.goal:417*/ qualified := make([]string, len(variants))
-	/*line check.goal:418*/ for i, v := range variants {
-		/*line check.goal:419*/ qualified[i] = "`" + enumName + "." + v + "`"
+	/*line check.goal:477*/ qualified := make([]string, len(variants))
+	/*line check.goal:478*/ for i, v := range variants {
+		/*line check.goal:479*/ qualified[i] = "`" + enumName + "." + v + "`"
 	}
-	/*line check.goal:421*/ return strings.Join(qualified, ", ")
+	/*line check.goal:481*/ return strings.Join(qualified, ", ")
 }
 
-//line check.goal:425
+//line check.goal:485
 func plural(n int) string {
-	/*line check.goal:426*/ if n == 1 {
-		/*line check.goal:427*/ return ""
+	/*line check.goal:486*/ if n == 1 {
+		/*line check.goal:487*/ return ""
 	}
-	/*line check.goal:429*/ return "s"
+	/*line check.goal:489*/ return "s"
 }
 
-//line check.goal:433
+//line check.goal:493
 func pronoun(n int) string {
-	/*line check.goal:434*/ if n == 1 {
-		/*line check.goal:435*/ return "it"
+	/*line check.goal:494*/ if n == 1 {
+		/*line check.goal:495*/ return "it"
 	}
-	/*line check.goal:437*/ return "them"
+	/*line check.goal:497*/ return "them"
 }

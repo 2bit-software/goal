@@ -13,323 +13,396 @@ import (
 	gotoken "go/token"
 	"goal/internal/ast"
 	"goal/internal/parser"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 )
 
-//line foreign.goal:45
+//line foreign.goal:47
 type DirResolver func(importPath, fromDir string) (string, error)
 
-//line foreign.goal:60
+//line foreign.goal:62
 func EnrichForeign(info *Info, imports []*ast.ImportSpec, dir string, resolve DirResolver) []error {
-	/*line foreign.goal:61*/ if resolve == nil {
-		/*line foreign.goal:62*/ resolve = DefaultResolver
+	/*line foreign.goal:63*/ if resolve == nil {
+		/*line foreign.goal:64*/ resolve = DefaultResolver
 	}
-	/*line foreign.goal:64*/ if info.Structs == nil {
-		/*line foreign.goal:65*/ info.Structs = map[string][]Field{}
+	/*line foreign.goal:66*/ if info.Structs == nil {
+		/*line foreign.goal:67*/ info.Structs = map[string][]Field{}
 	}
-	/*line foreign.goal:67*/ if info.ForeignMethods == nil {
-		/*line foreign.goal:68*/ info.ForeignMethods = map[string]FuncSig{}
+	/*line foreign.goal:69*/ if info.ForeignMethods == nil {
+		/*line foreign.goal:70*/ info.ForeignMethods = map[string]FuncSig{}
 	}
-	/*line foreign.goal:70*/ if info.FuncSignatures == nil {
-		/*line foreign.goal:71*/ info.FuncSignatures = map[string]FuncSig{}
+	/*line foreign.goal:72*/ if info.FuncSignatures == nil {
+		/*line foreign.goal:73*/ info.FuncSignatures = map[string]FuncSig{}
 	}
-	/*line foreign.goal:73*/ if info.Enums == nil {
-		/*line foreign.goal:74*/ info.Enums = map[string]*Enum{}
+	/*line foreign.goal:75*/ if info.Enums == nil {
+		/*line foreign.goal:76*/ info.Enums = map[string]*Enum{}
 	}
-	/*line foreign.goal:76*/ if info.Sealed == nil {
-		/*line foreign.goal:77*/ info.Sealed = map[string]bool{}
+	/*line foreign.goal:78*/ if info.Sealed == nil {
+		/*line foreign.goal:79*/ info.Sealed = map[string]bool{}
 	}
-	/*line foreign.goal:79*/ if info.SealedImpls == nil {
-		/*line foreign.goal:80*/ info.SealedImpls = map[string][]string{}
+	/*line foreign.goal:81*/ if info.SealedImpls == nil {
+		/*line foreign.goal:82*/ info.SealedImpls = map[string][]string{}
 	}
-	/*line foreign.goal:82*/ var errs []error
-
-	/*line foreign.goal:83*/
-	loaded := map[string]bool{}
-	/*line foreign.goal:84*/ for _, imp := range imports {
-		/*line foreign.goal:85*/ if imp == nil || imp.Path == nil {
-			/*line foreign.goal:86*/ continue
-		}
-		/*line foreign.goal:88*/ path, ok := importPath(imp.Path.Value)
-		/*line foreign.goal:89*/ if !ok || loaded[path] {
-			/*line foreign.goal:90*/ continue
-		}
-		/*line foreign.goal:92*/ rawAlias := importAlias(imp)
-		/*line foreign.goal:93*/ if rawAlias == "_" {
-			/*line foreign.goal:94*/ continue
-		}
-		/*line foreign.goal:96*/ loaded[path] = true
-		/*line foreign.goal:97*/ resolved, err := resolve(path, dir)
-		/*line foreign.goal:98*/ if err != nil {
-			/*line foreign.goal:99*/ errs = append(errs, err)
-			/*line foreign.goal:100*/ continue
-		}
-		/*line foreign.goal:102*/ structs, funcs, methods, enums, sealed, warns, err := foreignDecls(resolved, rawAlias)
-		/*line foreign.goal:103*/ errs = append(errs, warns...)
-		/*line foreign.goal:104*/ if err != nil {
-			/*line foreign.goal:105*/ errs = append(errs, err)
-			/*line foreign.goal:106*/ continue
-		}
-		/*line foreign.goal:108*/ for name, fields := range structs {
-			/*line foreign.goal:109*/ info.Structs[name] = fields
-		}
-		/*line foreign.goal:111*/ for name, sig := range funcs {
-			/*line foreign.goal:112*/ info.FuncSignatures[name] = sig
-		}
-		/*line foreign.goal:114*/ for name, sig := range methods {
-			/*line foreign.goal:115*/ info.ForeignMethods[name] = sig
-		}
-		/*line foreign.goal:117*/ for name, en := range enums {
-			/*line foreign.goal:118*/ info.Enums[name] = en
-		}
-		/*line foreign.goal:120*/ for iface, impls := range sealed {
-			/*line foreign.goal:121*/ info.Sealed[iface] = true
-			/*line foreign.goal:122*/ info.SealedImpls[iface] = impls
-		}
+	/*line foreign.goal:84*/ if info.TypeDecls == nil {
+		/*line foreign.goal:85*/ info.TypeDecls = map[string]string{}
 	}
-	/*line foreign.goal:125*/ return errs
+	/*line foreign.goal:87*/ if info.GoalPackages == nil {
+		/*line foreign.goal:88*/ info.GoalPackages = map[string]bool{}
+	}
+	/*line foreign.goal:90*/ if info.GoalStructs == nil {
+		/*line foreign.goal:91*/ info.GoalStructs = map[string][]Field{}
+	}
+	/*line foreign.goal:93*/ var errs []error
+	/*line foreign.goal:96*/ loaded := map[string]bool{}
+	/*line foreign.goal:97*/ for _, imp := range imports {
+		/*line foreign.goal:98*/ if imp == nil || imp.Path == nil {
+			/*line foreign.goal:99*/ continue
+		}
+		/*line foreign.goal:101*/ path, ok := importPath(imp.Path.Value)
+		/*line foreign.goal:102*/ if !ok {
+			/*line foreign.goal:103*/ continue
+		}
+		/*line foreign.goal:105*/ rawAlias := importAlias(imp)
+		/*line foreign.goal:106*/ if rawAlias == "_" || loaded[path+"\x00"+rawAlias] {
+			/*line foreign.goal:107*/ continue
+		}
+		/*line foreign.goal:109*/ loaded[path+"\x00"+rawAlias] = true
+		/*line foreign.goal:110*/ resolved, err := resolve(path, dir)
+		/*line foreign.goal:111*/ if err != nil {
+			/*line foreign.goal:112*/ errs = append(errs, err)
+			/*line foreign.goal:113*/ continue
+		}
+		/*line foreign.goal:115*/ facts, err := cachedForeignDecls(resolved, rawAlias, dir)
+		/*line foreign.goal:116*/ errs = append(errs, facts.warns...)
+		/*line foreign.goal:117*/ if err != nil {
+			/*line foreign.goal:118*/ errs = append(errs, err)
+			/*line foreign.goal:119*/ continue
+		}
+		/*line foreign.goal:121*/ info.mergeForeign(facts)
+	}
+	/*line foreign.goal:123*/ return errs
 }
 
-//line foreign.goal:130
+//line foreign.goal:129
+func (info *Info) mergeForeign(facts foreignFacts) {
+	/*line foreign.goal:130*/ maps.Copy(info.Structs, facts.structs)
+	/*line foreign.goal:131*/ maps.Copy(info.FuncSignatures, facts.funcs)
+	/*line foreign.goal:132*/ maps.Copy(info.ForeignMethods, facts.methods)
+	/*line foreign.goal:133*/ maps.Copy(info.Enums, facts.enums)
+	/*line foreign.goal:134*/ maps.Copy(info.TypeDecls, facts.types)
+	/*line foreign.goal:135*/ maps.Copy(info.GoalStructs, facts.goalStructs)
+	/*line foreign.goal:136*/ for iface, impls := range facts.sealed {
+		/*line foreign.goal:137*/ info.Sealed[iface] = true
+		/*line foreign.goal:138*/ info.SealedImpls[iface] = append([]string(nil), impls...)
+	}
+	/*line foreign.goal:140*/ if facts.goal {
+		/*line foreign.goal:141*/ info.GoalPackages[facts.alias] = true
+	}
+}
+
+//line foreign.goal:147
+type foreignFacts struct {
+	alias       string
+	structs     map[string][]Field
+	funcs       map[string]FuncSig
+	methods     map[string]FuncSig
+	enums       map[string]*Enum
+	sealed      map[string][]string
+	types       map[string]string
+	goalStructs map[string][]Field
+	goal        bool
+	warns       []error
+}
+
+//line foreign.goal:165
+func newForeignFacts(alias string) foreignFacts {
+	/*line foreign.goal:166*/ return foreignFacts{alias: alias, structs: map[string][]Field{}, funcs: map[string]FuncSig{}, methods: map[string]FuncSig{}, enums: map[string]*Enum{}, sealed: map[string][]string{}, types: map[string]string{}, goalStructs: map[string][]Field{}, goal: false, warns: nil}
+}
+
+//line foreign.goal:182
 func importAlias(imp *ast.ImportSpec) string {
-	/*line foreign.goal:131*/ if imp.Name == nil {
-		/*line foreign.goal:132*/ return ""
+	/*line foreign.goal:183*/ if imp.Name == nil {
+		/*line foreign.goal:184*/ return ""
 	}
-	/*line foreign.goal:134*/ return imp.Name.Name
+	/*line foreign.goal:186*/ return imp.Name.Name
 }
 
-//line foreign.goal:139
+//line foreign.goal:191
 func importPath(tok string) (string, bool) {
-	/*line foreign.goal:140*/ if len(tok) < 2 || (tok[0] != '"' && tok[0] != '`') {
-		/*line foreign.goal:141*/ return "", false
+	/*line foreign.goal:192*/ if len(tok) < 2 || (tok[0] != '"' && tok[0] != '`') {
+		/*line foreign.goal:193*/ return "", false
 	}
-	/*line foreign.goal:143*/ if p, err := strconv.Unquote(tok); err == nil {
-		/*line foreign.goal:144*/ return p, true
+	/*line foreign.goal:195*/ if p, err := strconv.Unquote(tok); err == nil {
+		/*line foreign.goal:196*/ return p, true
 	}
-	/*line foreign.goal:146*/ return "", false
+	/*line foreign.goal:198*/ return "", false
 }
 
-//line foreign.goal:155
-func foreignDecls(dir, requestedAlias string) (structs map[string][]Field, funcs, methods map[string]FuncSig, enums map[string]*Enum, sealed map[string][]string, warns []error, err error) {
-	/*line foreign.goal:156*/ entries, err := os.ReadDir(dir)
-	/*line foreign.goal:157*/ if err != nil {
-		/*line foreign.goal:158*/ return nil, nil, nil, nil, nil, nil, err
+//line foreign.goal:207
+func foreignDecls(dir, requestedAlias string) (foreignFacts, error) {
+	/*line foreign.goal:208*/ entries, err := os.ReadDir(dir)
+	/*line foreign.goal:209*/ if err != nil {
+		/*line foreign.goal:210*/ return newForeignFacts(requestedAlias), err
 	}
-	/*line foreign.goal:160*/ var goFiles, goalFiles []string
-
-	/*line foreign.goal:161*/
-	for _, e := range entries {
-		/*line foreign.goal:162*/ if e.IsDir() {
-			/*line foreign.goal:163*/ continue
+	/*line foreign.goal:212*/ var goFiles, goalFiles []string
+	/*line foreign.goal:213*/ for _, e := range entries {
+		/*line foreign.goal:214*/ if e.IsDir() {
+			/*line foreign.goal:215*/ continue
 		}
-		/*line foreign.goal:165*/ name := e.Name()
-		/*line foreign.goal:166*/ if strings.HasSuffix(name, "_test.go") {
-			/*line foreign.goal:167*/ continue
+		/*line foreign.goal:217*/ name := e.Name()
+		/*line foreign.goal:218*/ if strings.HasSuffix(name, "_test.go") {
+			/*line foreign.goal:219*/ continue
 		}
-		/*line foreign.goal:169*/ switch {
+		/*line foreign.goal:221*/ switch {
 		case strings.HasSuffix(name, ".go"):
 			goFiles = append(goFiles, name)
 		case strings.HasSuffix(name, ".goal"):
 			goalFiles = append(goalFiles, name)
 		}
 	}
-	/*line foreign.goal:184*/ fset := gotoken.NewFileSet()
-	/*line foreign.goal:185*/ var files []*goast.File
-
-	/*line foreign.goal:186*/
-	pkgName := ""
-	/*line foreign.goal:187*/ for _, name := range goFiles {
-		/*line foreign.goal:188*/ f, perr := goparser.ParseFile(fset, filepath.Join(dir, name), nil, goparser.SkipObjectResolution)
-		/*line foreign.goal:189*/ if perr != nil {
-			/*line foreign.goal:190*/ continue
+	/*line foreign.goal:236*/ fset := gotoken.NewFileSet()
+	/*line foreign.goal:237*/ var files []*goast.File
+	/*line foreign.goal:238*/ pkgName := ""
+	/*line foreign.goal:239*/ for _, name := range goFiles {
+		/*line foreign.goal:240*/ f, perr := goparser.ParseFile(fset, filepath.Join(dir, name), nil, goparser.SkipObjectResolution)
+		/*line foreign.goal:241*/ if perr != nil {
+			/*line foreign.goal:242*/ continue
 		}
-		/*line foreign.goal:192*/ if pkgName == "" {
-			/*line foreign.goal:193*/ pkgName = f.Name.Name
+		/*line foreign.goal:244*/ if pkgName == "" {
+			/*line foreign.goal:245*/ pkgName = f.Name.Name
 		}
-		/*line foreign.goal:195*/ files = append(files, f)
+		/*line foreign.goal:247*/ files = append(files, f)
 	}
-	/*line foreign.goal:197*/ alias := requestedAlias
-	/*line foreign.goal:198*/ if alias == "" {
-		/*line foreign.goal:199*/ alias = pkgName
+	/*line foreign.goal:249*/ alias := requestedAlias
+	/*line foreign.goal:250*/ if alias == "" {
+		/*line foreign.goal:251*/ alias = pkgName
 	}
-	/*line foreign.goal:201*/ structs = map[string][]Field{}
-	/*line foreign.goal:202*/ funcs = map[string]FuncSig{}
-	/*line foreign.goal:203*/ methods = map[string]FuncSig{}
-	/*line foreign.goal:204*/ markers := map[string]bool{}
-	/*line foreign.goal:205*/ for _, f := range files {
-		/*line foreign.goal:206*/ for _, decl := range f.Decls {
-			/*line foreign.goal:207*/ switch d := decl.(type) {
-			case *goast.GenDecl:
-				if d.Tok != gotoken.TYPE {
-					/*line foreign.goal:210*/ continue
-				}
-				for _, spec := range d.Specs {
-					/*line foreign.goal:213*/ ts, ok := spec.(*goast.TypeSpec)
-					/*line foreign.goal:214*/ if !ok || !ts.Name.IsExported() {
-						/*line foreign.goal:215*/ continue
-					}
-					/*line foreign.goal:217*/ if name, ok := markerEnumName(ts); ok {
-						/*line foreign.goal:218*/ markers[name] = true
-						/*line foreign.goal:219*/ continue
-					}
-					/*line foreign.goal:221*/ st, ok := ts.Type.(*goast.StructType)
-					/*line foreign.goal:222*/ if !ok {
-						/*line foreign.goal:223*/ continue
-					}
-					/*line foreign.goal:225*/ structs[alias+"."+ts.Name.Name] = foreignFields(st, alias)
-				}
-			case *goast.FuncDecl:
-				if !d.Name.IsExported() {
-					/*line foreign.goal:229*/ continue
-				}
-				sig := FuncSig{Mode: Mode(Mode_ModeNone{}), Arity: goResultArity(d.Type), EndsInError: endsInErrorAST(d.Type)}
-				if d.Recv == nil {
-					/*line foreign.goal:238*/ funcs[alias+"."+d.Name.Name] = sig
-				} else if base := foreignRecvBase(d.Recv); base != "" {
-					/*line foreign.goal:240*/ methods[alias+"."+base+"."+d.Name.Name] = sig
-				}
-			}
+	/*line foreign.goal:253*/ facts := newForeignFacts(alias)
+	/*line foreign.goal:254*/ markers := map[string]bool{}
+	/*line foreign.goal:255*/ for _, f := range files {
+		/*line foreign.goal:256*/ for _, decl := range f.Decls {
+			/*line foreign.goal:257*/ collectGoDecl(&facts, markers, decl, alias)
 		}
 	}
-	/*line foreign.goal:245*/ enums = reconstructForeignEnums(markers, structs, alias)
-	/*line foreign.goal:255*/ if len(goalFiles) > 0 {
-		/*line foreign.goal:256*/ _, _, _, goalEnums, goalSealed, goalWarns, _ := goalForeignDecls(dir, requestedAlias, goalFiles)
-		/*line foreign.goal:257*/ for name, en := range goalEnums {
-			/*line foreign.goal:258*/ enums[name] = en
-		}
-		/*line foreign.goal:260*/ sealed = goalSealed
-		/*line foreign.goal:261*/ warns = append(warns, goalWarns...)
+	/*line foreign.goal:260*/ facts.enums = reconstructForeignEnums(markers, facts.structs, alias)
+	/*line foreign.goal:261*/ if len(goalFiles) == 0 {
+		/*line foreign.goal:262*/ return facts, nil
 	}
-	/*line foreign.goal:263*/ return structs, funcs, methods, enums, sealed, warns, nil
+	/*line foreign.goal:271*/ g := goalForeignDecls(dir, requestedAlias, goalFiles)
+	/*line foreign.goal:272*/ if facts.alias == "" {
+		/*line foreign.goal:273*/ facts.alias = g.alias
+	}
+	/*line foreign.goal:275*/ maps.Copy(facts.enums, g.enums)
+	/*line foreign.goal:276*/ facts.sealed = g.sealed
+	/*line foreign.goal:277*/ facts.types = g.types
+	/*line foreign.goal:278*/ facts.goalStructs = g.goalStructs
+	/*line foreign.goal:279*/ facts.goal = true
+	/*line foreign.goal:280*/ facts.warns = append(facts.warns, g.warns...)
+	/*line foreign.goal:281*/ return facts, nil
 }
 
-//line foreign.goal:271
+//line foreign.goal:287
+func collectGoDecl(facts *foreignFacts, markers map[string]bool, decl goast.Decl, alias string) {
+	/*line foreign.goal:288*/ switch d := decl.(type) {
+	case *goast.GenDecl:
+		if d.Tok != gotoken.TYPE {
+			/*line foreign.goal:291*/ return
+		}
+		for _, spec := range d.Specs {
+			/*line foreign.goal:294*/ ts, ok := spec.(*goast.TypeSpec)
+			/*line foreign.goal:295*/ if !ok || !ts.Name.IsExported() {
+				/*line foreign.goal:296*/ continue
+			}
+			/*line foreign.goal:298*/ if name, ok := markerEnumName(ts); ok {
+				/*line foreign.goal:299*/ markers[name] = true
+				/*line foreign.goal:300*/ continue
+			}
+			/*line foreign.goal:302*/ if st, ok := ts.Type.(*goast.StructType); ok {
+				/*line foreign.goal:303*/ facts.structs[alias+"."+ts.Name.Name] = foreignFields(st, alias)
+			}
+		}
+	case *goast.FuncDecl:
+		if !d.Name.IsExported() {
+			/*line foreign.goal:308*/ return
+		}
+		sig := FuncSig{Mode: Mode{Variant: Mode_ModeNone{}}, Arity: goResultArity(d.Type), EndsInError: endsInErrorAST(d.Type)}
+		if d.Recv == nil {
+			/*line foreign.goal:317*/ facts.funcs[alias+"."+d.Name.Name] = sig
+		} else if base := foreignRecvBase(d.Recv); base != "" {
+			/*line foreign.goal:319*/ facts.methods[alias+"."+base+"."+d.Name.Name] = sig
+		}
+	}
+}
+
+//line foreign.goal:329
 func markerEnumName(ts *goast.TypeSpec) (string, bool) {
-	/*line foreign.goal:272*/ it, ok := ts.Type.(*goast.InterfaceType)
-	/*line foreign.goal:273*/ if !ok || it.Methods == nil || len(it.Methods.List) != 1 {
-		/*line foreign.goal:274*/ return "", false
+	/*line foreign.goal:330*/ st, ok := ts.Type.(*goast.StructType)
+	/*line foreign.goal:331*/ if !ok || st.Fields == nil || len(st.Fields.List) != 1 {
+		/*line foreign.goal:332*/ return "", false
 	}
-	/*line foreign.goal:276*/ m := it.Methods.List[0]
-	/*line foreign.goal:277*/ if len(m.Names) != 1 {
-		/*line foreign.goal:278*/ return "", false
+	/*line foreign.goal:334*/ field := st.Fields.List[0]
+	/*line foreign.goal:335*/ if len(field.Names) != 1 || field.Names[0].Name != "Variant" {
+		/*line foreign.goal:336*/ return "", false
 	}
-	/*line foreign.goal:280*/ if _, ok := m.Type.(*goast.FuncType); !ok {
-		/*line foreign.goal:281*/ return "", false
+	/*line foreign.goal:338*/ it, ok := field.Type.(*goast.InterfaceType)
+	/*line foreign.goal:339*/ if !ok || it.Methods == nil || len(it.Methods.List) != 1 {
+		/*line foreign.goal:340*/ return "", false
 	}
-	/*line foreign.goal:283*/ if m.Names[0].Name != "is"+ts.Name.Name {
-		/*line foreign.goal:284*/ return "", false
+	/*line foreign.goal:342*/ m := it.Methods.List[0]
+	/*line foreign.goal:343*/ if len(m.Names) != 1 {
+		/*line foreign.goal:344*/ return "", false
 	}
-	/*line foreign.goal:286*/ return ts.Name.Name, true
+	/*line foreign.goal:346*/ if _, ok := m.Type.(*goast.FuncType); !ok {
+		/*line foreign.goal:347*/ return "", false
+	}
+	/*line foreign.goal:349*/ if m.Names[0].Name != "is"+ts.Name.Name {
+		/*line foreign.goal:350*/ return "", false
+	}
+	/*line foreign.goal:352*/ return ts.Name.Name, true
 }
 
-//line foreign.goal:295
+//line foreign.goal:361
 func reconstructForeignEnums(markers map[string]bool, structs map[string][]Field, alias string) map[string]*Enum {
-	/*line foreign.goal:296*/ enums := map[string]*Enum{}
-	/*line foreign.goal:297*/ for name := range markers {
-		/*line foreign.goal:298*/ en := &Enum{Name: alias + "." + name, VSet: map[string]bool{}, FieldSet: map[string]map[string]bool{}}
-		/*line foreign.goal:303*/ prefix := alias + "." + name + "_"
-		/*line foreign.goal:304*/ for key, fields := range structs {
-			/*line foreign.goal:305*/ variant, ok := strings.CutPrefix(key, prefix)
-			/*line foreign.goal:306*/ if !ok {
-				/*line foreign.goal:307*/ continue
+	/*line foreign.goal:362*/ enums := map[string]*Enum{}
+	/*line foreign.goal:363*/ for name := range markers {
+		/*line foreign.goal:364*/ en := &Enum{Name: alias + "." + name, VSet: map[string]bool{}, FieldSet: map[string]map[string]bool{}}
+		/*line foreign.goal:369*/ prefix := alias + "." + name + "_"
+		/*line foreign.goal:370*/ for key, fields := range structs {
+			/*line foreign.goal:371*/ variant, ok := strings.CutPrefix(key, prefix)
+			/*line foreign.goal:372*/ if !ok {
+				/*line foreign.goal:373*/ continue
 			}
-			/*line foreign.goal:309*/ fset := map[string]bool{}
-			/*line foreign.goal:310*/ for _, f := range fields {
-				/*line foreign.goal:311*/ fset[f.Name] = true
-			}
-			/*line foreign.goal:313*/ en.Variants = append(en.Variants, Variant{Name: variant, Fields: fields})
-			/*line foreign.goal:314*/ en.VSet[variant] = true
-			/*line foreign.goal:315*/ en.FieldSet[variant] = fset
-		}
-		/*line foreign.goal:317*/ if len(en.VSet) > 0 {
-			/*line foreign.goal:318*/ enums[en.Name] = en
-		}
-	}
-	/*line foreign.goal:321*/ return enums
-}
-
-//line foreign.goal:335
-func goalForeignDecls(dir, requestedAlias string, goalFiles []string) (structs map[string][]Field, funcs, methods map[string]FuncSig, enums map[string]*Enum, sealed map[string][]string, warns []error, err error) {
-	/*line foreign.goal:336*/ structs = map[string][]Field{}
-	/*line foreign.goal:337*/ funcs = map[string]FuncSig{}
-	/*line foreign.goal:338*/ methods = map[string]FuncSig{}
-	/*line foreign.goal:339*/ enums = map[string]*Enum{}
-	/*line foreign.goal:340*/ sealed = map[string][]string{}
-	/*line foreign.goal:341*/ files := make([]*ast.File, 0, len(goalFiles))
-	/*line foreign.goal:342*/ pkgName := ""
-	/*line foreign.goal:343*/ for _, name := range goalFiles {
-		/*line foreign.goal:344*/ data, rerr := os.ReadFile(filepath.Join(dir, name))
-		/*line foreign.goal:345*/ if rerr != nil {
-			/*line foreign.goal:346*/ warns = append(warns, fmt.Errorf("foreign %s: %w", filepath.Join(dir, name), rerr))
-			/*line foreign.goal:347*/ continue
-		}
-		/*line foreign.goal:349*/ f, perr := parser.ParseFile(string(data))
-		/*line foreign.goal:350*/ if perr != nil {
-			/*line foreign.goal:351*/ warns = append(warns, fmt.Errorf("foreign %s: %w", filepath.Join(dir, name), perr))
-			/*line foreign.goal:352*/ continue
-		}
-		/*line foreign.goal:354*/ if pkgName == "" && f.Name != nil {
-			/*line foreign.goal:355*/ pkgName = f.Name.Name
-		}
-		/*line foreign.goal:357*/ files = append(files, f)
-	}
-	/*line foreign.goal:359*/ alias := requestedAlias
-	/*line foreign.goal:360*/ if alias == "" {
-		/*line foreign.goal:361*/ alias = pkgName
-	}
-	/*line foreign.goal:363*/ if len(files) == 0 {
-		/*line foreign.goal:364*/ return structs, funcs, methods, enums, sealed, warns, nil
-	}
-	/*line foreign.goal:366*/ info := ResolvePackage(files)
-	/*line foreign.goal:367*/ for name, en := range info.Enums {
-		/*line foreign.goal:368*/ if en == nil || !isExportedName(name) {
-			/*line foreign.goal:369*/ continue
-		}
-		/*line foreign.goal:371*/ qual := alias + "." + name
-		/*line foreign.goal:372*/ qen := &Enum{Name: qual, VSet: map[string]bool{}, FieldSet: map[string]map[string]bool{}}
-		/*line foreign.goal:373*/ for _, v := range en.Variants {
-			/*line foreign.goal:374*/ fields := make([]Field, 0, len(v.Fields))
 			/*line foreign.goal:375*/ fset := map[string]bool{}
-			/*line foreign.goal:376*/ for _, fld := range v.Fields {
-				/*line foreign.goal:377*/ fields = append(fields, Field{Name: fld.Name, Type: qualifyForeignType(fld.Type, alias)})
-				/*line foreign.goal:378*/ fset[fld.Name] = true
+			/*line foreign.goal:376*/ for _, f := range fields {
+				/*line foreign.goal:377*/ fset[f.Name] = true
 			}
-			/*line foreign.goal:380*/ qen.Variants = append(qen.Variants, Variant{Name: v.Name, Fields: fields})
-			/*line foreign.goal:381*/ qen.VSet[v.Name] = true
-			/*line foreign.goal:382*/ qen.FieldSet[v.Name] = fset
+			/*line foreign.goal:379*/ en.Variants = append(en.Variants, Variant{Name: variant, Fields: fields})
+			/*line foreign.goal:380*/ en.VSet[variant] = true
+			/*line foreign.goal:381*/ en.FieldSet[variant] = fset
 		}
-		/*line foreign.goal:384*/ enums[qual] = qen
+		/*line foreign.goal:383*/ if len(en.VSet) > 0 {
+			/*line foreign.goal:384*/ enums[en.Name] = en
+		}
 	}
-	/*line foreign.goal:392*/ for iface := range info.Sealed {
-		/*line foreign.goal:393*/ if !isExportedName(iface) {
-			/*line foreign.goal:394*/ continue
-		}
-		/*line foreign.goal:396*/ impls := make([]string, 0, len(info.SealedImpls[iface]))
-		/*line foreign.goal:397*/ for _, impl := range info.SealedImpls[iface] {
-			/*line foreign.goal:398*/ impls = append(impls, qualifyForeignType(impl, alias))
-		}
-		/*line foreign.goal:400*/ sealed[alias+"."+iface] = impls
-	}
-	/*line foreign.goal:402*/ return structs, funcs, methods, enums, sealed, warns, nil
+	/*line foreign.goal:387*/ return enums
 }
 
-//line foreign.goal:407
+//line foreign.goal:399
+func goalForeignDecls(dir, requestedAlias string, goalFiles []string) foreignFacts {
+	/*line foreign.goal:400*/ facts := newForeignFacts(requestedAlias)
+	/*line foreign.goal:401*/ files := make([]*ast.File, 0, len(goalFiles))
+	/*line foreign.goal:402*/ pkgName := ""
+	/*line foreign.goal:403*/ for _, name := range goalFiles {
+		/*line foreign.goal:404*/ data, rerr := os.ReadFile(filepath.Join(dir, name))
+		/*line foreign.goal:405*/ if rerr != nil {
+			/*line foreign.goal:406*/ facts.warns = append(facts.warns, fmt.Errorf("foreign %s: %w", filepath.Join(dir, name), rerr))
+			/*line foreign.goal:407*/ continue
+		}
+		/*line foreign.goal:409*/ f, perr := parser.ParseFile(string(data))
+		/*line foreign.goal:410*/ if perr != nil {
+			/*line foreign.goal:411*/ facts.warns = append(facts.warns, fmt.Errorf("foreign %s: %w", filepath.Join(dir, name), perr))
+			/*line foreign.goal:412*/ continue
+		}
+		/*line foreign.goal:414*/ if pkgName == "" && f.Name != nil {
+			/*line foreign.goal:415*/ pkgName = f.Name.Name
+		}
+		/*line foreign.goal:417*/ files = append(files, f)
+	}
+	/*line foreign.goal:419*/ if facts.alias == "" {
+		/*line foreign.goal:420*/ facts.alias = pkgName
+	}
+	/*line foreign.goal:422*/ if len(files) == 0 {
+		/*line foreign.goal:423*/ return facts
+	}
+	/*line foreign.goal:425*/ info := ResolvePackage(files)
+	/*line foreign.goal:426*/ projectGoalEnums(&facts, info)
+	/*line foreign.goal:427*/ projectGoalSealed(&facts, info)
+	/*line foreign.goal:428*/ projectGoalTypes(&facts, info)
+	/*line foreign.goal:429*/ return facts
+}
+
+//line foreign.goal:434
+func projectGoalEnums(facts *foreignFacts, info *Info) {
+	/*line foreign.goal:435*/ alias := facts.alias
+	/*line foreign.goal:436*/ for name, en := range info.Enums {
+		/*line foreign.goal:437*/ if en == nil || !isExportedName(name) {
+			/*line foreign.goal:438*/ continue
+		}
+		/*line foreign.goal:440*/ qual := alias + "." + name
+		/*line foreign.goal:441*/ qen := &Enum{Name: qual, VSet: map[string]bool{}, FieldSet: map[string]map[string]bool{}}
+		/*line foreign.goal:442*/ for _, v := range en.Variants {
+			/*line foreign.goal:443*/ fields := make([]Field, 0, len(v.Fields))
+			/*line foreign.goal:444*/ fset := map[string]bool{}
+			/*line foreign.goal:445*/ for _, fld := range v.Fields {
+				/*line foreign.goal:446*/ fields = append(fields, Field{Name: fld.Name, Type: qualifyForeignType(fld.Type, alias)})
+				/*line foreign.goal:447*/ fset[fld.Name] = true
+			}
+			/*line foreign.goal:449*/ qen.Variants = append(qen.Variants, Variant{Name: v.Name, Fields: fields})
+			/*line foreign.goal:450*/ qen.VSet[v.Name] = true
+			/*line foreign.goal:451*/ qen.FieldSet[v.Name] = fset
+		}
+		/*line foreign.goal:453*/ facts.enums[qual] = qen
+	}
+}
+
+//line foreign.goal:463
+func projectGoalSealed(facts *foreignFacts, info *Info) {
+	/*line foreign.goal:464*/ for iface := range info.Sealed {
+		/*line foreign.goal:465*/ if !isExportedName(iface) {
+			/*line foreign.goal:466*/ continue
+		}
+		/*line foreign.goal:468*/ impls := make([]string, 0, len(info.SealedImpls[iface]))
+		/*line foreign.goal:469*/ for _, impl := range info.SealedImpls[iface] {
+			/*line foreign.goal:470*/ impls = append(impls, qualifyForeignType(impl, facts.alias))
+		}
+		/*line foreign.goal:472*/ facts.sealed[facts.alias+"."+iface] = impls
+	}
+}
+
+//line foreign.goal:480
+func projectGoalTypes(facts *foreignFacts, info *Info) {
+	/*line foreign.goal:481*/ alias := facts.alias
+	/*line foreign.goal:482*/ for name, kind := range info.TypeDecls {
+		/*line foreign.goal:483*/ if !isExportedName(name) {
+			/*line foreign.goal:484*/ continue
+		}
+		/*line foreign.goal:486*/ if kind != "struct" && kind != "interface" {
+			/*line foreign.goal:487*/ kind = qualifyForeignType(kind, alias)
+		}
+		/*line foreign.goal:489*/ facts.types[alias+"."+name] = kind
+	}
+	/*line foreign.goal:491*/ for name, fields := range info.Structs {
+		/*line foreign.goal:492*/ if !isExportedName(name) {
+			/*line foreign.goal:493*/ continue
+		}
+		/*line foreign.goal:495*/ var exported []Field
+		/*line foreign.goal:496*/ for _, f := range fields {
+			/*line foreign.goal:497*/ if isExportedName(f.Name) {
+				/*line foreign.goal:498*/ exported = append(exported, Field{Name: f.Name, Type: qualifyForeignType(f.Type, alias)})
+			}
+		}
+		/*line foreign.goal:501*/ facts.goalStructs[alias+"."+name] = exported
+	}
+}
+
+//line foreign.goal:507
 func isExportedName(name string) bool {
-	/*line foreign.goal:408*/ if name == "" {
-		/*line foreign.goal:409*/ return false
+	/*line foreign.goal:508*/ if name == "" {
+		/*line foreign.goal:509*/ return false
 	}
-	/*line foreign.goal:411*/ c := name[0]
-	/*line foreign.goal:412*/ return c >= 'A' && c <= 'Z'
+	/*line foreign.goal:511*/ c := name[0]
+	/*line foreign.goal:512*/ return c >= 'A' && c <= 'Z'
 }
 
-//line foreign.goal:420
+//line foreign.goal:520
 func qualifyForeignType(t, alias string) string {
-	/*line foreign.goal:421*/ t = strings.TrimSpace(t)
-	/*line foreign.goal:422*/ switch {
+	/*line foreign.goal:521*/ t = strings.TrimSpace(t)
+	/*line foreign.goal:522*/ switch {
 	case strings.HasPrefix(t, "*"):
 		return "*" + qualifyForeignType(t[1:], alias)
 	case strings.HasPrefix(t, "[]"):
@@ -338,105 +411,103 @@ func qualifyForeignType(t, alias string) string {
 		return "..." + qualifyForeignType(t[3:], alias)
 	case strings.HasPrefix(t, "map["):
 		if i := strings.IndexByte(t, ']'); i > len("map[") {
-			/*line foreign.goal:431*/ return "map[" + qualifyForeignType(t[len("map["):i], alias) + "]" + qualifyForeignType(t[i+1:], alias)
+			/*line foreign.goal:531*/ return "map[" + qualifyForeignType(t[len("map["):i], alias) + "]" + qualifyForeignType(t[i+1:], alias)
 		}
 	case strings.HasPrefix(t, "["):
 		if i := strings.IndexByte(t, ']'); i > 0 {
-			/*line foreign.goal:435*/ return t[:i+1] + qualifyForeignType(t[i+1:], alias)
+			/*line foreign.goal:535*/ return t[:i+1] + qualifyForeignType(t[i+1:], alias)
 		}
 	}
-	/*line foreign.goal:438*/ if t == "" || isGoBuiltin(t) || strings.ContainsAny(t, ".{}()[] \t") {
-		/*line foreign.goal:439*/ return t
+	/*line foreign.goal:538*/ if t == "" || isGoBuiltin(t) || strings.ContainsAny(t, ".{}()[] \t") {
+		/*line foreign.goal:539*/ return t
 	}
-	/*line foreign.goal:441*/ return alias + "." + t
+	/*line foreign.goal:541*/ return alias + "." + t
 }
 
-//line foreign.goal:447
+//line foreign.goal:547
 func foreignFields(st *goast.StructType, alias string) []Field {
-	/*line foreign.goal:448*/ var fields []Field
-
-	/*line foreign.goal:449*/
-	for _, f := range st.Fields.List {
-		/*line foreign.goal:450*/ if len(f.Names) == 0 {
-			/*line foreign.goal:451*/ continue
+	/*line foreign.goal:548*/ var fields []Field
+	/*line foreign.goal:549*/ for _, f := range st.Fields.List {
+		/*line foreign.goal:550*/ if len(f.Names) == 0 {
+			/*line foreign.goal:551*/ continue
 		}
-		/*line foreign.goal:453*/ typ := goTypeString(f.Type, alias)
-		/*line foreign.goal:454*/ for _, n := range f.Names {
-			/*line foreign.goal:455*/ if n.IsExported() {
-				/*line foreign.goal:456*/ fields = append(fields, Field{Name: n.Name, Type: typ})
+		/*line foreign.goal:553*/ typ := goTypeString(f.Type, alias)
+		/*line foreign.goal:554*/ for _, n := range f.Names {
+			/*line foreign.goal:555*/ if n.IsExported() {
+				/*line foreign.goal:556*/ fields = append(fields, Field{Name: n.Name, Type: typ})
 			}
 		}
 	}
-	/*line foreign.goal:460*/ return fields
+	/*line foreign.goal:560*/ return fields
 }
 
-//line foreign.goal:465
+//line foreign.goal:565
 func foreignRecvBase(recv *goast.FieldList) string {
-	/*line foreign.goal:466*/ if recv == nil || len(recv.List) == 0 {
-		/*line foreign.goal:467*/ return ""
+	/*line foreign.goal:566*/ if recv == nil || len(recv.List) == 0 {
+		/*line foreign.goal:567*/ return ""
 	}
-	/*line foreign.goal:469*/ expr := recv.List[0].Type
-	/*line foreign.goal:470*/ if star, ok := expr.(*goast.StarExpr); ok {
-		/*line foreign.goal:471*/ expr = star.X
+	/*line foreign.goal:569*/ expr := recv.List[0].Type
+	/*line foreign.goal:570*/ if star, ok := expr.(*goast.StarExpr); ok {
+		/*line foreign.goal:571*/ expr = star.X
 	}
-	/*line foreign.goal:473*/ switch e := expr.(type) {
+	/*line foreign.goal:573*/ switch e := expr.(type) {
 	case *goast.IndexExpr:
 		expr = e.X
 	case *goast.IndexListExpr:
 		expr = e.X
 	}
-	/*line foreign.goal:479*/ if id, ok := expr.(*goast.Ident); ok {
-		/*line foreign.goal:480*/ return id.Name
+	/*line foreign.goal:579*/ if id, ok := expr.(*goast.Ident); ok {
+		/*line foreign.goal:580*/ return id.Name
 	}
-	/*line foreign.goal:482*/ return ""
+	/*line foreign.goal:582*/ return ""
 }
 
-//line foreign.goal:487
+//line foreign.goal:587
 func endsInErrorAST(ft *goast.FuncType) bool {
-	/*line foreign.goal:488*/ if ft.Results == nil || len(ft.Results.List) == 0 {
-		/*line foreign.goal:489*/ return false
+	/*line foreign.goal:588*/ if ft.Results == nil || len(ft.Results.List) == 0 {
+		/*line foreign.goal:589*/ return false
 	}
-	/*line foreign.goal:491*/ last := ft.Results.List[len(ft.Results.List)-1]
-	/*line foreign.goal:492*/ id, ok := last.Type.(*goast.Ident)
-	/*line foreign.goal:493*/ return ok && id.Name == "error"
+	/*line foreign.goal:591*/ last := ft.Results.List[len(ft.Results.List)-1]
+	/*line foreign.goal:592*/ id, ok := last.Type.(*goast.Ident)
+	/*line foreign.goal:593*/ return ok && id.Name == "error"
 }
 
-//line foreign.goal:498
+//line foreign.goal:598
 func goResultArity(ft *goast.FuncType) int {
-	/*line foreign.goal:499*/ if ft.Results == nil {
-		/*line foreign.goal:500*/ return 0
+	/*line foreign.goal:599*/ if ft.Results == nil {
+		/*line foreign.goal:600*/ return 0
 	}
-	/*line foreign.goal:502*/ n := 0
-	/*line foreign.goal:503*/ for _, field := range ft.Results.List {
-		/*line foreign.goal:504*/ if len(field.Names) == 0 {
-			/*line foreign.goal:505*/ n++
-			/*line foreign.goal:506*/ continue
+	/*line foreign.goal:602*/ n := 0
+	/*line foreign.goal:603*/ for _, field := range ft.Results.List {
+		/*line foreign.goal:604*/ if len(field.Names) == 0 {
+			/*line foreign.goal:605*/ n++
+			/*line foreign.goal:606*/ continue
 		}
-		/*line foreign.goal:508*/ n += len(field.Names)
+		/*line foreign.goal:608*/ n += len(field.Names)
 	}
-	/*line foreign.goal:510*/ return n
+	/*line foreign.goal:610*/ return n
 }
 
-//line foreign.goal:518
+//line foreign.goal:618
 func goTypeString(expr goast.Expr, alias string) string {
-	/*line foreign.goal:519*/ switch e := expr.(type) {
+	/*line foreign.goal:619*/ switch e := expr.(type) {
 	case *goast.Ident:
 		if isGoBuiltin(e.Name) {
-			/*line foreign.goal:522*/ return e.Name
+			/*line foreign.goal:622*/ return e.Name
 		}
 		return alias + "." + e.Name
 	case *goast.StarExpr:
 		return "*" + goTypeString(e.X, alias)
 	case *goast.ArrayType:
 		if e.Len == nil {
-			/*line foreign.goal:529*/ return "[]" + goTypeString(e.Elt, alias)
+			/*line foreign.goal:629*/ return "[]" + goTypeString(e.Elt, alias)
 		}
 		return "[" + goExprText(e.Len) + "]" + goTypeString(e.Elt, alias)
 	case *goast.MapType:
 		return "map[" + goTypeString(e.Key, alias) + "]" + goTypeString(e.Value, alias)
 	case *goast.SelectorExpr:
 		if x, ok := e.X.(*goast.Ident); ok {
-			/*line foreign.goal:536*/ return x.Name + "." + e.Sel.Name
+			/*line foreign.goal:636*/ return x.Name + "." + e.Sel.Name
 		}
 		return goExprText(expr)
 	case *goast.InterfaceType:
@@ -448,88 +519,157 @@ func goTypeString(expr goast.Expr, alias string) string {
 	}
 }
 
-//line foreign.goal:550
+//line foreign.goal:650
 func goExprText(expr goast.Expr) string {
-	/*line foreign.goal:551*/ var b bytes.Buffer
-
-	/*line foreign.goal:552*/
-	if err := format.Node(&b, gotoken.NewFileSet(), expr); err != nil {
-		/*line foreign.goal:553*/ return ""
+	/*line foreign.goal:651*/ var b bytes.Buffer
+	/*line foreign.goal:652*/ if err := format.Node(&b, gotoken.NewFileSet(), expr); err != nil {
+		/*line foreign.goal:653*/ return ""
 	}
-	/*line foreign.goal:555*/ return b.String()
+	/*line foreign.goal:655*/ return b.String()
 }
 
-//line foreign.goal:559
+//line foreign.goal:659
 func isGoBuiltin(name string) bool {
-	/*line foreign.goal:560*/ switch name {
+	/*line foreign.goal:660*/ switch name {
 	case "bool", "string", "error", "any", "byte", "rune", "uintptr", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "complex64", "complex128":
 		return true
 	}
-	/*line foreign.goal:567*/ return false
+	/*line foreign.goal:667*/ return false
 }
 
-//line foreign.goal:575
+//line foreign.goal:675
 func DefaultResolver(importPath, fromDir string) (string, error) {
-	/*line foreign.goal:576*/ if dir, ok := moduleResolve(importPath, fromDir); ok {
-		/*line foreign.goal:577*/ return dir, nil
+	/*line foreign.goal:676*/ if dir, ok := moduleResolve(importPath, fromDir); ok {
+		/*line foreign.goal:677*/ return dir, nil
 	}
-	/*line foreign.goal:579*/ return goListResolve(importPath, fromDir)
+	/*line foreign.goal:679*/ key := moduleRoot(fromDir) + "\x00" + importPath
+	/*line foreign.goal:680*/ foreignCache.mu.Lock()
+	/*line foreign.goal:681*/ dir, ok := foreignCache.dirs[key]
+	/*line foreign.goal:682*/ foreignCache.mu.Unlock()
+	/*line foreign.goal:683*/ if ok {
+		/*line foreign.goal:684*/ return dir, nil
+	}
+	/*line foreign.goal:686*/ dir, err := goListResolve(importPath, fromDir)
+	/*line foreign.goal:687*/ if err != nil {
+		/*line foreign.goal:688*/ return "", err
+	}
+	/*line foreign.goal:690*/ foreignCache.mu.Lock()
+	/*line foreign.goal:691*/ foreignCache.dirs[key] = dir
+	/*line foreign.goal:692*/ foreignCache.mu.Unlock()
+	/*line foreign.goal:693*/ return dir, nil
 }
 
-//line foreign.goal:586
+//line foreign.goal:705
+var foreignCache = &foreignCacheT{dirs: map[string]string{}, facts: map[string]foreignFacts{}}
+
+//line foreign.goal:708
+type foreignCacheT struct {
+	mu    sync.Mutex
+	dirs  map[string]string
+	facts map[string]foreignFacts
+}
+
+//line foreign.goal:716
+func cachedForeignDecls(dir, alias, fromDir string) (foreignFacts, error) {
+	/*line foreign.goal:717*/ root := moduleRoot(fromDir)
+	/*line foreign.goal:718*/ if root != "" && (dir == root || strings.HasPrefix(dir, root+string(filepath.Separator))) {
+		/*line foreign.goal:719*/ return foreignDecls(dir, alias)
+	}
+	/*line foreign.goal:721*/ key := dir + "\x00" + alias
+	/*line foreign.goal:722*/ foreignCache.mu.Lock()
+	/*line foreign.goal:723*/ facts, ok := foreignCache.facts[key]
+	/*line foreign.goal:724*/ foreignCache.mu.Unlock()
+	/*line foreign.goal:725*/ if ok {
+		/*line foreign.goal:726*/ return facts, nil
+	}
+	/*line foreign.goal:728*/ facts, err := foreignDecls(dir, alias)
+	/*line foreign.goal:729*/ if err != nil {
+		/*line foreign.goal:730*/ return facts, err
+	}
+	/*line foreign.goal:732*/ foreignCache.mu.Lock()
+	/*line foreign.goal:733*/ foreignCache.facts[key] = facts
+	/*line foreign.goal:734*/ foreignCache.mu.Unlock()
+	/*line foreign.goal:735*/ return facts, nil
+}
+
+//line foreign.goal:739
+func moduleRoot(dir string) string {
+	/*line foreign.goal:740*/ abs, err := filepath.Abs(dir)
+	/*line foreign.goal:741*/ if err != nil {
+		/*line foreign.goal:742*/ return ""
+	}
+	/*line foreign.goal:744*/ for {
+		/*line foreign.goal:745*/ if isFile(filepath.Join(abs, "go.mod")) {
+			/*line foreign.goal:746*/ return abs
+		}
+		/*line foreign.goal:748*/ parent := filepath.Dir(abs)
+		/*line foreign.goal:749*/ if parent == abs {
+			/*line foreign.goal:750*/ return ""
+		}
+		/*line foreign.goal:752*/ abs = parent
+	}
+}
+
+//line foreign.goal:757
+func isFile(path string) bool {
+	/*line foreign.goal:758*/ fi, err := os.Stat(path)
+	/*line foreign.goal:759*/ return err == nil && fi.Mode().IsRegular()
+}
+
+//line foreign.goal:766
 func moduleResolve(importPath, fromDir string) (string, bool) {
-	/*line foreign.goal:587*/ dir, err := filepath.Abs(fromDir)
-	/*line foreign.goal:588*/ if err != nil {
-		/*line foreign.goal:589*/ return "", false
+	/*line foreign.goal:767*/ dir, err := filepath.Abs(fromDir)
+	/*line foreign.goal:768*/ if err != nil {
+		/*line foreign.goal:769*/ return "", false
 	}
-	/*line foreign.goal:591*/ for {
-		/*line foreign.goal:592*/ modPath, ok := readModulePath(filepath.Join(dir, "go.mod"))
-		/*line foreign.goal:593*/ if ok {
-			/*line foreign.goal:594*/ if importPath == modPath {
-				/*line foreign.goal:595*/ return dir, isDir(dir)
+	/*line foreign.goal:771*/ for {
+		/*line foreign.goal:772*/ modPath, ok := readModulePath(filepath.Join(dir, "go.mod"))
+		/*line foreign.goal:773*/ if ok {
+			/*line foreign.goal:774*/ if importPath == modPath {
+				/*line foreign.goal:775*/ return dir, isDir(dir)
 			}
-			/*line foreign.goal:597*/ if rest, under := strings.CutPrefix(importPath, modPath+"/"); under {
-				/*line foreign.goal:598*/ cand := filepath.Join(dir, filepath.FromSlash(rest))
-				/*line foreign.goal:599*/ return cand, isDir(cand)
+			/*line foreign.goal:777*/ if rest, under := strings.CutPrefix(importPath, modPath+"/"); under {
+				/*line foreign.goal:778*/ cand := filepath.Join(dir, filepath.FromSlash(rest))
+				/*line foreign.goal:779*/ return cand, isDir(cand)
 			}
-			/*line foreign.goal:601*/ return "", false
+			/*line foreign.goal:781*/ return "", false
 		}
-		/*line foreign.goal:603*/ parent := filepath.Dir(dir)
-		/*line foreign.goal:604*/ if parent == dir {
-			/*line foreign.goal:605*/ return "", false
+		/*line foreign.goal:783*/ parent := filepath.Dir(dir)
+		/*line foreign.goal:784*/ if parent == dir {
+			/*line foreign.goal:785*/ return "", false
 		}
-		/*line foreign.goal:607*/ dir = parent
+		/*line foreign.goal:787*/ dir = parent
 	}
 }
 
-//line foreign.goal:613
+//line foreign.goal:793
 func readModulePath(goMod string) (string, bool) {
-	/*line foreign.goal:614*/ data, err := os.ReadFile(goMod)
-	/*line foreign.goal:615*/ if err != nil {
-		/*line foreign.goal:616*/ return "", false
+	/*line foreign.goal:794*/ data, err := os.ReadFile(goMod)
+	/*line foreign.goal:795*/ if err != nil {
+		/*line foreign.goal:796*/ return "", false
 	}
-	/*line foreign.goal:618*/ for line := range strings.SplitSeq(string(data), "\n") {
-		/*line foreign.goal:619*/ line = strings.TrimSpace(line)
-		/*line foreign.goal:620*/ if rest, ok := strings.CutPrefix(line, "module"); ok {
-			/*line foreign.goal:621*/ return strings.TrimSpace(rest), true
+	/*line foreign.goal:798*/ for line := range strings.SplitSeq(string(data), "\n") {
+		/*line foreign.goal:799*/ line = strings.TrimSpace(line)
+		/*line foreign.goal:800*/ if rest, ok := strings.CutPrefix(line, "module"); ok {
+			/*line foreign.goal:801*/ return strings.TrimSpace(rest), true
 		}
 	}
-	/*line foreign.goal:624*/ return "", false
+	/*line foreign.goal:804*/ return "", false
 }
 
-//line foreign.goal:629
+//line foreign.goal:809
 func goListResolve(importPath, fromDir string) (string, error) {
-	/*line foreign.goal:630*/ cmd := exec.Command("go", "list", "-f", "{{.Dir}}", "--", importPath)
-	/*line foreign.goal:631*/ cmd.Dir = fromDir
-	/*line foreign.goal:632*/ out, err := cmd.Output()
-	/*line foreign.goal:633*/ if err != nil {
-		/*line foreign.goal:634*/ return "", err
+	/*line foreign.goal:810*/ cmd := exec.Command("go", "list", "-f", "{{.Dir}}", "--", importPath)
+	/*line foreign.goal:811*/ cmd.Dir = fromDir
+	/*line foreign.goal:812*/ out, err := cmd.Output()
+	/*line foreign.goal:813*/ if err != nil {
+		/*line foreign.goal:814*/ return "", err
 	}
-	/*line foreign.goal:636*/ return strings.TrimSpace(string(out)), nil
+	/*line foreign.goal:816*/ return strings.TrimSpace(string(out)), nil
 }
 
-//line foreign.goal:640
+//line foreign.goal:820
 func isDir(path string) bool {
-	/*line foreign.goal:641*/ fi, err := os.Stat(path)
-	/*line foreign.goal:642*/ return err == nil && fi.IsDir()
+	/*line foreign.goal:821*/ fi, err := os.Stat(path)
+	/*line foreign.goal:822*/ return err == nil && fi.IsDir()
 }

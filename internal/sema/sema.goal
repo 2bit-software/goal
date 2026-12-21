@@ -133,6 +133,23 @@ type Info struct {
 	// EmbeddedIfaces maps an in-file interface type name to the names of the
 	// interfaces it embeds (a qualified name like "io.Reader" survives intact).
 	EmbeddedIfaces map[string][]string
+	// TypeDecls maps each declared named type to its underlying form: "struct",
+	// "interface", or the goal text of any other underlying type (a named map, func or
+	// pointer, or an alias). A local type is keyed by its bare name; an exported type
+	// of a goal-authored import by its qualified spelling, `alias.T`. Unioned across a
+	// package's files by Merge and filled for imports by EnrichForeign, it is the one
+	// table through which the zero-value rule (ZeroSafety) and the backend's
+	// `...defaults` lowering resolve a named type.
+	TypeDecls map[string]string
+	// GoalPackages is the set of import aliases whose package is goal-authored (its
+	// directory holds .goal source), so its exported structs promise feature 08's
+	// zero-value safety to the importer as well. Filled by EnrichForeign.
+	GoalPackages map[string]bool
+	// GoalStructs maps each exported struct of a goal-authored import, keyed
+	// `alias.T`, to its exported fields with their goal types. The zero-value rule
+	// reads these rather than Structs, whose foreign entries come from generated Go
+	// when it exists and so carry lowered types (an Option[T] field reads `*T`).
+	GoalStructs map[string][]Field
 }
 
 // New returns an *Info with every map field initialized to an empty (non-nil)
@@ -152,5 +169,8 @@ func New() *Info {
 		ForeignMethods: map[string]FuncSig{},
 		Interfaces:     map[string][]Method{},
 		EmbeddedIfaces: map[string][]string{},
+		TypeDecls:      map[string]string{},
+		GoalPackages:   map[string]bool{},
+		GoalStructs:    map[string][]Field{},
 	}
 }

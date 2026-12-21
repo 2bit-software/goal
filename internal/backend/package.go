@@ -15,110 +15,153 @@ import (
 	"strings"
 )
 
-//line package.goal:37
+//line package.goal:38
 func TranspilePackage(pkg *project.Package) (pipeline.PackageOutput, error) {
-	/*line package.goal:38*/ files := make([]*ast.File, len(pkg.Files))
-	/*line package.goal:39*/ for i, f := range pkg.Files {
-		/*line package.goal:40*/ parsed, err := parser.ParseFile(f.Src)
-		/*line package.goal:41*/ if err != nil {
-			/*line package.goal:42*/ return pipeline.PackageOutput{}, fmt.Errorf("%s: parse: %w", f.Name, err)
-		}
-		/*line package.goal:44*/ files[i] = parsed
+	/*line package.goal:39*/ files, info, err := resolvePackage(pkg)
+	/*line package.goal:40*/ if err != nil {
+		/*line package.goal:41*/ return pipeline.PackageOutput{}, err
 	}
-	/*line package.goal:47*/ info := sema.ResolvePackage(files)
-	/*line package.goal:48*/ enrichForeign(info, files, pkg.Dir)
-	/*line package.goal:54*/ out, unresolved, err := emitPackage(pkg, files, info, true, nil)
-	/*line package.goal:55*/ if err != nil {
-		/*line package.goal:56*/ return pipeline.PackageOutput{}, err
-	}
-	/*line package.goal:58*/ if len(unresolved) == 0 {
-		/*line package.goal:59*/ return out, nil
-	}
-	/*line package.goal:66*/ resolved := resolveMatchProbes(pkg.Name, out.Files, unresolved)
-	/*line package.goal:67*/ final, _, err := emitPackage(pkg, files, info, false, resolved)
-	/*line package.goal:68*/ if err != nil {
-		/*line package.goal:69*/ return pipeline.PackageOutput{}, err
-	}
-	/*line package.goal:71*/ return final, nil
+	/*line package.goal:43*/ return emitResolved(pkg, files, info)
 }
 
-//line package.goal:79
-func emitPackage(pkg *project.Package, files []*ast.File, info *sema.Info, probeMode bool, resolved map[string]string) (pipeline.PackageOutput, []matchProbe, error) {
-	/*line package.goal:80*/ var out pipeline.PackageOutput
+//line package.goal:49
+type Analysis struct {
+	files []*ast.File
+	info  *sema.Info
+	Diags [][]sema.Diagnostic
+}
 
-	/*line package.goal:81*/
-	var usedOption bool
+//line package.goal:58
+func AnalyzePackage(pkg *project.Package) (*Analysis, error) {
+	/*line package.goal:59*/ files, info, err := resolvePackage(pkg)
+	/*line package.goal:60*/ if err != nil {
+		/*line package.goal:61*/ return nil, err
+	}
+	/*line package.goal:63*/ srcs := make([]string, len(pkg.Files))
+	/*line package.goal:64*/ for i, f := range pkg.Files {
+		/*line package.goal:65*/ srcs[i] = f.Src
+	}
+	/*line package.goal:67*/ return &Analysis{files: files, info: info, Diags: sema.CheckPackageFiles(srcs, files, info)}, nil
+}
 
-	/*line package.goal:82*/
-	var unresolved []matchProbe
+//line package.goal:71
+func (a *Analysis) Info() *sema.Info {
+	/*line package.goal:72*/ return a.info
+}
 
-	/*line package.goal:83*/
-	for i, f := range pkg.Files {
-		/*line package.goal:84*/ fileTag := "f" + strconv.Itoa(i)
-		/*line package.goal:85*/ goSrc, fileUsedOption, fileWarns, fileUnresolved, err := emitFileProbe(files[i], info, true, f.Name, fileTag, probeMode, resolved)
+//line package.goal:76
+func EmitAnalyzed(pkg *project.Package, a *Analysis) (pipeline.PackageOutput, error) {
+	/*line package.goal:77*/ return emitResolved(pkg, a.files, a.info)
+}
+
+//line package.goal:82
+func resolvePackage(pkg *project.Package) ([]*ast.File, *sema.Info, error) {
+	/*line package.goal:83*/ files := make([]*ast.File, len(pkg.Files))
+	/*line package.goal:84*/ for i, f := range pkg.Files {
+		/*line package.goal:85*/ parsed, err := parser.ParseFile(f.Src)
 		/*line package.goal:86*/ if err != nil {
-			/*line package.goal:87*/ return pipeline.PackageOutput{}, nil, fmt.Errorf("%s: %w", f.Name, err)
+			/*line package.goal:87*/ return nil, nil, fmt.Errorf("%s: parse: %w", f.Name, err)
 		}
-		/*line package.goal:89*/ usedOption = usedOption || fileUsedOption
-		/*line package.goal:90*/ unresolved = append(unresolved, fileUnresolved...)
-		/*line package.goal:91*/ out.Warnings = append(out.Warnings, fileWarns...)
-		/*line package.goal:92*/ formatted, err := GoFormatter{}.Format([]byte(goSrc))
-		/*line package.goal:93*/ if err != nil {
-			/*line package.goal:94*/ return pipeline.PackageOutput{}, nil, fmt.Errorf("%s: generated Go did not parse: %w\n--- generated ---\n%s", f.Name, err, goSrc)
+		/*line package.goal:89*/ files[i] = parsed
+	}
+	/*line package.goal:91*/ info := sema.ResolvePackage(files)
+	/*line package.goal:92*/ enrichForeign(info, files, pkg.Dir)
+	/*line package.goal:93*/ return files, info, nil
+}
+
+//line package.goal:97
+func emitResolved(pkg *project.Package, files []*ast.File, info *sema.Info) (pipeline.PackageOutput, error) {
+	/*line package.goal:102*/ out, unresolved, err := emitPackage(pkg, files, info, true, nil)
+	/*line package.goal:103*/ if err != nil {
+		/*line package.goal:104*/ return pipeline.PackageOutput{}, err
+	}
+	/*line package.goal:106*/ if len(unresolved) == 0 {
+		/*line package.goal:107*/ return out, nil
+	}
+	/*line package.goal:114*/ resolved := resolveMatchProbes(pkg.Name, out.Files, unresolved)
+	/*line package.goal:115*/ final, _, err := emitPackage(pkg, files, info, false, resolved)
+	/*line package.goal:116*/ if err != nil {
+		/*line package.goal:117*/ return pipeline.PackageOutput{}, err
+	}
+	/*line package.goal:119*/ return final, nil
+}
+
+//line package.goal:127
+func emitPackage(pkg *project.Package, files []*ast.File, info *sema.Info, probeMode bool, resolved map[string]string) (pipeline.PackageOutput, []matchProbe, error) {
+	/*line package.goal:128*/ var out pipeline.PackageOutput
+	/*line package.goal:129*/ var usedOption bool
+	/*line package.goal:130*/ var unresolved []matchProbe
+	/*line package.goal:131*/ for i, f := range pkg.Files {
+		/*line package.goal:132*/ fileTag := "f" + strconv.Itoa(i)
+		/*line package.goal:133*/ goSrc, fileUsedOption, fileWarns, fileUnresolved, err := emitFileProbe(files[i], info, true, f.Name, fileTag, probeMode, resolved)
+		/*line package.goal:134*/ if err != nil {
+			/*line package.goal:135*/ return pipeline.PackageOutput{}, nil, fmt.Errorf("%s: %w", f.Name, err)
 		}
-		/*line package.goal:99*/ gen := goName(f.Name)
-		/*line package.goal:100*/ mapped, err := pipeline.AddLineDirectives(f.Src, string(formatted), f.Name, gen)
-		/*line package.goal:101*/ if err != nil {
-			/*line package.goal:102*/ return pipeline.PackageOutput{}, nil, fmt.Errorf("%s: line directives: %w", f.Name, err)
+		/*line package.goal:137*/ usedOption = usedOption || fileUsedOption
+		/*line package.goal:138*/ unresolved = append(unresolved, fileUnresolved...)
+		/*line package.goal:139*/ out.Warnings = append(out.Warnings, fileWarns...)
+		/*line package.goal:140*/ formatted, err := GoFormatter{}.Format([]byte(goSrc))
+		/*line package.goal:141*/ if err != nil {
+			/*line package.goal:142*/ return pipeline.PackageOutput{}, nil, fmt.Errorf("%s: generated Go did not parse: %w\n--- generated ---\n%s", f.Name, err, goSrc)
 		}
-		/*line package.goal:104*/ out.Files = append(out.Files, pipeline.GoFile{Name: gen, Go: mapped})
-		/*line package.goal:106*/ testSrc, testUsedOption, err := emitDoctests(files[i], info, true, f.Name)
-		/*line package.goal:107*/ if err != nil {
-			/*line package.goal:108*/ return pipeline.PackageOutput{}, nil, fmt.Errorf("%s: doctests: %w", f.Name, err)
+		/*line package.goal:147*/ gen := goName(f.Name)
+		/*line package.goal:148*/ mapped, err := pipeline.AddLineDirectives(f.Src, string(formatted), f.Name, gen)
+		/*line package.goal:149*/ if err != nil {
+			/*line package.goal:150*/ return pipeline.PackageOutput{}, nil, fmt.Errorf("%s: line directives: %w", f.Name, err)
 		}
-		/*line package.goal:110*/ usedOption = usedOption || testUsedOption
-		/*line package.goal:111*/ if testSrc != "" {
-			/*line package.goal:112*/ ft, err := GoFormatter{}.Format([]byte(testSrc))
-			/*line package.goal:113*/ if err != nil {
-				/*line package.goal:114*/ return pipeline.PackageOutput{}, nil, fmt.Errorf("%s: generated test did not parse: %w\n--- generated ---\n%s", f.Name, err, testSrc)
+		/*line package.goal:152*/ out.Files = append(out.Files, pipeline.GoFile{Name: gen, Go: mapped})
+		/*line package.goal:154*/ testSrc, testUsedOption, err := emitDoctests(files[i], info, true, f.Name)
+		/*line package.goal:155*/ if err != nil {
+			/*line package.goal:156*/ return pipeline.PackageOutput{}, nil, fmt.Errorf("%s: doctests: %w", f.Name, err)
+		}
+		/*line package.goal:158*/ usedOption = usedOption || testUsedOption
+		/*line package.goal:159*/ if testSrc != "" {
+			/*line package.goal:160*/ ft, err := GoFormatter{}.Format([]byte(testSrc))
+			/*line package.goal:161*/ if err != nil {
+				/*line package.goal:162*/ return pipeline.PackageOutput{}, nil, fmt.Errorf("%s: generated test did not parse: %w\n--- generated ---\n%s", f.Name, err, testSrc)
 			}
-			/*line package.goal:116*/ out.Tests = append(out.Tests, pipeline.GoFile{Name: testName(f.Name), Go: string(ft)})
+			/*line package.goal:164*/ out.Tests = append(out.Tests, pipeline.GoFile{Name: testName(f.Name), Go: string(ft)})
 		}
 	}
-	/*line package.goal:120*/ if needsResultPrelude(info) {
-		/*line package.goal:121*/ preludeGo, err := GoFormatter{}.Format([]byte("package " + pkg.Name + "\n\n" + resultPrelude + "\n"))
-		/*line package.goal:122*/ if err != nil {
-			/*line package.goal:123*/ return pipeline.PackageOutput{}, nil, fmt.Errorf("prelude: %w", err)
+	/*line package.goal:168*/ if needsResultPrelude(info) {
+		/*line package.goal:169*/ preludeGo, err := GoFormatter{}.Format([]byte("package " + pkg.Name + "\n\n" + resultPrelude + "\n"))
+		/*line package.goal:170*/ if err != nil {
+			/*line package.goal:171*/ return pipeline.PackageOutput{}, nil, fmt.Errorf("prelude: %w", err)
 		}
-		/*line package.goal:125*/ out.Files = append(out.Files, pipeline.GoFile{Name: "goal_prelude.go", Go: string(preludeGo)})
+		/*line package.goal:173*/ out.Files = append(out.Files, pipeline.GoFile{Name: "goal_prelude.go", Go: string(preludeGo)})
 	}
-	/*line package.goal:129*/ if usedOption {
-		/*line package.goal:130*/ optionGo, err := GoFormatter{}.Format([]byte("package " + pkg.Name + "\n\n" + optionPrelude + "\n"))
-		/*line package.goal:131*/ if err != nil {
-			/*line package.goal:132*/ return pipeline.PackageOutput{}, nil, fmt.Errorf("option prelude: %w", err)
+	/*line package.goal:177*/ if codecs := genPackageEnumCodecs(pkg.Name, files, info); codecs != "" {
+		/*line package.goal:178*/ codecsGo, err := GoFormatter{}.Format([]byte(codecs))
+		/*line package.goal:179*/ if err != nil {
+			/*line package.goal:180*/ return pipeline.PackageOutput{}, nil, fmt.Errorf("enum codecs: %w", err)
 		}
-		/*line package.goal:134*/ out.Files = append(out.Files, pipeline.GoFile{Name: "goal_options.go", Go: string(optionGo)})
+		/*line package.goal:182*/ out.Files = append(out.Files, pipeline.GoFile{Name: "goal_enums.go", Go: string(codecsGo)})
 	}
-	/*line package.goal:136*/ return out, unresolved, nil
+	/*line package.goal:186*/ if usedOption {
+		/*line package.goal:187*/ optionGo, err := GoFormatter{}.Format([]byte("package " + pkg.Name + "\n\n" + optionPrelude + "\n"))
+		/*line package.goal:188*/ if err != nil {
+			/*line package.goal:189*/ return pipeline.PackageOutput{}, nil, fmt.Errorf("option prelude: %w", err)
+		}
+		/*line package.goal:191*/ out.Files = append(out.Files, pipeline.GoFile{Name: "goal_options.go", Go: string(optionGo)})
+	}
+	/*line package.goal:193*/ return out, unresolved, nil
 }
 
-//line package.goal:149
+//line package.goal:206
 func enrichForeign(info *sema.Info, files []*ast.File, dir string) {
-	/*line package.goal:150*/ var imports []*ast.ImportSpec
-
-	/*line package.goal:151*/
-	for _, f := range files {
-		/*line package.goal:152*/ imports = append(imports, f.Imports...)
+	/*line package.goal:207*/ var imports []*ast.ImportSpec
+	/*line package.goal:208*/ for _, f := range files {
+		/*line package.goal:209*/ imports = append(imports, f.Imports...)
 	}
-	/*line package.goal:154*/ sema.EnrichForeign(info, imports, dir, nil)
+	/*line package.goal:211*/ sema.EnrichForeign(info, imports, dir, nil)
 }
 
-//line package.goal:158
+//line package.goal:215
 func goName(goalName string) string {
-	/*line package.goal:159*/ return strings.TrimSuffix(goalName, project.Ext) + ".go"
+	/*line package.goal:216*/ return strings.TrimSuffix(goalName, project.Ext) + ".go"
 }
 
-//line package.goal:163
+//line package.goal:220
 func testName(goalName string) string {
-	/*line package.goal:164*/ return strings.TrimSuffix(goalName, project.Ext) + "_test.go"
+	/*line package.goal:221*/ return strings.TrimSuffix(goalName, project.Ext) + "_test.go"
 }

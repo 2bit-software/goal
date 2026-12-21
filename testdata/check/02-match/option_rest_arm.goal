@@ -1,0 +1,13 @@
+package app
+
+// A `_` rest-arm closes an Option or Result match over the variant it does not name,
+// as it closes an enum match. No diagnostic.
+
+func get(o Option[int]) int {
+	n := 0
+	match o {
+		Option.Some(v) => { n = v }
+		_ => { n = -1 }
+	}
+	return n
+}

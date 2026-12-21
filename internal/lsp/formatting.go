@@ -13,9 +13,7 @@ import (
 //line formatting.goal:16
 func (s *Server) formatting(raw json.RawMessage) []TextEdit {
 	/*line formatting.goal:17*/ var p DocumentFormattingParams
-
-	/*line formatting.goal:18*/
-	if !s.decode(raw, &p, "formatting") {
+	/*line formatting.goal:18*/ if !s.decode(raw, &p, "formatting") {
 		/*line formatting.goal:19*/ return nil
 	}
 	/*line formatting.goal:21*/ text, _, ok := s.buffer(p.TextDocument.URI)

@@ -20,9 +20,7 @@ func CheckImplements(p *Package) []Diagnostic {
 		/*line implements.goal:26*/ return nil
 	}
 	/*line implements.goal:28*/ var diags []Diagnostic
-
-	/*line implements.goal:29*/
-	for i, gf := range p.goalFiles {
+	/*line implements.goal:29*/ for i, gf := range p.goalFiles {
 		/*line implements.goal:30*/ path := p.Src.Files[i].Path
 		/*line implements.goal:31*/ for _, c := range implementsClauses(gf) {
 			/*line implements.goal:32*/ tObj := p.Lookup(c.typeName)
@@ -55,15 +53,13 @@ func verifyImplements(p *Package, T types.Type, typeName, iface string, pos toke
 	/*line implements.goal:61*/ if wrongType {
 		/*line implements.goal:62*/ code, what = "method-signature-mismatch", "wrong signature for method"
 	}
-	/*line implements.goal:64*/ return &Diagnostic{Pos: pos, Severity: sema.Severity(sema.Severity_Error{}), Feature: "07-implements", Code: code, Message: fmt.Sprintf("type `%s` does not implement `%s`: %s `%s`", typeName, iface, what, method.Name())}
+	/*line implements.goal:64*/ return &Diagnostic{Pos: pos, Severity: sema.Severity{Variant: sema.Severity_Error{}}, Feature: "07-implements", Code: code, Message: fmt.Sprintf("type `%s` does not implement `%s`: %s `%s`", typeName, iface, what, method.Name())}
 }
 
 //line implements.goal:77
 func resolveInterface(p *Package, iface string) *types.Interface {
 	/*line implements.goal:78*/ var obj types.Object
-
-	/*line implements.goal:79*/
-	if dot := strings.LastIndex(iface, "."); dot >= 0 {
+	/*line implements.goal:79*/ if dot := strings.LastIndex(iface, "."); dot >= 0 {
 		/*line implements.goal:80*/ qual, name := iface[:dot], iface[dot+1:]
 		/*line implements.goal:81*/ for _, imp := range p.Types.Imports() {
 			/*line implements.goal:82*/ if imp.Name() == qual {
@@ -94,9 +90,7 @@ type implClause struct {
 //line implements.goal:114
 func implementsClauses(f *goalast.File) []implClause {
 	/*line implements.goal:115*/ var out []implClause
-
-	/*line implements.goal:116*/
-	for _, d := range f.Decls {
+	/*line implements.goal:116*/ for _, d := range f.Decls {
 		/*line implements.goal:117*/ gd, ok := d.(*goalast.GenDecl)
 		/*line implements.goal:118*/ if !ok || gd.Tok != goaltoken.TYPE {
 			/*line implements.goal:119*/ continue

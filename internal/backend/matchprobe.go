@@ -18,9 +18,7 @@ import (
 func resolveMatchProbes(pkgName string, goFiles []pipeline.GoFile, unresolved []matchProbe) map[string]string {
 	/*line matchprobe.goal:31*/ fset := token.NewFileSet()
 	/*line matchprobe.goal:32*/ var files []*goast.File
-
-	/*line matchprobe.goal:33*/
-	for _, gf := range goFiles {
+	/*line matchprobe.goal:33*/ for _, gf := range goFiles {
 		/*line matchprobe.goal:34*/ f, err := parser.ParseFile(fset, gf.Name, gf.Go, parser.SkipObjectResolution)
 		/*line matchprobe.goal:35*/ if err != nil {
 			/*line matchprobe.goal:36*/ return map[string]string{}

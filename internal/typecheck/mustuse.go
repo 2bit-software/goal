@@ -19,9 +19,7 @@ func CheckMustUse(p *Package) []Diagnostic {
 		/*line mustuse.goal:37*/ return nil
 	}
 	/*line mustuse.goal:39*/ var diags []Diagnostic
-
-	/*line mustuse.goal:40*/
-	diags = append(diags, checkDiscardedError(p)...)
+	/*line mustuse.goal:40*/ diags = append(diags, checkDiscardedError(p)...)
 	/*line mustuse.goal:41*/ diags = append(diags, checkDroppedField(p)...)
 	/*line mustuse.goal:42*/ return diags
 }
@@ -29,9 +27,7 @@ func CheckMustUse(p *Package) []Diagnostic {
 //line mustuse.goal:47
 func checkDiscardedError(p *Package) []Diagnostic {
 	/*line mustuse.goal:48*/ var diags []Diagnostic
-
-	/*line mustuse.goal:49*/
-	for _, f := range p.Files {
+	/*line mustuse.goal:49*/ for _, f := range p.Files {
 		/*line mustuse.goal:50*/ ast.Inspect(f, func(n ast.Node) bool {
 			/*line mustuse.goal:51*/ if as, ok := n.(*ast.AssignStmt); ok {
 				/*line mustuse.goal:52*/ if d := discardedResultError(p, as); d != nil {
@@ -59,7 +55,7 @@ func discardedResultError(p *Package, as *ast.AssignStmt) *Diagnostic {
 	}
 	/*line mustuse.goal:80*/ sig, ok := p.Sema.FuncSignatures[callee.Name]
 	/*line mustuse.goal:82*/ var isOpenResult bool
-	switch sig.Mode.(type) {
+	switch sig.Mode.Variant.(type) {
 	case sema.Mode_ModeResult:
 		isOpenResult = true
 	default:
@@ -71,7 +67,7 @@ func discardedResultError(p *Package, as *ast.AssignStmt) *Diagnostic {
 	/*line mustuse.goal:89*/ if !isBlank(as.Lhs[1]) {
 		/*line mustuse.goal:90*/ return nil
 	}
-	/*line mustuse.goal:92*/ return &Diagnostic{Pos: p.Fset.Position(as.Lhs[1].Pos()), Severity: sema.Severity(sema.Severity_Error{}), Feature: "03-result", Code: "discarded-result-error", Message: fmt.Sprintf("the error from `%s` is discarded with `_`; consume the Result with `match`, `?`, or bind and inspect the error", callee.Name)}
+	/*line mustuse.goal:92*/ return &Diagnostic{Pos: p.Fset.Position(as.Lhs[1].Pos()), Severity: sema.Severity{Variant: sema.Severity_Error{}}, Feature: "03-result", Code: "discarded-result-error", Message: fmt.Sprintf("the error from `%s` is discarded with `_`; consume the Result with `match`, `?`, or bind and inspect the error", callee.Name)}
 }
 
 //line mustuse.goal:112
@@ -83,9 +79,7 @@ func checkDroppedField(p *Package) []Diagnostic {
 	}
 	/*line mustuse.goal:119*/ sort.Strings(names)
 	/*line mustuse.goal:121*/ var diags []Diagnostic
-
-	/*line mustuse.goal:122*/
-	for _, sname := range names {
+	/*line mustuse.goal:122*/ for _, sname := range names {
 		/*line mustuse.goal:123*/ st := structType(p, sname)
 		/*line mustuse.goal:124*/ if st == nil {
 			/*line mustuse.goal:125*/ continue
@@ -140,9 +134,9 @@ func optionDeclared(p *Package, sname, fname string) bool {
 func droppedFieldDiag(p *Package, sname, fname, kind string, v *types.Var) Diagnostic {
 	/*line mustuse.goal:185*/ pos := p.Fset.Position(v.Pos())
 	/*line mustuse.goal:186*/ if v.Exported() {
-		/*line mustuse.goal:187*/ return Diagnostic{Pos: pos, Severity: sema.Severity(sema.Severity_Warning{}), Feature: "03-result", Code: "unresolved-dropped-field", Message: fmt.Sprintf("exported field `%s.%s` holds a %s but is never read in this package; cannot prove it is consulted elsewhere", sname, fname, kind)}
+		/*line mustuse.goal:187*/ return Diagnostic{Pos: pos, Severity: sema.Severity{Variant: sema.Severity_Warning{}}, Feature: "03-result", Code: "unresolved-dropped-field", Message: fmt.Sprintf("exported field `%s.%s` holds a %s but is never read in this package; cannot prove it is consulted elsewhere", sname, fname, kind)}
 	}
-	/*line mustuse.goal:195*/ return Diagnostic{Pos: pos, Severity: sema.Severity(sema.Severity_Error{}), Feature: "03-result", Code: "dropped-stored-result", Message: fmt.Sprintf("field `%s.%s` stores a %s that is never consulted; match it, propagate it, or read it", sname, fname, kind)}
+	/*line mustuse.goal:195*/ return Diagnostic{Pos: pos, Severity: sema.Severity{Variant: sema.Severity_Error{}}, Feature: "03-result", Code: "dropped-stored-result", Message: fmt.Sprintf("field `%s.%s` stores a %s that is never consulted; match it, propagate it, or read it", sname, fname, kind)}
 }
 
 //line mustuse.goal:207

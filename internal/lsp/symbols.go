@@ -14,9 +14,7 @@ import (
 //line symbols.goal:16
 func (s *Server) documentSymbols(raw json.RawMessage) []DocumentSymbol {
 	/*line symbols.goal:17*/ var p DocumentSymbolParams
-
-	/*line symbols.goal:18*/
-	if !s.decode(raw, &p, "documentSymbol") {
+	/*line symbols.goal:18*/ if !s.decode(raw, &p, "documentSymbol") {
 		/*line symbols.goal:19*/ return []DocumentSymbol{}
 	}
 	/*line symbols.goal:21*/ text, _, ok := s.buffer(p.TextDocument.URI)
@@ -51,42 +49,34 @@ func symbolsFor(src string, d ast.Decl) []DocumentSymbol {
 		if decl.Recv != nil {
 			/*line symbols.goal:58*/ kind = symMethod
 		}
-		detail := ""
-		switch decl.Mod.(type) {
-		case ast.FuncMod_FuncFrom:
-			detail = "from func"
-		case ast.FuncMod_FuncDerive:
-			detail = "derive func"
-		}
-		return single(src, decl.Name, kind, detail, decl.Pos(), decl.End())
+		return single(src, decl.Name, kind, funcModDetail(decl.Mod), decl.Pos(), decl.End())
 	case *ast.GenDecl:
 		if decl.Tok != token.TYPE {
-			/*line symbols.goal:74*/ return nil
+			/*line symbols.goal:63*/ return nil
 		}
 		var out []DocumentSymbol
-
 		for _, sp := range decl.Specs {
-			/*line symbols.goal:78*/ ts, ok := sp.(*ast.TypeSpec)
-			/*line symbols.goal:79*/ if !ok {
-				/*line symbols.goal:80*/ continue
+			/*line symbols.goal:67*/ ts, ok := sp.(*ast.TypeSpec)
+			/*line symbols.goal:68*/ if !ok {
+				/*line symbols.goal:69*/ continue
 			}
-			/*line symbols.goal:82*/ start := ts.Pos()
-			/*line symbols.goal:83*/ if len(decl.Specs) == 1 {
-				/*line symbols.goal:84*/ start = decl.Pos()
+			/*line symbols.goal:71*/ start := ts.Pos()
+			/*line symbols.goal:72*/ if len(decl.Specs) == 1 {
+				/*line symbols.goal:73*/ start = decl.Pos()
 			}
-			/*line symbols.goal:86*/ out = append(out, single(src, ts.Name, typeSpecKind(ts), "", start, ts.End())...)
+			/*line symbols.goal:75*/ out = append(out, single(src, ts.Name, typeSpecKind(ts), "", start, ts.End())...)
 		}
 		return out
 	}
-	/*line symbols.goal:90*/ return nil
+	/*line symbols.goal:79*/ return nil
 }
 
-//line symbols.goal:95
+//line symbols.goal:84
 func typeSpecKind(ts *ast.TypeSpec) int {
-	/*line symbols.goal:96*/ if ts.Assign != (token.Pos{}) {
-		/*line symbols.goal:97*/ return symClass
+	/*line symbols.goal:85*/ if ts.Assign != (token.Pos{}) {
+		/*line symbols.goal:86*/ return symClass
 	}
-	/*line symbols.goal:99*/ switch ts.Type.(type) {
+	/*line symbols.goal:88*/ switch ts.Type.(type) {
 	case *ast.StructType:
 		return symStruct
 	case *ast.InterfaceType:
@@ -96,17 +86,29 @@ func typeSpecKind(ts *ast.TypeSpec) int {
 	}
 }
 
-//line symbols.goal:112
+//line symbols.goal:101
 func single(src string, name *ast.Ident, kind int, detail string, start, end token.Pos) []DocumentSymbol {
-	/*line symbols.goal:113*/ if name == nil || name.Name == "" {
-		/*line symbols.goal:114*/ return nil
+	/*line symbols.goal:102*/ if name == nil || name.Name == "" {
+		/*line symbols.goal:103*/ return nil
 	}
-	/*line symbols.goal:116*/ return []DocumentSymbol{{Name: name.Name, Detail: detail, Kind: kind, Range: rangeOf(src, start.Offset, end.Offset), SelectionRange: rangeOf(src, name.Pos().Offset, name.End().Offset)}}
+	/*line symbols.goal:105*/ return []DocumentSymbol{{Name: name.Name, Detail: detail, Kind: kind, Range: rangeOf(src, start.Offset, end.Offset), SelectionRange: rangeOf(src, name.Pos().Offset, name.End().Offset)}}
 }
 
-//line symbols.goal:126
+//line symbols.goal:115
 func rangeOf(srcText string, startOff, endOff int) Range {
-	/*line symbols.goal:127*/ s := token.OffsetToPosition(srcText, startOff)
-	/*line symbols.goal:128*/ e := token.OffsetToPosition(srcText, endOff)
-	/*line symbols.goal:129*/ return Range{Start: Position{Line: s.Line - 1, Character: s.Col - 1}, End: Position{Line: e.Line - 1, Character: e.Col - 1}}
+	/*line symbols.goal:116*/ s := token.OffsetToPosition(srcText, startOff)
+	/*line symbols.goal:117*/ e := token.OffsetToPosition(srcText, endOff)
+	/*line symbols.goal:118*/ return Range{Start: Position{Line: s.Line - 1, Character: s.Col - 1}, End: Position{Line: e.Line - 1, Character: e.Col - 1}}
+}
+
+//line symbols.goal:127
+func funcModDetail(m ast.FuncMod) string {
+	/*line symbols.goal:128*/ switch m.Variant.(type) {
+	case ast.FuncMod_FuncFrom:
+		return "from func"
+	case ast.FuncMod_FuncDerive:
+		return "derive func"
+	default:
+		return ""
+	}
 }

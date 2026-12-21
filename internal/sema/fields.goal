@@ -35,15 +35,14 @@ import (
 // this file is deferred with a located Warning (a false "complete" is worse than an
 // honest "cannot tell here"); a spread-completed literal is clean.
 func CheckFields(file *ast.File, info *Info) []Diagnostic {
-	decls := buildDeclKinds(file)
 	var diags []Diagnostic
 	ast.Walk(visitorFunc(func(n ast.Node) bool {
 		match n {
 			*ast.CompositeLit(x) => {
-				diags = append(diags, checkStructLit(x, info, decls)...)
+				diags = append(diags, checkStructLit(x, info)...)
 			}
 			*ast.VariantLit(x) => {
-				diags = append(diags, checkVariantLit(x, info, decls)...)
+				diags = append(diags, checkVariantLit(x, info)...)
 			}
 			_ => {}
 		}
@@ -52,29 +51,31 @@ func CheckFields(file *ast.File, info *Info) []Diagnostic {
 	return diags
 }
 
-// checkStructLit checks one composite literal. It acts only on a literal whose type
-// is named at the site as a bare identifier (`T{…}`): a known struct is checked for
-// completeness; an unknown but keyed literal type is deferred with a Warning. A
-// `...defaults`/`...derive(src)` spread makes the literal complete by construction —
-// the owning pass (defaults/derive) fills and validates the unnamed fields — so this
-// check steps aside. Literals with a non-Ident type (slice/array/map element types,
-// `pkg.T{…}`, generic instantiations) and bare `{…}` elements are not this check's to
-// assert and are skipped.
-func checkStructLit(lit *ast.CompositeLit, info *Info, decls map[string]string) []Diagnostic {
-	name, ok := identName(lit.Type)
-	if !ok {
+// checkStructLit checks one composite literal whose type is named at the site: a
+// local struct (`T{…}`), or an exported struct of a goal-authored import
+// (`pkg.T{…}`), whose exported fields carry the same promise across the package
+// boundary. A known struct is checked for unsafe omissions; an unknown local but
+// keyed literal type is deferred with a Warning. A `...defaults`/`...derive(src)`
+// spread makes the literal complete by construction — the owning pass
+// (defaults/derive) fills and validates the unnamed fields — so this check steps
+// aside, as it does for a positional literal, which Go requires to be complete.
+// Literals of a plain-Go import's type (an imported Go struct carries no such
+// promise), slice/array/map element types, generic instantiations and bare `{…}`
+// elements are not this check's to assert and are skipped.
+func checkStructLit(lit *ast.CompositeLit, info *Info) []Diagnostic {
+	name, fields, known, local := literalStruct(lit.Type, info)
+	if name == "" {
 		return nil
 	}
-	if litHasSpread(lit) {
+	if litHasSpread(lit) || litIsPositional(lit) {
 		return nil
 	}
 	present := litKeys(lit)
-	fields, known := info.Structs[name]
 	if !known {
-		// Only defer on something that actually reads like a keyed composite literal;
-		// a non-keyed `IDENT{…}` is a block/conversion/element we cannot and should not
-		// judge.
-		if len(present) == 0 {
+		// Only defer on something that actually reads like a keyed composite literal
+		// of a local type; a non-keyed `IDENT{…}` is a block/conversion/element we
+		// cannot and should not judge.
+		if !local || len(present) == 0 {
 			return nil
 		}
 		return []Diagnostic{{
@@ -96,7 +97,7 @@ func checkStructLit(lit *ast.CompositeLit, info *Info, decls map[string]string) 
 		if present[f.Name] {
 			continue
 		}
-		reason := ZeroSafety(f.Type, decls, info, 0)
+		reason := ZeroSafety(f.Type, info, 0)
 		if reason == "" {
 			continue
 		}
@@ -117,7 +118,7 @@ func checkStructLit(lit *ast.CompositeLit, info *Info, decls map[string]string) 
 // variant has no `...defaults` escape, so every declared field must be named; a
 // data-less variant is trivially complete. An unknown enum (or a non-variant tag) is
 // skipped silently — the qualifier is not this check's concern.
-func checkVariantLit(lit *ast.VariantLit, info *Info, decls map[string]string) []Diagnostic {
+func checkVariantLit(lit *ast.VariantLit, info *Info) []Diagnostic {
 	enumName := exprName(lit.Enum)
 	enumDecl := info.Enums[enumName]
 	if enumDecl == nil || lit.Variant == nil {
@@ -136,7 +137,7 @@ func checkVariantLit(lit *ast.VariantLit, info *Info, decls map[string]string) [
 		if present[f.Name] {
 			continue
 		}
-		reason := ZeroSafety(f.Type, decls, info, 0)
+		reason := ZeroSafety(f.Type, info, 0)
 		if reason == "" {
 			continue
 		}
@@ -165,11 +166,10 @@ func checkVariantLit(lit *ast.VariantLit, info *Info, decls map[string]string) [
 // checker and the transpiler never disagree; only `...defaults` literals of an in-file
 // struct are judged (an unknown type, or a non-Ident/`pkg.T{…}` type, is not ours).
 func CheckUnsafeDefaults(file *ast.File, info *Info) []Diagnostic {
-	decls := buildDeclKinds(file)
 	var diags []Diagnostic
 	ast.Walk(visitorFunc(func(n ast.Node) bool {
 		if lit, ok := n.(*ast.CompositeLit); ok {
-			diags = append(diags, checkUnsafeDefaults(lit, info, decls)...)
+			diags = append(diags, checkUnsafeDefaults(lit, info)...)
 		}
 		return true
 	}), file)
@@ -177,22 +177,18 @@ func CheckUnsafeDefaults(file *ast.File, info *Info) []Diagnostic {
 }
 
 // checkUnsafeDefaults checks one composite literal. It acts only on a `T{…, ...defaults}`
-// literal whose type is a bare identifier naming an in-file struct: for every field the
-// spread would fill (declared but not keyed at the site — a `Field: _` skip counts as
-// keyed, so it is never flagged), a type with no safe zero (ZeroSafety != "") is an
-// Error located at the spread. A literal with no `...defaults` spread, a non-struct or
-// unknown type, or a non-Ident type is not this check's concern.
-func checkUnsafeDefaults(lit *ast.CompositeLit, info *Info, decls map[string]string) []Diagnostic {
-	name, ok := identName(lit.Type)
-	if !ok {
+// literal of a known struct, local or from a goal-authored import (`pkg.T`, its exported
+// fields): for every field the spread would fill (declared but not keyed at the site —
+// a `Field: _` skip counts as keyed, so it is never flagged), a type with no safe zero
+// (ZeroSafety != "") is an Error located at the spread. A literal with no `...defaults`
+// spread, or of a non-struct or unknown type, is not this check's concern.
+func checkUnsafeDefaults(lit *ast.CompositeLit, info *Info) []Diagnostic {
+	name, fields, known, _ := literalStruct(lit.Type, info)
+	if name == "" || !known {
 		return nil
 	}
 	spread, ok := defaultsSpread(lit)
-	if !ok {
-		return nil
-	}
-	fields, known := info.Structs[name]
-	if !known {
+	if !ok || litIsPositional(lit) {
 		return nil
 	}
 	present := litKeys(lit)
@@ -201,7 +197,7 @@ func checkUnsafeDefaults(lit *ast.CompositeLit, info *Info, decls map[string]str
 		if present[f.Name] {
 			continue
 		}
-		reason := ZeroSafety(f.Type, decls, info, 0)
+		reason := ZeroSafety(f.Type, info, 0)
 		if reason == "" {
 			continue
 		}
@@ -233,40 +229,29 @@ func defaultsSpread(lit *ast.CompositeLit) (*ast.SpreadElement, bool) {
 	return nil, false
 }
 
-// buildDeclKinds maps each in-file `type X …` to its underlying form — "struct",
-// "interface", or (for an alias) the rendered underlying type text — the decls map
-// ZeroSafety resolves a field type through to reach a struct/interface/alias base.
-// Mirrors internal/backend buildTypeDecls so the checker and the transpiler classify
-// the same alias chains.
-func buildDeclKinds(file *ast.File) map[string]string {
-	m := map[string]string{}
-	if file == nil {
-		return m
+// literalStruct resolves the type a composite literal names to a struct whose fields
+// the zero-value rule judges. It returns the type's name as the source spells it, its
+// fields, whether those are known, and whether the type is local. A bare identifier
+// names a local type, looked up in info.Structs. `pkg.T` names an exported struct of a
+// goal-authored import, looked up in info.GoalStructs (exported fields only, in goal
+// types). Any other type — a plain-Go import's, a generic instantiation, a composite —
+// yields name "".
+func literalStruct(t ast.Expr, info *Info) (string, []Field, bool, bool) {
+	if name, ok := identName(t); ok {
+		fields, known := info.Structs[name]
+		return name, fields, known, true
 	}
-	for _, d := range file.Decls {
-		gd, ok := d.(*ast.GenDecl)
-		if !ok || gd.Tok.String() != "type" {
-			continue
-		}
-		for _, s := range gd.Specs {
-			ts, ok := s.(*ast.TypeSpec)
-			if !ok || ts.Name == nil {
-				continue
-			}
-			match ts.Type {
-				*ast.StructType => {
-					m[ts.Name.Name] = "struct"
-				}
-				*ast.InterfaceType => {
-					m[ts.Name.Name] = "interface"
-				}
-				_ => {
-					m[ts.Name.Name] = typeString(ts.Type)
-				}
-			}
-		}
+	sel, ok := t.(*ast.SelectorExpr)
+	if !ok || sel.Sel == nil {
+		return "", nil, false, false
 	}
-	return m
+	alias, ok := sel.X.(*ast.Ident)
+	if !ok || !info.GoalPackages[alias.Name] {
+		return "", nil, false, false
+	}
+	name := alias.Name + "." + sel.Sel.Name
+	fields, known := info.GoalStructs[name]
+	return name, fields, known, false
 }
 
 // identName returns the name of a type expression that is a bare identifier, and
@@ -293,6 +278,22 @@ func litKeys(lit *ast.CompositeLit) map[string]bool {
 		}
 	}
 	return present
+}
+
+// litIsPositional reports whether a composite literal sets its fields by position: it
+// has an element that is neither a key-value pair nor a spread. Go rejects a positional
+// struct literal that leaves out a field, so such a literal is complete by construction.
+func litIsPositional(lit *ast.CompositeLit) bool {
+	for _, elt := range lit.Elts {
+		match elt {
+			*ast.KeyValueExpr(_) => {}
+			*ast.SpreadElement(_) => {}
+			_ => {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // litHasSpread reports whether a composite literal contains a `...X` spread element

@@ -25,10 +25,11 @@ import (
 //     a `]` sits between the type name and the brace, so it never matches — the literal is
 //     missed entirely (the analyze tables do not register generic structs either).
 //
-// Both run only on literals go/types resolves to a struct DECLARED in this goal package
-// (so feature 08's guarantee genuinely applies — an imported Go struct carries no such
-// promise, and an injected prelude type like Ok/Err is not goal-authored). When both
-// stages flag one literal, the CLI merge prefers this one (dedup → type-backed).
+// Both run only on literals go/types resolves to a struct declared in goal source — this
+// package's, or an exported one of a goal sibling, whose exported fields carry the same
+// promise across the package boundary (an imported Go struct carries no such promise, and
+// an injected prelude type like Ok/Err is not goal-authored). When both stages flag one
+// literal, the CLI merge prefers this one (dedup → type-backed).
 func CheckNoZeroValue(p *Package) []Diagnostic {
 	if p.Types == nil {
 		return nil
@@ -92,8 +93,14 @@ func litDiag(p *Package, cl *ast.CompositeLit, kind litClass) []Diagnostic {
 	if !keyed {
 		return nil // positional literal — Go itself requires every field, so no goal gap
 	}
+	// Another package's unexported field cannot be set here; guarding it is the
+	// declaring package's job.
+	foreign := named.Obj().Pkg() != p.Types
 	var diags []Diagnostic
 	for _, f := range missingStructFields(st, present) {
+		if foreign && !f.Exported() {
+			continue
+		}
 		reason := zeroUnsafeType(p, f.Type())
 		if reason == "" {
 			continue
@@ -103,10 +110,10 @@ func litDiag(p *Package, cl *ast.CompositeLit, kind litClass) []Diagnostic {
 		// goal-source type and defer to sema.ZeroSafety — the exact rule the lexical stage
 		// trusts — so the two stages agree: an omitted Option is a safe None, while a real
 		// *T / map / chan / func field still resolves to unsafe and is reported.
-		if gt, ok := goalFieldType(p, named.Obj().Name(), f.Name()); ok && sema.ZeroSafety(gt, nil, p.Sema, 0) == "" {
+		if gt, info, ok := goalFieldType(p, named, f.Name()); ok && sema.ZeroSafety(gt, info, 0) == "" {
 			continue
 		}
-		code, message := litMessage(kind, named, p.Info.Types[cl].Type, f.Name(),
+		code, message := litMessage(kind, p.Types, named, p.Info.Types[cl].Type, f.Name(),
 			types.TypeString(f.Type(), func(*types.Package) string { return "" }), reason)
 		diags = append(diags, Diagnostic{
 			Pos:      p.Fset.Position(cl.Pos()),
@@ -123,14 +130,14 @@ func litDiag(p *Package, cl *ast.CompositeLit, kind litClass) []Diagnostic {
 // message for a literal of the given class that omits one field whose zero is unsafe. The
 // reason already ends with actionable guidance (from zeroUnsafeType/sema.ZeroSafety), so it
 // is appended verbatim rather than re-suffixed.
-func litMessage(kind litClass, named *types.Named, inst types.Type, field, ftype, reason string) (code, message string) {
+func litMessage(kind litClass, home *types.Package, named *types.Named, inst types.Type, field, ftype, reason string) (code, message string) {
 	if kind == classGeneric {
 		spelled := types.TypeString(inst, func(*types.Package) string { return "" })
 		return "unsafe-zero", fmt.Sprintf(
 			"generic literal `%s` omits field `%s` of type `%s`: %s",
 			spelled, field, ftype, reason)
 	}
-	name := named.Obj().Name()
+	name := types.TypeString(named, qualifyForeign(home))
 	return "unsafe-zero", fmt.Sprintf(
 		"elided literal of `%s` omits field `%s` of type `%s`: %s",
 		name, field, ftype, reason)
@@ -165,7 +172,16 @@ func zeroUnsafeType(p *Package, t types.Type) string {
 		return "a nil interface has no safe zero — set it explicitly"
 	case *types.Named:
 		name := u.Obj().Name()
-		if p.Sema != nil && (p.Sema.Enums[name] != nil || p.Sema.Sealed[name]) {
+		local := u.Obj().Pkg() == p.Types
+		if local && p.Sema != nil && (p.Sema.Enums[name] != nil || p.Sema.Sealed[name]) {
+			return "a sum type has no valid zero variant — set it explicitly"
+		}
+		if !local && u.Obj().Pkg() != nil {
+			if info := p.importedSema(u.Obj().Pkg().Path()); info != nil && info.Sealed[name] {
+				return "a sum type has no valid zero variant — set it explicitly"
+			}
+		}
+		if isEnumBox(u) {
 			return "a sum type has no valid zero variant — set it explicitly"
 		}
 		if name == "error" {
@@ -186,22 +202,38 @@ func zeroUnsafeType(p *Package, t types.Type) string {
 	return "" // unknown/other: assume struct-like, as sema.ZeroSafety does
 }
 
-// goalFieldType returns the goal-source type string for the named field of the goal
-// struct, and whether it was found. The depth stage reads go/types, which has already
-// lowered goal sugar (e.g. Option[T] -> *T); the goal-side type restores the pre-lowering
-// shape so a safety verdict matches the lexical stage (which classifies Option[T] as a
-// safe zero). Facts come from p.Sema (sema.ResolvePackage), the same table the lexical
-// checker consults. An unknown struct or field (embedded / foreign) reports ok=false.
-func goalFieldType(p *Package, structName, field string) (string, bool) {
-	if p.Sema == nil {
-		return "", false
+// goalFieldType returns the goal-source type string of a field of the goal struct named,
+// with the sema.Info that type string is spelled against, and whether it was found. The
+// depth stage reads go/types, which has already lowered goal sugar (e.g. Option[T] -> *T);
+// the goal-side type restores the pre-lowering shape so a safety verdict matches the
+// lexical stage (which classifies Option[T] as a safe zero). A struct of this package is
+// read from p.Sema, one of a goal sibling from the sibling's own Info, which the importer
+// kept. An unknown struct or field (embedded / plain-Go) reports ok=false.
+func goalFieldType(p *Package, named *types.Named, field string) (string, *sema.Info, bool) {
+	info := p.Sema
+	if pkg := named.Obj().Pkg(); pkg != nil && pkg != p.Types {
+		info = p.importedSema(pkg.Path())
 	}
-	for _, f := range p.Sema.Structs[structName] {
+	if info == nil {
+		return "", nil, false
+	}
+	for _, f := range info.Structs[named.Obj().Name()] {
 		if f.Name == field {
-			return f.Type, true
+			return f.Type, info, true
 		}
 	}
-	return "", false
+	return "", nil, false
+}
+
+// qualifyForeign is a types.Qualifier naming another package's types by package name,
+// as goal source in home spells them (`other.Def`), and home's own types bare.
+func qualifyForeign(home *types.Package) types.Qualifier {
+	return func(pkg *types.Package) string {
+		if pkg == nil || pkg == home {
+			return ""
+		}
+		return pkg.Name()
+	}
 }
 
 // goalStructLit resolves cl's type and returns the underlying struct and its named type
@@ -222,18 +254,16 @@ func goalStructLit(p *Package, cl *ast.CompositeLit) (*types.Struct, *types.Name
 	return st, named
 }
 
-// isGoalDeclared reports whether named is a struct the user declared in this goal package,
-// so feature 08's guarantee applies — as opposed to an imported Go type (no such contract)
+// isGoalDeclared reports whether named is a struct the user declared in goal source —
+// in this package, or in a goal sibling the importer loaded from its transpiled source —
+// so feature 08's guarantee applies, as opposed to an imported Go type (no such contract)
 // or an injected prelude type (Ok/Err, synthetic). The discriminator is the declaration
 // position: a user type's object maps through //line to a .goal file, while injected types
-// live in the synthetic prelude. This replaces B6's original Tables.Structs membership
-// guard, which the analyze tables do not populate for *generic* structs.
+// live in the synthetic prelude and a Go dependency's in .go files. This replaces B6's
+// original Tables.Structs membership guard, which the analyze tables do not populate for
+// *generic* structs.
 func isGoalDeclared(p *Package, named *types.Named) bool {
-	obj := named.Obj()
-	if obj.Pkg() != p.Types {
-		return false
-	}
-	return strings.HasSuffix(p.Fset.Position(obj.Pos()).Filename, ".goal")
+	return strings.HasSuffix(p.Fset.Position(named.Obj().Pos()).Filename, ".goal")
 }
 
 // litFieldKeys returns the set of field names a composite literal names by key, and
@@ -268,4 +298,19 @@ func missingStructFields(st *types.Struct, present map[string]bool) []*types.Var
 		}
 	}
 	return missing
+}
+
+// isEnumBox reports whether n is a goal enum in its lowered §8.1 form, `type X
+// struct{ Variant interface{ isX() } }`. It recognizes an enum from another package,
+// which p.Sema, keyed by this package's names, does not hold.
+func isEnumBox(n *types.Named) bool {
+	st, ok := n.Underlying().(*types.Struct)
+	if !ok || st.NumFields() != 1 || st.Field(0).Name() != "Variant" {
+		return false
+	}
+	it, ok := st.Field(0).Type().Underlying().(*types.Interface)
+	if !ok || it.NumMethods() != 1 {
+		return false
+	}
+	return it.Method(0).Name() == "is"+n.Obj().Name()
 }

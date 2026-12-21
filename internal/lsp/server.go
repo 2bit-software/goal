@@ -69,9 +69,7 @@ func osDirReader(dir string) ([]fileSrc, error) {
 		/*line server.goal:86*/ return nil, err
 	}
 	/*line server.goal:88*/ var out []fileSrc
-
-	/*line server.goal:89*/
-	for _, e := range entries {
+	/*line server.goal:89*/ for _, e := range entries {
 		/*line server.goal:90*/ if e.IsDir() || !strings.HasSuffix(e.Name(), project.Ext) {
 			/*line server.goal:91*/ continue
 		}
@@ -145,9 +143,7 @@ func (s *Server) handle(m *rpcMessage) (stop bool) {
 //line server.goal:176
 func (s *Server) didOpen(raw json.RawMessage) {
 	/*line server.goal:177*/ var p didOpenParams
-
-	/*line server.goal:178*/
-	if !s.decode(raw, &p, "didOpen") {
+	/*line server.goal:178*/ if !s.decode(raw, &p, "didOpen") {
 		/*line server.goal:179*/ return
 	}
 	/*line server.goal:181*/ s.upsert(p.TextDocument.URI, p.TextDocument.Text, p.TextDocument.Version)
@@ -157,9 +153,7 @@ func (s *Server) didOpen(raw json.RawMessage) {
 //line server.goal:186
 func (s *Server) didChange(raw json.RawMessage) {
 	/*line server.goal:187*/ var p didChangeParams
-
-	/*line server.goal:188*/
-	if !s.decode(raw, &p, "didChange") {
+	/*line server.goal:188*/ if !s.decode(raw, &p, "didChange") {
 		/*line server.goal:189*/ return
 	}
 	/*line server.goal:191*/ if len(p.ContentChanges) == 0 {
@@ -173,9 +167,7 @@ func (s *Server) didChange(raw json.RawMessage) {
 //line server.goal:201
 func (s *Server) didClose(raw json.RawMessage) {
 	/*line server.goal:202*/ var p didCloseParams
-
-	/*line server.goal:203*/
-	if !s.decode(raw, &p, "didClose") {
+	/*line server.goal:203*/ if !s.decode(raw, &p, "didClose") {
 		/*line server.goal:204*/ return
 	}
 	/*line server.goal:206*/ uri := p.TextDocument.URI

@@ -1,6 +1,8 @@
 package traffic
 
-type Light interface{ isLight() }
+import "fmt"
+
+type Light struct{ Variant interface{ isLight() } }
 
 type Light_Red struct{}
 type Light_Yellow struct{}
@@ -11,5 +13,31 @@ func (Light_Yellow) isLight() {}
 func (Light_Green) isLight()  {}
 
 func first() Light {
-	return Light(Light_Red{})
+	return Light{Variant: Light_Red{}}
+}
+
+func (x Light) MarshalText() ([]byte, error) {
+	switch x.Variant.(type) {
+	case Light_Red:
+		return []byte("Red"), nil
+	case Light_Yellow:
+		return []byte("Yellow"), nil
+	case Light_Green:
+		return []byte("Green"), nil
+	}
+	return nil, fmt.Errorf("Light: no variant (zero value)")
+}
+
+func (x *Light) UnmarshalText(b []byte) error {
+	switch string(b) {
+	case "Red":
+		x.Variant = Light_Red{}
+	case "Yellow":
+		x.Variant = Light_Yellow{}
+	case "Green":
+		x.Variant = Light_Green{}
+	default:
+		return fmt.Errorf("Light: unknown variant %q", b)
+	}
+	return nil
 }

@@ -29,10 +29,12 @@ import (
 	goparser "go/parser"
 	gotoken "go/token"
 	"os"
+	"maps"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"goal/internal/ast"
 	"goal/internal/parser"
@@ -79,50 +81,100 @@ func EnrichForeign(info *Info, imports []*ast.ImportSpec, dir string, resolve Di
 	if info.SealedImpls == nil {
 		info.SealedImpls = map[string][]string{}
 	}
+	if info.TypeDecls == nil {
+		info.TypeDecls = map[string]string{}
+	}
+	if info.GoalPackages == nil {
+		info.GoalPackages = map[string]bool{}
+	}
+	if info.GoalStructs == nil {
+		info.GoalStructs = map[string][]Field{}
+	}
 	var errs []error
-	loaded := map[string]bool{} // import paths already merged, for dedupe across imports
+	// An import is loaded once per (path, alias): two files of the package may import
+	// the same path under different names, and each name needs its own `alias.T` keys.
+	loaded := map[string]bool{}
 	for _, imp := range imports {
 		if imp == nil || imp.Path == nil {
 			continue
 		}
 		path, ok := importPath(imp.Path.Value)
-		if !ok || loaded[path] {
+		if !ok {
 			continue
 		}
 		rawAlias := importAlias(imp)
-		if rawAlias == "_" {
-			continue // blank import contributes no qualifier
+		if rawAlias == "_" || loaded[path+"\x00"+rawAlias] {
+			continue // a blank import contributes no qualifier
 		}
-		loaded[path] = true
+		loaded[path+"\x00"+rawAlias] = true
 		resolved, err := resolve(path, dir)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		structs, funcs, methods, enums, sealed, warns, err := foreignDecls(resolved, rawAlias)
-		errs = append(errs, warns...)
+		facts, err := cachedForeignDecls(resolved, rawAlias, dir)
+		errs = append(errs, facts.warns...)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		for name, fields := range structs {
-			info.Structs[name] = fields
-		}
-		for name, sig := range funcs {
-			info.FuncSignatures[name] = sig
-		}
-		for name, sig := range methods {
-			info.ForeignMethods[name] = sig
-		}
-		for name, en := range enums {
-			info.Enums[name] = en
-		}
-		for iface, impls := range sealed {
-			info.Sealed[iface] = true
-			info.SealedImpls[iface] = impls
-		}
+		info.mergeForeign(facts)
 	}
 	return errs
+}
+
+// mergeForeign folds one imported package's qualified facts into info.
+// facts may come from foreignCache and be shared with other packages' Info, so nothing
+// here may alias a slice another Info could append to.
+func (info *Info) mergeForeign(facts foreignFacts) {
+	maps.Copy(info.Structs, facts.structs)
+	maps.Copy(info.FuncSignatures, facts.funcs)
+	maps.Copy(info.ForeignMethods, facts.methods)
+	maps.Copy(info.Enums, facts.enums)
+	maps.Copy(info.TypeDecls, facts.types)
+	maps.Copy(info.GoalStructs, facts.goalStructs)
+	for iface, impls := range facts.sealed {
+		info.Sealed[iface] = true
+		info.SealedImpls[iface] = append([]string(nil), impls...)
+	}
+	if facts.goal {
+		info.GoalPackages[facts.alias] = true
+	}
+}
+
+// foreignFacts is what one imported package contributes to the importing package's
+// Info, each name keyed by its qualified spelling `alias.Name`.
+type foreignFacts struct {
+	alias   string // the qualifier the importing source uses
+	structs map[string][]Field
+	funcs   map[string]FuncSig
+	methods map[string]FuncSig
+	enums   map[string]*Enum
+	sealed  map[string][]string
+	// types holds the Info.TypeDecls entries of a goal-authored package's exported
+	// named types; a plain-Go package contributes none, so its types stay unknown.
+	types map[string]string
+	// goalStructs holds the Info.GoalStructs entries of a goal-authored package.
+	goalStructs map[string][]Field
+	// goal reports that the package is goal-authored: its directory holds .goal source.
+	goal  bool
+	warns []error
+}
+
+// newForeignFacts returns an empty foreignFacts for alias, every map initialized.
+func newForeignFacts(alias string) foreignFacts {
+	return foreignFacts{
+		alias:   alias,
+		structs: map[string][]Field{},
+		funcs:   map[string]FuncSig{},
+		methods: map[string]FuncSig{},
+		enums:   map[string]*Enum{},
+		sealed:  map[string][]string{},
+		types:   map[string]string{},
+		goalStructs: map[string][]Field{},
+		goal:    false,
+		warns:   nil,
+	}
 }
 
 // importAlias returns the explicit local name of a goal import spec (the qualifier the
@@ -146,16 +198,16 @@ func importPath(tok string) (string, bool) {
 	return "", false
 }
 
-// foreignDecls parses the Go source files in dir and returns its exported struct types
-// (keyed `alias.Type`, each field's type rendered qualified by alias), its exported
-// receiver-less function arities (keyed `alias.Func`), its exported method arities
-// (keyed `alias.Recv.Method`), and its exported enums reconstructed from their generated
-// §8.1 sum encoding (keyed `alias.Enum`). requestedAlias is the qualifier the goal source
-// uses; when empty (an unaliased import) the package's own declared name is used.
-func foreignDecls(dir, requestedAlias string) (structs map[string][]Field, funcs, methods map[string]FuncSig, enums map[string]*Enum, sealed map[string][]string, warns []error, err error) {
+// foreignDecls reads an imported package's directory and returns its exported facts,
+// each keyed by alias: struct types (`alias.Type`, each field's type rendered qualified
+// by alias), receiver-less function arities (`alias.Func`), method arities
+// (`alias.Recv.Method`), and enums reconstructed from their generated §8.1 encoding
+// (`alias.Enum`). requestedAlias is the qualifier the goal source uses; when empty (an
+// unaliased import) the package's own declared name is used.
+func foreignDecls(dir, requestedAlias string) (foreignFacts, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, err
+		return newForeignFacts(requestedAlias), err
 	}
 	var goFiles, goalFiles []string
 	for _, e := range entries {
@@ -173,13 +225,13 @@ func foreignDecls(dir, requestedAlias string) (structs map[string][]Field, funcs
 			goalFiles = append(goalFiles, name)
 		}
 	}
-	// Struct/func/method arities are read from the generated .go when it exists (that is
-	// the only place they live), but enum and sealed-interface facts are PREFERRED from
-	// the .goal SOURCE even when a generated .go sits beside it: the .go-derived enums are
-	// §8.1-heuristic reconstructions of possibly-stale generated code, so the .goal-derived
-	// enums/sealed are overlaid at the end of this function (goal wins per key). When only
-	// .goal source exists (the package is not yet emitted), the .go loop below is a no-op
-	// and that same overlay supplies the enums/sealed, preserving the source-only
+	// Struct/func/method arities are read from the generated .go when it exists, but
+	// enum and sealed-interface facts are PREFERRED from the .goal SOURCE even when a
+	// generated .go sits beside it: the .go-derived enums are §8.1-heuristic
+	// reconstructions of possibly-stale generated code, so the .goal-derived
+	// enums/sealed are overlaid at the end of this function (goal wins per key). When
+	// only .goal source exists (the package is not yet emitted), the .go loop below is a
+	// no-op and that same overlay supplies every fact, preserving the source-only
 	// topology. SEAM-CAP-2 / US-020.
 	fset := gotoken.NewFileSet()
 	var files []*goast.File
@@ -198,78 +250,92 @@ func foreignDecls(dir, requestedAlias string) (structs map[string][]Field, funcs
 	if alias == "" {
 		alias = pkgName
 	}
-	structs = map[string][]Field{}
-	funcs = map[string]FuncSig{}
-	methods = map[string]FuncSig{}
-	markers := map[string]bool{} // enum names whose §8.1 marker interface was seen
+	facts := newForeignFacts(alias)
+	markers := map[string]bool{} // enum names whose §8.1 box was seen
 	for _, f := range files {
 		for _, decl := range f.Decls {
-			switch d := decl.(type) {
-			case *goast.GenDecl:
-				if d.Tok != gotoken.TYPE {
-					continue
-				}
-				for _, spec := range d.Specs {
-					ts, ok := spec.(*goast.TypeSpec)
-					if !ok || !ts.Name.IsExported() {
-						continue
-					}
-					if name, ok := markerEnumName(ts); ok {
-						markers[name] = true
-						continue
-					}
-					st, ok := ts.Type.(*goast.StructType)
-					if !ok {
-						continue
-					}
-					structs[alias+"."+ts.Name.Name] = foreignFields(st, alias)
-				}
-			case *goast.FuncDecl:
-				if !d.Name.IsExported() {
-					continue
-				}
-				// Mode set explicitly to ModeNone: a foreign entry carries only the
-				// `?`-relevant facts (arity and whether it ends in error), matching analyze.
-				// The enum zero value is nil (not the first variant), and these sigs land
-				// in info.FuncSignatures, which needsResultPrelude matches over — so an
-				// implicit zero would fault at run time (SEAM-003).
-				sig := FuncSig{Mode: Mode.ModeNone, Arity: goResultArity(d.Type), EndsInError: endsInErrorAST(d.Type)}
-				if d.Recv == nil {
-					funcs[alias+"."+d.Name.Name] = sig
-				} else if base := foreignRecvBase(d.Recv); base != "" {
-					methods[alias+"."+base+"."+d.Name.Name] = sig
-				}
-			}
+			collectGoDecl(&facts, markers, decl, alias)
 		}
 	}
-	enums = reconstructForeignEnums(markers, structs, alias)
+	facts.enums = reconstructForeignEnums(markers, facts.structs, alias)
+	if len(goalFiles) == 0 {
+		return facts, nil
+	}
 	// Prefer .goal SOURCE for enum and sealed-interface facts: overlay the enums the
 	// front end reads from the sibling's .goal declarations (goal wins per key) over the
 	// §8.1-heuristic reconstructions above, and adopt its sealed implementor sets (the .go
-	// path reconstructs none). This keeps a cross-package match/construction correct even
-	// when a possibly-stale generated .go sits beside the source. When only .goal source
-	// exists the loops above were no-ops, so this is the sole enum/sealed producer,
-	// preserving the source-only topology. Struct/func/method facts stay .go-derived
-	// (qualifyForeignType vs goTypeString type-string drift). SEAM-CAP-2 / SEAM-CAP-3c /
-	// US-020. Per-file parse/read failures from the .goal side are surfaced as warnings.
-	if len(goalFiles) > 0 {
-		_, _, _, goalEnums, goalSealed, goalWarns, _ := goalForeignDecls(dir, requestedAlias, goalFiles)
-		for name, en := range goalEnums {
-			enums[name] = en
-		}
-		sealed = goalSealed
-		warns = append(warns, goalWarns...)
+	// path reconstructs none). Struct facts stay .go-derived, since qualifyForeignType
+	// and goTypeString can spell one type differently and a Structs key must never fork;
+	// the goal-level struct fields go to goalStructs instead, for the zero-value rule.
+	// SEAM-CAP-2 / SEAM-CAP-3c / US-020.
+	g := goalForeignDecls(dir, requestedAlias, goalFiles)
+	if facts.alias == "" {
+		facts.alias = g.alias
 	}
-	return structs, funcs, methods, enums, sealed, warns, nil
+	maps.Copy(facts.enums, g.enums)
+	facts.sealed = g.sealed
+	facts.types = g.types
+	facts.goalStructs = g.goalStructs
+	facts.goal = true
+	facts.warns = append(facts.warns, g.warns...)
+	return facts, nil
 }
 
-// markerEnumName reports the enum name encoded by ts when ts is the §8.1 marker
-// interface of an enum — an interface with exactly one method named `is`+TypeName
-// (the marker the backend emits for `type X interface{ isX() }`). It is how a foreign
-// enum is recognized in an imported package's already-lowered Go, without the enum
-// keyword surviving into the generated source.
+// collectGoDecl records one declaration of an imported package's generated or
+// hand-written Go into facts: an exported struct's fields, an exported function's or
+// method's arity, and the name of an enum whose §8.1 box it is.
+func collectGoDecl(facts *foreignFacts, markers map[string]bool, decl goast.Decl, alias string) {
+	switch d := decl.(type) {
+	case *goast.GenDecl:
+		if d.Tok != gotoken.TYPE {
+			return
+		}
+		for _, spec := range d.Specs {
+			ts, ok := spec.(*goast.TypeSpec)
+			if !ok || !ts.Name.IsExported() {
+				continue
+			}
+			if name, ok := markerEnumName(ts); ok {
+				markers[name] = true
+				continue
+			}
+			if st, ok := ts.Type.(*goast.StructType); ok {
+				facts.structs[alias+"."+ts.Name.Name] = foreignFields(st, alias)
+			}
+		}
+	case *goast.FuncDecl:
+		if !d.Name.IsExported() {
+			return
+		}
+		// Mode set explicitly to ModeNone: a foreign entry carries only the
+		// `?`-relevant facts (arity and whether it ends in error), matching analyze.
+		// The enum zero value has no variant (not the first variant), and these sigs
+		// land in info.FuncSignatures, which needsResultPrelude matches over — so an
+		// implicit zero would fault at run time (SEAM-003).
+		sig := FuncSig{Mode: Mode.ModeNone, Arity: goResultArity(d.Type), EndsInError: endsInErrorAST(d.Type)}
+		if d.Recv == nil {
+			facts.funcs[alias+"."+d.Name.Name] = sig
+		} else if base := foreignRecvBase(d.Recv); base != "" {
+			facts.methods[alias+"."+base+"."+d.Name.Name] = sig
+		}
+	}
+}
+
+// markerEnumName reports the enum name encoded by ts when ts is the §8.1 box of an
+// enum: `type X struct{ Variant interface{ isX() } }`, a struct whose only field,
+// Variant, is an interface with the single marker method `is`+TypeName. It is how a
+// foreign enum is recognized in an imported package's already-lowered Go, without
+// the enum keyword surviving into the generated source.
 func markerEnumName(ts *goast.TypeSpec) (string, bool) {
-	it, ok := ts.Type.(*goast.InterfaceType)
+	st, ok := ts.Type.(*goast.StructType)
+	if !ok || st.Fields == nil || len(st.Fields.List) != 1 {
+		return "", false
+	}
+	field := st.Fields.List[0]
+	if len(field.Names) != 1 || field.Names[0].Name != "Variant" {
+		return "", false
+	}
+	it, ok := field.Type.(*goast.InterfaceType)
 	if !ok || it.Methods == nil || len(it.Methods.List) != 1 {
 		return "", false
 	}
@@ -287,8 +353,8 @@ func markerEnumName(ts *goast.TypeSpec) (string, bool) {
 }
 
 // reconstructForeignEnums rebuilds each foreign enum (keyed `alias.Enum`) from its
-// generated §8.1 encoding: for a marker interface `X`, every struct named `X_<Variant>`
-// is a variant. It mirrors the in-package sema.Enum the backend's match lowering
+// generated §8.1 encoding: for an enum box `X`, every struct named `X_<Variant>` is a
+// variant. It mirrors the in-package sema.Enum the backend's match lowering
 // consults, so an imported enum match lowers exactly like a same-package one. Variant
 // structs are also left in structs (a harmless duplicate; no match consumer keys a
 // variant struct by that name).
@@ -323,32 +389,26 @@ func reconstructForeignEnums(markers map[string]bool, structs map[string][]Field
 
 // goalForeignDecls is the sibling-.goal-SOURCE twin of foreignDecls' .go path: it runs the
 // goal front end (parse + ResolvePackage) over the imported package's .goal files and
-// projects its EXPORTED enums into info.Enums keyed `alias.Enum`, AND its EXPORTED sealed
-// interfaces' implementor sets into a `sealed` map keyed `alias.Iface` (implementors
-// requalified `*alias.T`), mirroring the in-package sema.Info facts the backend's
-// match/construction lowering and the exhaustiveness check consult. Enums and sealed
-// implementor sets are what a cross-package match/construction needs before the defining
-// package is emitted to .go; struct/func/method foreign facts from .goal source are out of
-// scope (the .go path covers them once a package is generated). Parse/read failures are
-// tolerated per file, matching the .go path. SEAM-CAP-2 added the enum projection;
-// SEAM-CAP-3c added the sealed-interface implementor-set projection.
-func goalForeignDecls(dir, requestedAlias string, goalFiles []string) (structs map[string][]Field, funcs, methods map[string]FuncSig, enums map[string]*Enum, sealed map[string][]string, warns []error, err error) {
-	structs = map[string][]Field{}
-	funcs = map[string]FuncSig{}
-	methods = map[string]FuncSig{}
-	enums = map[string]*Enum{}
-	sealed = map[string][]string{}
+// projects its EXPORTED declarations, each keyed `alias.Name`, mirroring the in-package
+// sema.Info facts the backend's lowering and the checks consult: enums, sealed interfaces'
+// implementor sets (implementors requalified `*alias.T`), struct types with their
+// exported fields, and the TypeDecls kinds of its named types. These are what a
+// cross-package match, construction or struct literal needs before the defining package
+// is emitted to .go. Parse/read failures are tolerated per file, as warnings, matching
+// the .go path. SEAM-CAP-2 added the enum projection; SEAM-CAP-3c the sealed one.
+func goalForeignDecls(dir, requestedAlias string, goalFiles []string) foreignFacts {
+	facts := newForeignFacts(requestedAlias)
 	files := make([]*ast.File, 0, len(goalFiles))
 	pkgName := ""
 	for _, name := range goalFiles {
 		data, rerr := os.ReadFile(filepath.Join(dir, name))
 		if rerr != nil {
-			warns = append(warns, fmt.Errorf("foreign %s: %w", filepath.Join(dir, name), rerr))
+			facts.warns = append(facts.warns, fmt.Errorf("foreign %s: %w", filepath.Join(dir, name), rerr))
 			continue // tolerate an unreadable sibling; read what we can
 		}
 		f, perr := parser.ParseFile(string(data))
 		if perr != nil {
-			warns = append(warns, fmt.Errorf("foreign %s: %w", filepath.Join(dir, name), perr))
+			facts.warns = append(facts.warns, fmt.Errorf("foreign %s: %w", filepath.Join(dir, name), perr))
 			continue // tolerate an unparseable sibling
 		}
 		if pkgName == "" && f.Name != nil {
@@ -356,14 +416,23 @@ func goalForeignDecls(dir, requestedAlias string, goalFiles []string) (structs m
 		}
 		files = append(files, f)
 	}
-	alias := requestedAlias
-	if alias == "" {
-		alias = pkgName
+	if facts.alias == "" {
+		facts.alias = pkgName
 	}
 	if len(files) == 0 {
-		return structs, funcs, methods, enums, sealed, warns, nil
+		return facts
 	}
 	info := ResolvePackage(files)
+	projectGoalEnums(&facts, info)
+	projectGoalSealed(&facts, info)
+	projectGoalTypes(&facts, info)
+	return facts
+}
+
+// projectGoalEnums records a goal-authored package's exported enums, keyed
+// `alias.Enum`, with each variant field's type requalified for the importer.
+func projectGoalEnums(facts *foreignFacts, info *Info) {
+	alias := facts.alias
 	for name, en := range info.Enums {
 		if en == nil || !isExportedName(name) {
 			continue
@@ -381,25 +450,56 @@ func goalForeignDecls(dir, requestedAlias string, goalFiles []string) (structs m
 			qen.VSet[v.Name] = true
 			qen.FieldSet[v.Name] = fset
 		}
-		enums[qual] = qen
+		facts.enums[qual] = qen
 	}
-	// Project EXPORTED sealed interfaces' implementor sets so a consumer's cross-package
-	// type-pattern match resolves and exhaustiveness-checks. ResolvePackage already built
-	// info.Sealed (sealed iface names) and info.SealedImpls (iface -> `*T` implementors)
-	// from the defining package's `sealed interface`/`implements` clauses; requalify both
-	// the interface name and each implementor by alias (`*Lit` -> `*alias.Lit`), exactly as
-	// typeString renders a `*alias.Lit` type pattern, so the registry keys align by string.
+}
+
+// projectGoalSealed records a goal-authored package's exported sealed interfaces'
+// implementor sets, so a consumer's cross-package type-pattern match resolves and
+// exhaustiveness-checks. ResolvePackage already built info.Sealed and info.SealedImpls
+// (iface -> `*T` implementors); both the interface name and each implementor are
+// requalified by alias (`*Lit` -> `*alias.Lit`), exactly as typeString renders a
+// `*alias.Lit` type pattern, so the registry keys align by string.
+func projectGoalSealed(facts *foreignFacts, info *Info) {
 	for iface := range info.Sealed {
 		if !isExportedName(iface) {
 			continue
 		}
 		impls := make([]string, 0, len(info.SealedImpls[iface]))
 		for _, impl := range info.SealedImpls[iface] {
-			impls = append(impls, qualifyForeignType(impl, alias))
+			impls = append(impls, qualifyForeignType(impl, facts.alias))
 		}
-		sealed[alias+"."+iface] = impls
+		facts.sealed[facts.alias+"."+iface] = impls
 	}
-	return structs, funcs, methods, enums, sealed, warns, nil
+}
+
+// projectGoalTypes records a goal-authored package's exported named types for the
+// importer: each one's TypeDecls kind, and each exported struct's exported fields. An
+// unexported field is left out: a literal outside the package cannot set it, so
+// guarding it is the declaring package's job.
+func projectGoalTypes(facts *foreignFacts, info *Info) {
+	alias := facts.alias
+	for name, kind := range info.TypeDecls {
+		if !isExportedName(name) {
+			continue
+		}
+		if kind != "struct" && kind != "interface" {
+			kind = qualifyForeignType(kind, alias)
+		}
+		facts.types[alias+"."+name] = kind
+	}
+	for name, fields := range info.Structs {
+		if !isExportedName(name) {
+			continue
+		}
+		var exported []Field
+		for _, f := range fields {
+			if isExportedName(f.Name) {
+				exported = append(exported, Field{Name: f.Name, Type: qualifyForeignType(f.Type, alias)})
+			}
+		}
+		facts.goalStructs[alias+"."+name] = exported
+	}
 }
 
 // isExportedName reports whether name begins with an ASCII uppercase letter — a Go/goal
@@ -576,7 +676,87 @@ func DefaultResolver(importPath, fromDir string) (string, error) {
 	if dir, ok := moduleResolve(importPath, fromDir); ok {
 		return dir, nil
 	}
-	return goListResolve(importPath, fromDir)
+	key := moduleRoot(fromDir) + "\x00" + importPath
+	foreignCache.mu.Lock()
+	dir, ok := foreignCache.dirs[key]
+	foreignCache.mu.Unlock()
+	if ok {
+		return dir, nil
+	}
+	dir, err := goListResolve(importPath, fromDir)
+	if err != nil {
+		return "", err
+	}
+	foreignCache.mu.Lock()
+	foreignCache.dirs[key] = dir
+	foreignCache.mu.Unlock()
+	return dir, nil
+}
+
+// foreignCache is the process-wide import-resolution cache (fix D of
+// docs/checker-hardening.md). sema and the backend each enrich every package from its
+// imports, and `goal check` runs both, so without it each `go list` and each foreign
+// package parse was repeated per package and per stage. dirs memoizes a successful
+// `go list` lookup per (module root, import path); a failure is not cached, so a
+// dependency added during a long-lived process (the LSP) still resolves. facts memoizes
+// the parsed facts of packages outside the importing module — the standard library and
+// the module cache — which a run cannot change; a module-local package, which an editor
+// can, is always read afresh.
+var foreignCache = &foreignCacheT{dirs: map[string]string{}, facts: map[string]foreignFacts{}}
+
+// foreignCacheT is foreignCache's type; mu guards both maps.
+type foreignCacheT struct {
+	mu    sync.Mutex
+	dirs  map[string]string
+	facts map[string]foreignFacts
+}
+
+// cachedForeignDecls is foreignDecls, memoized for a package outside the module that
+// encloses fromDir.
+func cachedForeignDecls(dir, alias, fromDir string) (foreignFacts, error) {
+	root := moduleRoot(fromDir)
+	if root != "" && (dir == root || strings.HasPrefix(dir, root+string(filepath.Separator))) {
+		return foreignDecls(dir, alias)
+	}
+	key := dir + "\x00" + alias
+	foreignCache.mu.Lock()
+	facts, ok := foreignCache.facts[key]
+	foreignCache.mu.Unlock()
+	if ok {
+		return facts, nil
+	}
+	facts, err := foreignDecls(dir, alias)
+	if err != nil {
+		return facts, err
+	}
+	foreignCache.mu.Lock()
+	foreignCache.facts[key] = facts
+	foreignCache.mu.Unlock()
+	return facts, nil
+}
+
+// moduleRoot returns the absolute directory of the go.mod at or above dir, or "".
+func moduleRoot(dir string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return ""
+	}
+	for {
+		if isFile(filepath.Join(abs, "go.mod")) {
+			return abs
+		}
+		parent := filepath.Dir(abs)
+		if parent == abs {
+			return ""
+		}
+		abs = parent
+	}
+}
+
+// isFile reports whether path exists and is a regular file.
+func isFile(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().IsRegular()
 }
 
 // moduleResolve maps importPath onto the local module tree by finding the nearest go.mod

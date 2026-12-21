@@ -429,9 +429,7 @@ func variantFields(enumDecl *sema.Enum, tag string) []sema.Field {
 //line eval.goal:552
 func (ip *Interp) evalResultCtor(ctor string, call *ast.CallExpr, scope *Env) ([]Value, error) {
 	/*line eval.goal:553*/ var tag, field string
-
-	/*line eval.goal:554*/
-	switch ctor {
+	/*line eval.goal:554*/ switch ctor {
 	case resultOkTag:
 		tag, field = resultOkTag, resultOkField
 	case resultErrTag:
@@ -979,26 +977,32 @@ func compoundBinOp(tok token.Kind) (token.Kind, bool) {
 	}
 }
 
-//line eval.goal:1186
+//line eval.goal:1182
 func isModeResult(m sema.Mode) bool {
-	/*line eval.goal:1186*/ _, ok := m.(sema.Mode_ModeResult)
-	/*line eval.goal:1186*/
-	/*line eval.goal:1186*/
-	return ok
+	/*line eval.goal:1183*/ switch m.Variant.(type) {
+	case sema.Mode_ModeResult:
+		return true
+	default:
+		return false
+	}
 }
 
-//line eval.goal:1187
+//line eval.goal:1189
 func isModeResultClosed(m sema.Mode) bool {
-	/*line eval.goal:1187*/ _, ok := m.(sema.Mode_ModeResultClosed)
-	/*line eval.goal:1187*/
-	/*line eval.goal:1187*/
-	return ok
+	/*line eval.goal:1190*/ switch m.Variant.(type) {
+	case sema.Mode_ModeResultClosed:
+		return true
+	default:
+		return false
+	}
 }
 
-//line eval.goal:1188
+//line eval.goal:1196
 func isModeOption(m sema.Mode) bool {
-	/*line eval.goal:1188*/ _, ok := m.(sema.Mode_ModeOption)
-	/*line eval.goal:1188*/
-	/*line eval.goal:1188*/
-	return ok
+	/*line eval.goal:1197*/ switch m.Variant.(type) {
+	case sema.Mode_ModeOption:
+		return true
+	default:
+		return false
+	}
 }

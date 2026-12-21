@@ -67,10 +67,7 @@ func RunCheck(root string, c Case, ck func(src string) ([]sema.Diagnostic, error
 			}
 		}
 		// An Error with no marker on its line is an unexpected rejection.
-		// compiler/sema models Severity as a sealed interface, so test the
-		// concrete variant rather than comparing against a const.
-		_, isError := d.Severity.(sema.Severity_Error)
-		if isError && len(wants[line]) == 0 {
+		if sema.IsError(d.Severity) && len(wants[line]) == 0 {
 			return fmt.Errorf("corpus: case %q: unexpected error at line %d: [%s] %s",
 				c.ID, line, d.Code, d.Message)
 		}

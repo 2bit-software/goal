@@ -15,9 +15,7 @@ import (
 //line hover.goal:17
 func (s *Server) hover(raw json.RawMessage) *Hover {
 	/*line hover.goal:18*/ var p HoverParams
-
-	/*line hover.goal:19*/
-	if !s.decode(raw, &p, "hover") {
+	/*line hover.goal:19*/ if !s.decode(raw, &p, "hover") {
 		/*line hover.goal:20*/ return nil
 	}
 	/*line hover.goal:22*/ text, _, ok := s.buffer(p.TextDocument.URI)
@@ -40,9 +38,7 @@ type hoverInfo struct {
 //line hover.goal:42
 func (h hoverInfo) render() string {
 	/*line hover.goal:43*/ var b strings.Builder
-
-	/*line hover.goal:44*/
-	if h.signature != "" {
+	/*line hover.goal:44*/ if h.signature != "" {
 		/*line hover.goal:45*/ b.WriteString("```goal\n")
 		/*line hover.goal:46*/ b.WriteString(h.signature)
 		/*line hover.goal:47*/ b.WriteString("\n```")

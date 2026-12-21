@@ -182,8 +182,9 @@ file** — native `(T, error)` tuples beside the `Ok[T,E]`/`Err[T,E]` sum encodi
 multi-feature `testdata/` programs round-trip to correct, independently-compiling Go.
 
 **Checker: implemented and on by default.** Each feature's guarantee now lands as a located
-`file:line:col: error: [code] message` diagnostic, emitted by `goal check` (and gating
-`goal build`/`run` and `goalc` unless `-nocheck` is given). It runs in two stages: an
+`file:line:col: error: [code] message` diagnostic, emitted by `goal check`. Its AST-stage
+errors also gate `goal build`/`run`/`test` and `goalc` unless `--nocheck` (`-nocheck`) is
+given, and `goal build --strict` refuses warnings too. It runs in two stages: an
 **AST** stage (`internal/sema`) over the parsed goal AST, and a **typed depth** stage
 (`internal/typecheck`) that loads the lowered Go into `go/types` to answer what the AST
 stage had to defer; the type-backed finding wins when both flag the same construct.

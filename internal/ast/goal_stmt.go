@@ -38,9 +38,7 @@ func (s *AssertStmt) End() token.Pos {
 		/*line goal_stmt.goal:38*/ return s.Cond.End()
 	}
 	/*line goal_stmt.goal:40*/ const n = len("assert")
-
-	/*line goal_stmt.goal:41*/
-	return token.Pos{Offset: s.Assert.Offset + n, Line: s.Assert.Line, Col: s.Assert.Col + n}
+	/*line goal_stmt.goal:41*/ return token.Pos{Offset: s.Assert.Offset + n, Line: s.Assert.Line, Col: s.Assert.Col + n}
 }
 
 //line goal_stmt.goal:50
@@ -50,7 +48,7 @@ type DocComment struct {
 	Doctests []*Doctest
 }
 
-//line goal_stmt.go:51
+//line goal_stmt.go:49
 func (DocComment) isNode() {}
 
 //line goal_stmt.goal:56

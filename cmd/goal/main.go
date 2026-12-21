@@ -59,31 +59,39 @@ var guideCommands = []guide.Command{
 	{
 		Name:    "build",
 		Summary: "transpile and `go build` the package(s)",
-		Usage:   "goal build [--emit[=dir]] [--prune] [path]",
+		Usage:   "goal build [--emit[=dir]] [--prune] [--strict] [--nocheck] [path]",
 		Flags: []guide.Flag{
 			{Name: "--emit[=dir]", Summary: "also write generated .go beside each .goal (or under dir)"},
 			{Name: "--prune", Summary: "with --emit, delete orphaned goal-generated .go files (ones a prior emit produced but this run did not); only files goal generated are removed"},
+			{Name: "--strict", Summary: "refuse to build on any checker finding, warnings included"},
+			{Name: "--nocheck", Summary: "build without the checker's gate (an escape hatch; the program may then panic where the checker would have refused it)"},
 		},
 	},
 	{
 		Name:    "run",
 		Summary: "transpile and `go run` the sole main package",
-		Usage:   "goal run [--engine=ast|interp] [--emit[=dir]] [path] [args...]",
+		Usage:   "goal run [--engine=ast|interp] [--emit[=dir]] [--nocheck] [path] [args...]",
 		Flags: []guide.Flag{
 			{Name: "--engine=ast|interp", Summary: "ast (default) transpiles and `go run`s; interp runs a single .goal file under the goscript tree-walking interpreter"},
 			{Name: "--emit[=dir]", Summary: "also write generated .go beside each .goal (or under dir)"},
+			{Name: "--nocheck", Summary: "run without the checker's gate"},
 			{Name: "[args...]", Summary: "arguments after the path are passed through to the running program (default engine), as with `go run <pkg> [args...]`"},
 		},
 	},
 	{
 		Name:    "check",
 		Summary: "run the static checker over the package(s)",
-		Usage:   "goal check [path]",
+		Usage:   "goal check [--json] [--strict] [path]",
+		Flags: []guide.Flag{
+			{Name: "--json", Summary: "print the diagnostics to stdout as one JSON array"},
+			{Name: "--strict", Summary: "fail (exit 1) on a warning as well as an error, and on a single file the typed stage could not check"},
+		},
 	},
 	{
 		Name:    "test",
 		Summary: "transpile and `go test` the package's doctests (ephemeral, via -overlay)",
-		Usage:   "goal test [path]",
+		Usage:   "goal test [--nocheck] [path]",
+		Flags:   []guide.Flag{{Name: "--nocheck", Summary: "test without the checker's gate"}},
 	},
 	{
 		Name:    "fix",
@@ -278,22 +286,25 @@ func buildCommand(out, errOut io.Writer) *cli.Command {
 	return &cli.Command{
 		Name:            "build",
 		Usage:           "transpile and `go build` the package(s)",
-		ArgsUsage:       "[--emit[=dir]] [--prune] [path]",
+		ArgsUsage:       "[--emit[=dir]] [--prune] [--strict] [--nocheck] [path]",
 		SkipFlagParsing: true,
 		Action: func(_ context.Context, cmd *cli.Command) error {
-			emit, jsonOut, prune, emitDir, root, err := parseFlags(cmd.Args().Slice())
+			f, err := parseFlags(cmd.Args().Slice())
 			if err != nil {
 				return usageErr(err)
 			}
-			if jsonOut {
-				return usageErr(fmt.Errorf("unknown flag %q", "--json"))
+			if err := rejectFlags(f, false, true, false, false, false); err != nil {
+				return err
 			}
 			// --prune only makes sense alongside --emit (it deletes orphaned generated
 			// files); without --emit it would silently do nothing.
-			if prune && !emit {
+			if f.prune && !f.emit {
 				return usageErr(errors.New("--prune requires --emit"))
 			}
-			return cmdBuild(root, emit, emitDir, prune, out, errOut)
+			if f.strict && f.nocheck {
+				return usageErr(errors.New("--strict and --nocheck contradict each other"))
+			}
+			return cmdBuild(f.root, f.emit, f.emitDir, f.prune, buildGate{nocheck: f.nocheck, strict: f.strict}, out, errOut)
 		},
 	}
 }
@@ -302,18 +313,18 @@ func checkCommand(out, errOut io.Writer) *cli.Command {
 	return &cli.Command{
 		Name:            "check",
 		Usage:           "run the static checker over the package(s)",
-		ArgsUsage:       "[--json] [path]",
+		ArgsUsage:       "[--json] [--strict] [path]",
 		SkipFlagParsing: true,
 		Action: func(_ context.Context, cmd *cli.Command) error {
-			_, jsonOut, prune, _, root, err := parseFlags(cmd.Args().Slice())
+			f, err := parseFlags(cmd.Args().Slice())
 			if err != nil {
 				return usageErr(err)
 			}
-			// `goal check` never emits, so --prune has nothing to act on.
-			if prune {
-				return usageErr(fmt.Errorf("unknown flag %q", "--prune"))
+			// `goal check` never emits, so --emit and --prune have nothing to act on.
+			if err := rejectFlags(f, true, false, true, false, true); err != nil {
+				return err
 			}
-			return cmdCheck(root, jsonOut, out, errOut)
+			return cmdCheck(f.root, f.jsonOut, f.strict, out, errOut)
 		},
 	}
 }
@@ -322,26 +333,20 @@ func testCommand(out, errOut io.Writer) *cli.Command {
 	return &cli.Command{
 		Name:            "test",
 		Usage:           "transpile and `go test` the package's doctests (ephemeral, via -overlay)",
-		ArgsUsage:       "[path]",
+		ArgsUsage:       "[--nocheck] [path]",
 		SkipFlagParsing: true,
 		Action: func(_ context.Context, cmd *cli.Command) error {
-			emit, jsonOut, prune, _, root, err := parseFlags(cmd.Args().Slice())
+			f, err := parseFlags(cmd.Args().Slice())
 			if err != nil {
 				return usageErr(err)
 			}
 			// `goal test` is deliberately ephemeral: --emit (write files to the tree),
 			// --json (a check-only diagnostics mode), and --prune (an --emit modifier)
 			// all contradict it.
-			if emit {
-				return usageErr(fmt.Errorf("unknown flag %q", "--emit"))
+			if err := rejectFlags(f, true, true, true, true, false); err != nil {
+				return err
 			}
-			if jsonOut {
-				return usageErr(fmt.Errorf("unknown flag %q", "--json"))
-			}
-			if prune {
-				return usageErr(fmt.Errorf("unknown flag %q", "--prune"))
-			}
-			return cmdTest(root, out, errOut)
+			return cmdTest(f.root, buildGate{nocheck: f.nocheck}, out, errOut)
 		},
 	}
 }
@@ -352,17 +357,17 @@ func runCommand(out, errOut io.Writer) *cli.Command {
 	return &cli.Command{
 		Name:            "run",
 		Usage:           "transpile and `go run` the sole main package (or interpret a single file)",
-		ArgsUsage:       "[--engine=ast|interp] [--emit[=dir]] [path] [args...]",
+		ArgsUsage:       "[--engine=ast|interp] [--emit[=dir]] [--nocheck] [path] [args...]",
 		SkipFlagParsing: true,
 		Action: func(_ context.Context, cmd *cli.Command) error {
-			engine, emit, emitDir, rootPath, progArgs, err := parseRunFlags(cmd.Args().Slice())
+			engine, emit, nocheck, emitDir, rootPath, progArgs, err := parseRunFlags(cmd.Args().Slice())
 			if err != nil {
 				return usageErr(err)
 			}
 			if engine == engineInterp {
 				return cmdRunInterp(rootPath, progArgs, out, errOut)
 			}
-			return cmdRun(rootPath, emit, emitDir, progArgs, out, errOut)
+			return cmdRun(rootPath, emit, emitDir, progArgs, buildGate{nocheck: nocheck}, out, errOut)
 		},
 	}
 }
@@ -483,39 +488,71 @@ func cmdCategory(args []string, out io.Writer) error {
 	}
 }
 
-// parseFlags pulls --emit[=dir], --prune, --json, and a single optional path
+// cliFlags is the flag set shared by build, check and test. Each subcommand's dispatch
+// rejects the flags that do not apply to it.
+type cliFlags struct {
+	emit    bool   // --emit[=dir]: write the generated Go instead of building
+	emitDir string // the --emit=dir target, "" for beside the source
+	prune   bool   // --prune: delete orphaned generated files (build --emit only)
+	jsonOut bool   // --json: machine-readable diagnostics (check only)
+	strict  bool   // --strict: a warning fails the command too (check, build)
+	nocheck bool   // --nocheck: build without the checker's gate (build, test)
+	root    string // the single path argument, "." by default
+}
+
+// parseFlags pulls --emit[=dir], --prune, --json, --strict, --nocheck (or -nocheck, as
+// goalc spells it), and a single optional path
 // argument out of args. The path defaults to "." and a trailing "/..." (or bare
-// "...") is stripped, since discovery is already recursive. --json is meaningful
-// only for `check` (machine-readable diagnostics); --prune only for `build --emit`
-// (delete orphaned generated files, US-005); each caller's dispatch rejects the
-// flags that do not apply to it.
-func parseFlags(args []string) (emit, jsonOut, prune bool, emitDir, root string, err error) {
-	root = "."
+// "...") is stripped, since discovery is already recursive.
+func parseFlags(args []string) (cliFlags, error) {
+	f := cliFlags{root: "."}
 	gotPath := false
 	for _, a := range args {
 		switch {
 		case a == "--emit":
-			emit = true
+			f.emit = true
 		case strings.HasPrefix(a, "--emit="):
-			emit, emitDir = true, strings.TrimPrefix(a, "--emit=")
+			f.emit, f.emitDir = true, strings.TrimPrefix(a, "--emit=")
 		case a == "--prune":
-			prune = true
+			f.prune = true
 		case a == "--json":
-			jsonOut = true
+			f.jsonOut = true
+		case a == "--strict":
+			f.strict = true
+		case a == "--nocheck" || a == "-nocheck":
+			f.nocheck = true
 		case strings.HasPrefix(a, "-"):
-			return false, false, false, "", "", fmt.Errorf("unknown flag %q", a)
+			return cliFlags{}, fmt.Errorf("unknown flag %q", a)
 		default:
 			if gotPath {
-				return false, false, false, "", "", fmt.Errorf("expected a single path, got extra %q", a)
+				return cliFlags{}, fmt.Errorf("expected a single path, got extra %q", a)
 			}
-			root, gotPath = a, true
+			f.root, gotPath = a, true
 		}
 	}
-	root = strings.TrimSuffix(strings.TrimSuffix(root, "..."), "/")
-	if root == "" {
-		root = "."
+	f.root = strings.TrimSuffix(strings.TrimSuffix(f.root, "..."), "/")
+	if f.root == "" {
+		f.root = "."
 	}
-	return emit, jsonOut, prune, emitDir, root, nil
+	return f, nil
+}
+
+// rejectFlags returns a usage error naming the first set flag that the subcommand does
+// not accept, or nil.
+func rejectFlags(f cliFlags, emit, jsonOut, prune, strict, nocheck bool) error {
+	switch {
+	case nocheck && f.nocheck:
+		return usageErr(fmt.Errorf("unknown flag %q", "--nocheck"))
+	case emit && f.emit:
+		return usageErr(fmt.Errorf("unknown flag %q", "--emit"))
+	case jsonOut && f.jsonOut:
+		return usageErr(fmt.Errorf("unknown flag %q", "--json"))
+	case prune && f.prune:
+		return usageErr(fmt.Errorf("unknown flag %q", "--prune"))
+	case strict && f.strict:
+		return usageErr(fmt.Errorf("unknown flag %q", "--strict"))
+	}
+	return nil
 }
 
 // Engine names select which back-end `goal run` uses. ast (the default)
@@ -533,7 +570,7 @@ const (
 // included — is collected verbatim as a program argument and handed to the
 // running program rather than interpreted by goal. An unknown engine value is a
 // descriptive error so a typo never silently falls back to a different back-end.
-func parseRunFlags(args []string) (engine string, emit bool, emitDir, root string, progArgs []string, err error) {
+func parseRunFlags(args []string) (engine string, emit, nocheck bool, emitDir, root string, progArgs []string, err error) {
 	engine, root = engineAST, "."
 	gotPath := false
 	for i, a := range args {
@@ -544,7 +581,7 @@ func parseRunFlags(args []string) (engine string, emit bool, emitDir, root strin
 		}
 		switch {
 		case a == "--engine" || a == "-engine":
-			return "", false, "", "", nil, fmt.Errorf("flag %q requires a value (--engine=ast|interp)", a)
+			return "", false, false, "", "", nil, fmt.Errorf("flag %q requires a value (--engine=ast|interp)", a)
 		case strings.HasPrefix(a, "--engine="):
 			engine = strings.TrimPrefix(a, "--engine=")
 		case strings.HasPrefix(a, "-engine="):
@@ -553,20 +590,22 @@ func parseRunFlags(args []string) (engine string, emit bool, emitDir, root strin
 			emit = true
 		case strings.HasPrefix(a, "--emit="):
 			emit, emitDir = true, strings.TrimPrefix(a, "--emit=")
+		case a == "--nocheck" || a == "-nocheck":
+			nocheck = true
 		case strings.HasPrefix(a, "-"):
-			return "", false, "", "", nil, fmt.Errorf("unknown flag %q", a)
+			return "", false, false, "", "", nil, fmt.Errorf("unknown flag %q", a)
 		default:
 			root, gotPath = a, true
 		}
 	}
 	if engine != engineAST && engine != engineInterp {
-		return "", false, "", "", nil, fmt.Errorf("unknown engine %q (want ast or interp)", engine)
+		return "", false, false, "", "", nil, fmt.Errorf("unknown engine %q (want ast or interp)", engine)
 	}
 	root = strings.TrimSuffix(strings.TrimSuffix(root, "..."), "/")
 	if root == "" {
 		root = "."
 	}
-	return engine, emit, emitDir, root, progArgs, nil
+	return engine, emit, nocheck, emitDir, root, progArgs, nil
 }
 
 // cmdRunInterp runs a single .goal file under the goscript tree-walking
@@ -853,14 +892,38 @@ type transpiled struct {
 	out pipeline.PackageOutput
 }
 
-// transpileAll discovers and transpiles the package(s) at root plus the transitive
-// closure of the module-local .goal packages they import, through the AST backend:
-// backend.TranspilePackage performs the cross-file fact merge plus a single shared
-// prelude per package. Building/emitting a sub-package therefore also transpiles the
-// sibling packages it depends on, so the overlay build and the emitted tree both see
-// Go source for the whole dependency graph rather than a .goal-only sibling the Go
-// toolchain reports as missing.
-func transpileAll(root string) ([]transpiled, error) {
+// buildGate decides which checker findings stop `goal build`, `goal run` and
+// `goal test` before any Go is written.
+type buildGate struct {
+	nocheck bool // --nocheck: lower without consulting the checker
+	strict  bool // --strict (build only): a warning stops the build too
+}
+
+// blocks reports whether finding d stops the build. By default every Error of the AST
+// stage does (step 2 of the build gate in docs/checker-hardening.md §5.3), so each
+// guarantee `goal check` reports is also a guarantee of every build; with --strict a
+// Warning does too, and with --nocheck nothing does. The typed depth stage is
+// `goal check`'s alone: it needs the lowered Go type-checked, which a build leaves to
+// the Go toolchain.
+func (g buildGate) blocks(d sema.Diagnostic) bool {
+	switch {
+	case g.nocheck:
+		return false
+	case g.strict:
+		return true
+	}
+	return sema.IsError(d.Severity)
+}
+
+// transpileGated discovers the .goal packages under root, with the closure of their
+// module-local imports, and lowers them all to Go — but only once the source is
+// known to be acceptable. A syntax error, or a checker finding the gate blocks on, is
+// printed in the shared `file:line:col: severity: [code] message` format and returned
+// as a plain error (exit 1), with nothing lowered. The checker runs on the same
+// resolved, foreign-enriched facts the lowering then uses, so the gate costs no
+// second enrichment. A lowering failure after that is returned through wrapEmit, so
+// each command keeps its own classification of it.
+func transpileGated(root string, gate buildGate, errOut io.Writer, wrapEmit func(error) error) ([]transpiled, error) {
 	pkgs, err := discoverClosure(root)
 	if err != nil {
 		return nil, err
@@ -868,15 +931,66 @@ func transpileAll(root string) ([]transpiled, error) {
 	if len(pkgs) == 0 {
 		return nil, fmt.Errorf("no .goal packages found under %s", root)
 	}
-	var ts []transpiled
+	var syntax []checkDiag
 	for _, pkg := range pkgs {
-		out, err := backend.TranspilePackage(pkg)
+		syntax = append(syntax, packageSyntaxDiags(pkg)...)
+	}
+	if len(syntax) > 0 {
+		renderDiags(syntax, errOut)
+		return nil, fmt.Errorf("%d syntax error(s)", len(syntax))
+	}
+
+	analyses := make([]*backend.Analysis, len(pkgs))
+	var blocking []checkDiag
+	for i, pkg := range pkgs {
+		a, err := backend.AnalyzePackage(pkg)
 		if err != nil {
-			return nil, err
+			return nil, wrapEmit(err)
+		}
+		analyses[i] = a
+		blocking = append(blocking, gatedDiags(pkg, a, gate)...)
+	}
+	if len(blocking) > 0 {
+		renderDiags(blocking, errOut)
+		errs := 0
+		for _, d := range blocking {
+			if sema.IsError(d.severity) {
+				errs++
+			}
+		}
+		return nil, checkFailure(errs, len(blocking)-errs, gate.strict)
+	}
+
+	ts := make([]transpiled, 0, len(pkgs))
+	for i, pkg := range pkgs {
+		out, err := backend.EmitAnalyzed(pkg, analyses[i])
+		if err != nil {
+			return nil, wrapEmit(fmt.Errorf("%s: %w", pkg.Dir, err))
 		}
 		ts = append(ts, transpiled{pkg: pkg, out: out})
 	}
 	return ts, nil
+}
+
+// gatedDiags returns the findings of one analyzed package that gate blocks on.
+func gatedDiags(pkg *project.Package, a *backend.Analysis, gate buildGate) []checkDiag {
+	var out []checkDiag
+	for i, fileDiags := range a.Diags {
+		for _, d := range fileDiags {
+			if gate.blocks(d) {
+				out = append(out, checkDiag{pkg.Files[i].Path, d.Pos.Line, d.Pos.Col, d.Severity, d.Code, d.Message, d.Fix})
+			}
+		}
+	}
+	return out
+}
+
+// renderDiags prints diags, sorted, one located line each.
+func renderDiags(diags []checkDiag, errOut io.Writer) {
+	sortDiags(diags)
+	for _, d := range diags {
+		fmt.Fprintln(errOut, d.render())
+	}
 }
 
 // discoverClosure discovers the .goal packages under root, then expands the set with
@@ -963,68 +1077,14 @@ func resolveLocalImport(root, modDir, modPath, imp string) (*project.Package, er
 // directory avoids walking sibling trees, so a directory of intentionally
 // conflicting example packages elsewhere in the module never derails resolution.
 func readPackageDir(dir string) (*project.Package, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, nil
-	}
-	name := ""
-	var files []project.File
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), project.Ext) {
-			continue
-		}
-		p := filepath.Join(dir, e.Name())
-		src, err := os.ReadFile(p)
-		if err != nil {
-			return nil, err
-		}
-		clause := project.PackageClause(string(src))
-		if clause == "" {
-			continue
-		}
-		if name == "" {
-			name = clause
-		}
-		files = append(files, project.File{Path: p, Name: e.Name(), Src: string(src)})
-	}
-	if len(files) == 0 {
-		return nil, nil
-	}
-	sort.Slice(files, func(a, b int) bool { return files[a].Path < files[b].Path })
-	return &project.Package{Dir: dir, Name: name, Files: files}, nil
+	return project.ReadDir(dir)
 }
 
 // moduleInfo locates the enclosing Go module of dir: the nearest ancestor holding a
 // go.mod, as an absolute path, plus that file's declared module path. It reports
 // ok=false when no go.mod is found, so callers fall back to path-scoped discovery.
 func moduleInfo(dir string) (modDir, modPath string, ok bool) {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return "", "", false
-	}
-	for {
-		if data, err := os.ReadFile(filepath.Join(abs, "go.mod")); err == nil {
-			if mp := modulePathFromGoMod(string(data)); mp != "" {
-				return abs, mp, true
-			}
-			return "", "", false
-		}
-		parent := filepath.Dir(abs)
-		if parent == abs {
-			return "", "", false
-		}
-		abs = parent
-	}
-}
-
-// modulePathFromGoMod returns the path from a go.mod's `module` directive, or "".
-func modulePathFromGoMod(src string) string {
-	for _, line := range strings.Split(src, "\n") {
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
-			return strings.TrimSpace(rest)
-		}
-	}
-	return ""
+	return project.FindModule(dir)
 }
 
 // pkgImportPath is the Go import path of a package: the module path joined with the
@@ -1086,35 +1146,15 @@ func reportWarnings(ts []transpiled, errOut io.Writer) {
 	}
 }
 
-func cmdBuild(root string, emit bool, emitDir string, prune bool, out, errOut io.Writer) error {
-	// A syntax error is reported in the shared `file:line:col: error: [syntax] message`
-	// format before the Go toolchain runs, so build parse errors parse with the same
-	// regex as check diagnostics (rather than the backend's bare "parse:" wrapper).
-	pkgs, derr := project.Discover(root)
-	if derr != nil {
-		return derr
-	}
-	if len(pkgs) == 0 {
-		return fmt.Errorf("no .goal packages found under %s", root)
-	}
-	var syntax []checkDiag
-	for _, pkg := range pkgs {
-		syntax = append(syntax, packageSyntaxDiags(pkg)...)
-	}
-	if len(syntax) > 0 {
-		sortDiags(syntax)
-		for _, d := range syntax {
-			fmt.Fprintln(errOut, d.render())
-		}
-		return fmt.Errorf("%d syntax error(s)", len(syntax))
-	}
-
-	// Every file parsed cleanly above, so a transpile failure here is a
-	// goal-internal defect (a backend ICE), not the user's syntax — classify it
-	// as an internal error (exit 3), distinct from user-code diagnostics.
-	ts, err := transpileAll(root)
+func cmdBuild(root string, emit bool, emitDir string, prune bool, gate buildGate, out, errOut io.Writer) error {
+	// Syntax errors and blocking checker findings are reported, located, before the
+	// Go toolchain runs. Every file parsed cleanly and passed the gate by then, so a
+	// transpile failure is a goal-internal defect (a backend ICE), not the user's
+	// code — classify it as an internal error (exit 3), distinct from user-code
+	// diagnostics.
+	ts, err := transpileGated(root, gate, errOut, internalErr)
 	if err != nil {
-		return internalErr(err)
+		return err
 	}
 	reportWarnings(ts, errOut)
 	if emit {
@@ -1130,19 +1170,19 @@ func cmdBuild(root string, emit bool, emitDir string, prune bool, out, errOut io
 // its message carries the .goal source position (package-mode doctest rendering,
 // US-014). `go test` output is passed through unmodified — unlike `build`,
 // goToolchain does not rewrite the test verb's stderr.
-func cmdTest(root string, out, errOut io.Writer) error {
-	ts, err := transpileAll(root)
+func cmdTest(root string, gate buildGate, out, errOut io.Writer) error {
+	// A clean-parsing package that passed the gate yet fails to transpile is a backend
+	// ICE, not user code — classify it as internal (exit 3), as cmdBuild does.
+	ts, err := transpileGated(root, gate, errOut, internalErr)
 	if err != nil {
-		// A clean-parsing package that fails to transpile is a backend ICE, not
-		// user syntax — classify it as internal (exit 3), as cmdBuild does.
-		return internalErr(err)
+		return err
 	}
 	reportWarnings(ts, errOut)
 	return goToolchain(root, ts, out, errOut, "test", "./...", "-count=1")
 }
 
-func cmdRun(root string, emit bool, emitDir string, progArgs []string, out, errOut io.Writer) error {
-	ts, err := transpileAll(root)
+func cmdRun(root string, emit bool, emitDir string, progArgs []string, gate buildGate, out, errOut io.Writer) error {
+	ts, err := transpileGated(root, gate, errOut, func(err error) error { return err })
 	if err != nil {
 		return err
 	}
@@ -1168,7 +1208,9 @@ func cmdRun(root string, emit bool, emitDir string, progArgs []string, out, errO
 	return goToolchain(root, ts, out, errOut, "run", target, progArgs...)
 }
 
-func cmdCheck(root string, jsonMode bool, out, errOut io.Writer) error {
+// cmdCheck runs both checker stages over every package under root. It fails when an
+// Error is reported; with strict, a Warning fails it too.
+func cmdCheck(root string, jsonMode, strict bool, out, errOut io.Writer) error {
 	pkgs, err := project.Discover(root)
 	if err != nil {
 		return err
@@ -1181,10 +1223,10 @@ func cmdCheck(root string, jsonMode bool, out, errOut io.Writer) error {
 	// (below). A single-file target is an incomplete unit (a referenced sibling may be
 	// out of view), so its transpile failure stays the soft "depth stage unavailable"
 	// note. os.Stat failure (e.g. a `./...` pattern already trimmed to a dir) defaults
-	// to the strict, directory reading.
-	strict := true
+	// to the whole-package, directory reading.
+	wholePackage := true
 	if fi, err := os.Stat(root); err == nil && !fi.IsDir() {
-		strict = false
+		wholePackage = false
 	}
 	// One source importer, shared across every package's depth stage: it type-checks each
 	// dependency (stdlib and sibling goal packages) from source once and caches it, so an
@@ -1195,7 +1237,7 @@ func cmdCheck(root string, jsonMode bool, out, errOut io.Writer) error {
 	// both modes render in one stable order.
 	var all []checkDiag
 	for _, pkg := range pkgs {
-		diags, err := checkPackage(pkg, shared, strict, errOut)
+		diags, err := checkPackage(pkg, shared, wholePackage, strict, errOut)
 		if err != nil {
 			return fmt.Errorf("check %s: %w", pkg.Dir, err)
 		}
@@ -1203,12 +1245,15 @@ func cmdCheck(root string, jsonMode bool, out, errOut io.Writer) error {
 	}
 	sortDiags(all)
 
-	total := 0
+	errs, warns := 0, 0
 	for _, d := range all {
-		if _, ok := d.severity.(sema.Severity_Error); ok {
-			total++
+		if sema.IsError(d.severity) {
+			errs++
+		} else {
+			warns++
 		}
 	}
+	failure := checkFailure(errs, warns, strict)
 
 	if jsonMode {
 		// Machine-readable diagnostics go to stdout as one JSON array (empty ->
@@ -1223,19 +1268,28 @@ func cmdCheck(root string, jsonMode bool, out, errOut io.Writer) error {
 			return err
 		}
 		fmt.Fprintln(out, string(enc))
-		if total > 0 {
-			return fmt.Errorf("%d checker error(s)", total)
-		}
-		return nil
+		return failure
 	}
 
 	for _, d := range all {
 		fmt.Fprintln(errOut, d.render())
 	}
-	if total > 0 {
-		return fmt.Errorf("%d checker error(s)", total)
+	if failure != nil {
+		return failure
 	}
 	fmt.Fprintln(out, "ok")
+	return nil
+}
+
+// checkFailure is the error `goal check` exits with, or nil when the run passes: any
+// Error fails it, and under --strict any Warning does too.
+func checkFailure(errs, warns int, strict bool) error {
+	switch {
+	case strict && errs+warns > 0:
+		return fmt.Errorf("%d checker error(s), %d warning(s) (--strict)", errs, warns)
+	case errs > 0:
+		return fmt.Errorf("%d checker error(s)", errs)
+	}
 	return nil
 }
 
@@ -1248,7 +1302,7 @@ func cmdCheck(root string, jsonMode bool, out, errOut io.Writer) error {
 // composite literal, an outright misfire. A depth-stage load failure (the program does
 // not transpile) is reported as a note and the AST findings still stand; goal build is
 // the gate that hard-fails on non-transpiling source.
-func checkPackage(pkg *project.Package, shared *typecheck.Importers, strict bool, errOut io.Writer) ([]checkDiag, error) {
+func checkPackage(pkg *project.Package, shared *typecheck.Importers, wholePackage, strict bool, errOut io.Writer) ([]checkDiag, error) {
 	// A file that fails to parse has no meaningful AST facts (and AnalyzePackageInDir
 	// would bail on the whole package), so a syntax error short-circuits the sema and
 	// depth stages: report it in the shared diagnostic format and stop here.
@@ -1271,13 +1325,22 @@ func checkPackage(pkg *project.Package, shared *typecheck.Importers, strict bool
 		fmt.Fprintf(errOut, "goal check: depth stage unavailable for %s: %v\n", pkg.Dir, briefDepthErr(derr))
 		// A full-package check has every sibling file, so a transpile failure is a real
 		// compile error: surface it as a hard error so `check` never reports `ok` for
-		// source that cannot build. A single-file check may fail only because a sibling
-		// is out of view, so it keeps just the soft note above. The full `--- generated
-		// ---` dump stays reserved for `goal build`.
-		if strict {
+		// source that cannot build — unless a located sema Error already fails the check
+		// (an unsafe `...defaults` is reported by both stages), where it would only repeat
+		// that finding at 1:1. A single-file check may fail only because a sibling
+		// is out of view, so it keeps just the soft note above — unless --strict asks
+		// that "nothing was type-checked" fail the run too. The full `--- generated ---`
+		// dump stays reserved for `goal build`.
+		switch {
+		case wholePackage && !anySemaError(perFile):
 			depthDiags = append(depthDiags, checkDiag{
-				checkTargetFile(pkg), 1, 1, sema.Severity(sema.Severity_Error{}),
+				checkTargetFile(pkg), 1, 1, sema.ErrorSeverity(),
 				"depth-transpile", briefDepthErr(derr), nil,
+			})
+		case strict:
+			depthDiags = append(depthDiags, checkDiag{
+				checkTargetFile(pkg), 1, 1, sema.ErrorSeverity(),
+				"depth-unavailable", "the typed depth stage could not run on this file: " + briefDepthErr(derr), nil,
 			})
 		}
 	}
@@ -1288,6 +1351,16 @@ func checkPackage(pkg *project.Package, shared *typecheck.Importers, strict bool
 	suppress := map[string]bool{}
 	for _, d := range depth {
 		suppress[dedupKey(d.Pos.Filename, d.Pos.Line, d.Feature)] = true
+	}
+	// A raw go/types error on a line that already carries a located sema Error (an
+	// enum field set to nil, say) restates that finding in Go's terms; the goal one wins.
+	semaErrLines := map[string]bool{}
+	for i, fileDiags := range perFile {
+		for _, d := range fileDiags {
+			if sema.IsError(d.Severity) {
+				semaErrLines[lineKey(pkg.Files[i].Path, d.Pos.Line)] = true
+			}
+		}
 	}
 
 	var diags []checkDiag
@@ -1303,6 +1376,9 @@ func checkPackage(pkg *project.Package, shared *typecheck.Importers, strict bool
 		}
 	}
 	for _, d := range depth {
+		if d.Code == "go-type-error" && semaErrLines[lineKey(d.Pos.Filename, d.Pos.Line)] {
+			continue
+		}
 		// The depth stage reuses the legacy check.Severity type; convert it to the
 		// equivalent sema.Severity (same int ordering: Error=0, Warning=1) so both
 		// stages render uniformly without cmd/goal importing internal/check.
@@ -1312,6 +1388,24 @@ func checkPackage(pkg *project.Package, shared *typecheck.Importers, strict bool
 		})
 	}
 	return append(diags, depthDiags...), nil
+}
+
+// lineKey identifies a source line across the two stages, which spell the same file
+// differently (full path vs. the //line basename).
+func lineKey(path string, line int) string {
+	return filepath.Base(path) + ":" + strconv.Itoa(line)
+}
+
+// anySemaError reports whether any of a package's per-file sema findings is an Error.
+func anySemaError(perFile [][]sema.Diagnostic) bool {
+	for _, diags := range perFile {
+		for _, d := range diags {
+			if sema.IsError(d.Severity) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // checkTargetFile is the file a package-level transpile failure is attributed to: the
@@ -1422,7 +1516,7 @@ func sortDiags(diags []checkDiag) {
 func parseErrorDiags(path string, errs []*parser.Error) []checkDiag {
 	diags := make([]checkDiag, 0, len(errs))
 	for _, e := range errs {
-		diags = append(diags, checkDiag{path, e.Pos.Line, e.Pos.Col, sema.Severity(sema.Severity_Error{}), "syntax", e.Msg, nil})
+		diags = append(diags, checkDiag{path, e.Pos.Line, e.Pos.Col, sema.ErrorSeverity(), "syntax", e.Msg, nil})
 	}
 	return diags
 }
@@ -1541,7 +1635,7 @@ func rewriteGoBuildStderr(ts []transpiled, raw string) string {
 			if p, ok := pathByBase[filepath.Base(m[1])]; ok {
 				path = p
 			}
-			diags = append(diags, checkDiag{path, ln, col, sema.Severity(sema.Severity_Error{}), "go-build", m[4], nil})
+			diags = append(diags, checkDiag{path, ln, col, sema.ErrorSeverity(), "go-build", m[4], nil})
 			last = len(diags) - 1
 			continue
 		}

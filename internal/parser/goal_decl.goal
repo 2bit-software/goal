@@ -67,7 +67,7 @@ func (p *parser) parseVariant() *ast.Variant {
 // optional, so both the goal `name: Type` form and the Go-style `name Type` form
 // parse.
 func (p *parser) parsePayloadField() *ast.PayloadField {
-	f := &ast.PayloadField{Name: p.ident()}
+	f := &ast.PayloadField{Type: nil, Name: p.ident()}
 	if p.at(token.COLON) {
 		p.advance()
 	}
@@ -81,7 +81,7 @@ func (p *parser) parsePayloadField() *ast.PayloadField {
 // be empty (`{}`).
 func (p *parser) parseSealedInterfaceDecl() *ast.SealedInterfaceDecl {
 	sealed := p.advance() // contextual "sealed"
-	d := &ast.SealedInterfaceDecl{Sealed: sealed.Pos}
+	d := &ast.SealedInterfaceDecl{Name: nil, Methods: nil, Sealed: sealed.Pos}
 	d.Interface = p.expect(token.INTERFACE).Pos
 	d.Name = p.ident()
 	d.Methods = p.parseInterfaceBody()

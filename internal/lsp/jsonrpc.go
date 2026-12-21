@@ -73,9 +73,7 @@ func readMessage(r *bufio.Reader) (*rpcMessage, error) {
 		/*line jsonrpc.goal:71*/ return nil, err
 	}
 	/*line jsonrpc.goal:73*/ var m rpcMessage
-
-	/*line jsonrpc.goal:74*/
-	if err := json.Unmarshal(body, &m); err != nil {
+	/*line jsonrpc.goal:74*/ if err := json.Unmarshal(body, &m); err != nil {
 		/*line jsonrpc.goal:75*/ return nil, fmt.Errorf("invalid message body: %w", err)
 	}
 	/*line jsonrpc.goal:77*/ return &m, nil

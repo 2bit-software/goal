@@ -92,9 +92,7 @@ func (l *Lexer) pos() token.Pos {
 func Tokens(src string) []token.Token {
 	/*line lexer.goal:118*/ l := New(src)
 	/*line lexer.goal:119*/ var toks []token.Token
-
-	/*line lexer.goal:120*/
-	for {
+	/*line lexer.goal:120*/ for {
 		/*line lexer.goal:121*/ t := l.Next()
 		/*line lexer.goal:122*/ toks = append(toks, t)
 		/*line lexer.goal:123*/ if t.Kind == token.EOF {
@@ -107,9 +105,7 @@ func Tokens(src string) []token.Token {
 func Scan(src string) ([]token.Token, []Error) {
 	/*line lexer.goal:135*/ l := New(src)
 	/*line lexer.goal:136*/ var toks []token.Token
-
-	/*line lexer.goal:137*/
-	for {
+	/*line lexer.goal:137*/ for {
 		/*line lexer.goal:138*/ t := l.Next()
 		/*line lexer.goal:139*/ toks = append(toks, t)
 		/*line lexer.goal:140*/ if t.Kind == token.EOF {

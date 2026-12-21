@@ -16,9 +16,7 @@ import (
 func (s *Server) semanticTokens(raw json.RawMessage) SemanticTokens {
 	/*line semantictokens.goal:17*/ empty := SemanticTokens{Data: []uint{}}
 	/*line semantictokens.goal:18*/ var p SemanticTokensParams
-
-	/*line semantictokens.goal:19*/
-	if !s.decode(raw, &p, "semanticTokens") {
+	/*line semantictokens.goal:19*/ if !s.decode(raw, &p, "semanticTokens") {
 		/*line semantictokens.goal:20*/ return empty
 	}
 	/*line semantictokens.goal:22*/ text, _, ok := s.buffer(p.TextDocument.URI)

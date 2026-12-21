@@ -65,9 +65,7 @@ func (s *CapabilitySet) Grant(c Capability) {
 //line cap.goal:75
 func GrantAll() CapabilitySet {
 	/*line cap.goal:76*/ var s CapabilitySet
-
-	/*line cap.goal:77*/
-	for _, c := range allCapabilities() {
+	/*line cap.goal:77*/ for _, c := range allCapabilities() {
 		/*line cap.goal:78*/ s.Grant(c)
 	}
 	/*line cap.goal:80*/ return s
@@ -88,9 +86,7 @@ func itoa(n int) string {
 		/*line cap.goal:96*/ n = -n
 	}
 	/*line cap.goal:98*/ var buf [20]byte
-
-	/*line cap.goal:99*/
-	i := len(buf)
+	/*line cap.goal:99*/ i := len(buf)
 	/*line cap.goal:100*/ for n > 0 {
 		/*line cap.goal:101*/ i--
 		/*line cap.goal:102*/ buf[i] = byte('0' + n%10)

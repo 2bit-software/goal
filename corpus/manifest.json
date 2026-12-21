@@ -537,6 +537,14 @@
       "normalize": "none"
     },
     {
+      "id": "testdata-check-01-enums-nil_enum",
+      "kind": "check",
+      "input": "testdata/check/01-enums/nil_enum.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
       "id": "testdata-check-01-enums-ok_construction",
       "kind": "check",
       "input": "testdata/check/01-enums/ok_construction.goal",
@@ -548,6 +556,22 @@
       "id": "testdata-check-01-enums-pointer_receiver",
       "kind": "check",
       "input": "testdata/check/01-enums/pointer_receiver.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
+      "id": "testdata-check-01-enums-reserved_method",
+      "kind": "check",
+      "input": "testdata/check/01-enums/reserved_method.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
+      "id": "testdata-check-01-enums-sum_type_encoding",
+      "kind": "check",
+      "input": "testdata/check/01-enums/sum_type_encoding.goal",
       "expected": "",
       "mode": "file",
       "normalize": "none"
@@ -601,6 +625,22 @@
       "normalize": "none"
     },
     {
+      "id": "testdata-check-02-match-option_missing_none",
+      "kind": "check",
+      "input": "testdata/check/02-match/option_missing_none.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
+      "id": "testdata-check-02-match-option_rest_arm",
+      "kind": "check",
+      "input": "testdata/check/02-match/option_rest_arm.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
       "id": "testdata-check-02-match-rest_arm_optout",
       "kind": "check",
       "input": "testdata/check/02-match/rest_arm_optout.goal",
@@ -612,6 +652,14 @@
       "id": "testdata-check-02-match-result_match_ignored",
       "kind": "check",
       "input": "testdata/check/02-match/result_match_ignored.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
+      "id": "testdata-check-02-match-result_missing_err",
+      "kind": "check",
+      "input": "testdata/check/02-match/result_missing_err.goal",
       "expected": "",
       "mode": "file",
       "normalize": "none"
@@ -945,6 +993,14 @@
       "normalize": "none"
     },
     {
+      "id": "testdata-check-08-no-zero-value-positional_complete",
+      "kind": "check",
+      "input": "testdata/check/08-no-zero-value/positional_complete.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
       "id": "testdata-check-08-no-zero-value-tagged_struct",
       "kind": "check",
       "input": "testdata/check/08-no-zero-value/tagged_struct.goal",
@@ -956,6 +1012,14 @@
       "id": "testdata-check-08-no-zero-value-unsafe_default",
       "kind": "check",
       "input": "testdata/check/08-no-zero-value/unsafe_default.goal",
+      "expected": "",
+      "mode": "file",
+      "normalize": "none"
+    },
+    {
+      "id": "testdata-check-08-no-zero-value-var_enum_read",
+      "kind": "check",
+      "input": "testdata/check/08-no-zero-value/var_enum_read.goal",
       "expected": "",
       "mode": "file",
       "normalize": "none"

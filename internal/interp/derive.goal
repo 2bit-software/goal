@@ -338,7 +338,7 @@ func deriveOverridesOf(body *ast.BlockStmt) []deriveOverride {
 				continue
 			}
 			if id, ok := kv.Value.(*ast.Ident); ok && id.Name == "_" {
-				out = append(out, deriveOverride{Name: key.Name, Skip: true})
+				out = append(out, deriveOverride{Value: nil, Name: key.Name, Skip: true})
 				continue
 			}
 			out = append(out, deriveOverride{Name: key.Name, Value: kv.Value})

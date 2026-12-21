@@ -50,7 +50,7 @@ func (p *parser) parseVariant() *ast.Variant {
 
 //line goal_decl.goal:69
 func (p *parser) parsePayloadField() *ast.PayloadField {
-	/*line goal_decl.goal:70*/ f := &ast.PayloadField{Name: p.ident()}
+	/*line goal_decl.goal:70*/ f := &ast.PayloadField{Type: nil, Name: p.ident()}
 	/*line goal_decl.goal:71*/ if p.at(token.COLON) {
 		/*line goal_decl.goal:72*/ p.advance()
 	}
@@ -61,7 +61,7 @@ func (p *parser) parsePayloadField() *ast.PayloadField {
 //line goal_decl.goal:82
 func (p *parser) parseSealedInterfaceDecl() *ast.SealedInterfaceDecl {
 	/*line goal_decl.goal:83*/ sealed := p.advance()
-	/*line goal_decl.goal:84*/ d := &ast.SealedInterfaceDecl{Sealed: sealed.Pos}
+	/*line goal_decl.goal:84*/ d := &ast.SealedInterfaceDecl{Name: nil, Methods: nil, Sealed: sealed.Pos}
 	/*line goal_decl.goal:85*/ d.Interface = p.expect(token.INTERFACE).Pos
 	/*line goal_decl.goal:86*/ d.Name = p.ident()
 	/*line goal_decl.goal:87*/ d.Methods = p.parseInterfaceBody()

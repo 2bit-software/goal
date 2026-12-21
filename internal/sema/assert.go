@@ -13,9 +13,7 @@ import (
 //line assert.goal:28
 func CheckAssert(file *ast.File, info *Info) []Diagnostic {
 	/*line assert.goal:29*/ var diags []Diagnostic
-
-	/*line assert.goal:30*/
-	ast.Walk(visitorFunc(func(n ast.Node) bool {
+	/*line assert.goal:30*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
 		/*line assert.goal:31*/ a, ok := n.(*ast.AssertStmt)
 		/*line assert.goal:32*/ if !ok || a.Cond == nil {
 			/*line assert.goal:33*/ return true
@@ -26,9 +24,9 @@ func CheckAssert(file *ast.File, info *Info) []Diagnostic {
 		}
 		/*line assert.goal:39*/ condText := renderCond(a.Cond)
 		/*line assert.goal:40*/ if verdict {
-			/*line assert.goal:41*/ diags = append(diags, Diagnostic{Pos: a.Assert, Severity: Severity(Severity_Warning{}), Feature: "10-assert", Code: "assert-always-true", Message: "assert condition `" + condText + "` is always true (dead code: " + "the runtime check can never fail)"})
+			/*line assert.goal:41*/ diags = append(diags, Diagnostic{Pos: a.Assert, Severity: Severity{Variant: Severity_Warning{}}, Feature: "10-assert", Code: "assert-always-true", Message: "assert condition `" + condText + "` is always true (dead code: " + "the runtime check can never fail)"})
 		} else {
-			/*line assert.goal:50*/ diags = append(diags, Diagnostic{Pos: a.Assert, Severity: Severity(Severity_Error{}), Feature: "10-assert", Code: "assert-always-false", Message: "assert condition `" + condText + "` is statically false: " + "this assert always panics"})
+			/*line assert.goal:50*/ diags = append(diags, Diagnostic{Pos: a.Assert, Severity: Severity{Variant: Severity_Error{}}, Feature: "10-assert", Code: "assert-always-false", Message: "assert condition `" + condText + "` is statically false: " + "this assert always panics"})
 		}
 		/*line assert.goal:59*/ return true
 	}), file)

@@ -66,10 +66,18 @@ func AnalyzePackageInDirWith(srcs []string, dir string, resolve DirResolver) ([]
 		imports = append(imports, f.Imports...)
 	}
 	ferrs := EnrichForeign(info, imports, dir, resolve)
+	return CheckPackageFiles(srcs, files, info), ferrs, nil
+}
 
+// CheckPackageFiles runs the checker over a package's parsed files against an Info
+// already resolved and foreign-enriched for them, as AnalyzePackageInDirWith builds
+// it, and returns one []Diagnostic per file in input order. srcs are the files'
+// sources, for the lexer-level diagnostics. A caller that already holds those facts —
+// the backend, building the package — checks it without enriching it a second time.
+func CheckPackageFiles(srcs []string, files []*ast.File, info *Info) [][]Diagnostic {
 	out := make([][]Diagnostic, len(files))
 	for i, f := range files {
 		out[i] = append(lexDiagnostics(srcs[i]), Check(f, info)...)
 	}
-	return out, ferrs, nil
+	return out
 }

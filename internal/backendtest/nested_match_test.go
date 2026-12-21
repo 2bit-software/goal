@@ -82,8 +82,8 @@ func sum(a Shape, b Shape) int {
 }
 `
 	got := mustTranspile(t, src)
-	aSwitch := strings.Index(got, "a.(type)")
-	bSwitch := strings.Index(got, "b.(type)")
+	aSwitch := strings.Index(got, "a.Variant.(type)")
+	bSwitch := strings.Index(got, "b.Variant.(type)")
 	if aSwitch < 0 || bSwitch < 0 {
 		t.Fatalf("expected a type-switch per match, got:\n%s", got)
 	}

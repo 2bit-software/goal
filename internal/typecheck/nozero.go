@@ -12,43 +12,41 @@ import (
 	"strings"
 )
 
-//line nozero.goal:32
+//line nozero.goal:33
 func CheckNoZeroValue(p *Package) []Diagnostic {
-	/*line nozero.goal:33*/ if p.Types == nil {
-		/*line nozero.goal:34*/ return nil
+	/*line nozero.goal:34*/ if p.Types == nil {
+		/*line nozero.goal:35*/ return nil
 	}
-	/*line nozero.goal:36*/ var diags []Diagnostic
-
-	/*line nozero.goal:37*/
-	for _, f := range p.Files {
-		/*line nozero.goal:38*/ ast.Inspect(f, func(n ast.Node) bool {
-			/*line nozero.goal:39*/ cl, ok := n.(*ast.CompositeLit)
-			/*line nozero.goal:40*/ if !ok {
-				/*line nozero.goal:41*/ return true
+	/*line nozero.goal:37*/ var diags []Diagnostic
+	/*line nozero.goal:38*/ for _, f := range p.Files {
+		/*line nozero.goal:39*/ ast.Inspect(f, func(n ast.Node) bool {
+			/*line nozero.goal:40*/ cl, ok := n.(*ast.CompositeLit)
+			/*line nozero.goal:41*/ if !ok {
+				/*line nozero.goal:42*/ return true
 			}
-			/*line nozero.goal:43*/ kind, consider := litClassOf(cl)
-			/*line nozero.goal:44*/ if !consider {
-				/*line nozero.goal:45*/ return true
+			/*line nozero.goal:44*/ kind, consider := litClassOf(cl)
+			/*line nozero.goal:45*/ if !consider {
+				/*line nozero.goal:46*/ return true
 			}
-			/*line nozero.goal:47*/ diags = append(diags, litDiag(p, cl, kind)...)
-			/*line nozero.goal:48*/ return true
+			/*line nozero.goal:48*/ diags = append(diags, litDiag(p, cl, kind)...)
+			/*line nozero.goal:49*/ return true
 		})
 	}
-	/*line nozero.goal:51*/ return diags
+	/*line nozero.goal:52*/ return diags
 }
 
-//line nozero.goal:55
+//line nozero.goal:56
 type litClass int
 
-//line nozero.go:41
+//line nozero.go:39
 const (
 	classElided litClass = iota
 	classGeneric
 )
 
-//line nozero.goal:66
+//line nozero.goal:67
 func litClassOf(cl *ast.CompositeLit) (kind litClass, consider bool) {
-	/*line nozero.goal:67*/ switch cl.Type.(type) {
+	/*line nozero.goal:68*/ switch cl.Type.(type) {
 	case nil:
 		return classElided, true
 	case *ast.IndexExpr, *ast.IndexListExpr:
@@ -58,50 +56,52 @@ func litClassOf(cl *ast.CompositeLit) (kind litClass, consider bool) {
 	}
 }
 
-//line nozero.goal:86
+//line nozero.goal:87
 func litDiag(p *Package, cl *ast.CompositeLit, kind litClass) []Diagnostic {
-	/*line nozero.goal:87*/ st, named := goalStructLit(p, cl)
-	/*line nozero.goal:88*/ if st == nil {
-		/*line nozero.goal:89*/ return nil
+	/*line nozero.goal:88*/ st, named := goalStructLit(p, cl)
+	/*line nozero.goal:89*/ if st == nil {
+		/*line nozero.goal:90*/ return nil
 	}
-	/*line nozero.goal:91*/ present, keyed := litFieldKeys(cl)
-	/*line nozero.goal:92*/ if !keyed {
-		/*line nozero.goal:93*/ return nil
+	/*line nozero.goal:92*/ present, keyed := litFieldKeys(cl)
+	/*line nozero.goal:93*/ if !keyed {
+		/*line nozero.goal:94*/ return nil
 	}
-	/*line nozero.goal:95*/ var diags []Diagnostic
-
-	/*line nozero.goal:96*/
-	for _, f := range missingStructFields(st, present) {
-		/*line nozero.goal:97*/ reason := zeroUnsafeType(p, f.Type())
-		/*line nozero.goal:98*/ if reason == "" {
-			/*line nozero.goal:99*/ continue
+	/*line nozero.goal:98*/ foreign := named.Obj().Pkg() != p.Types
+	/*line nozero.goal:99*/ var diags []Diagnostic
+	/*line nozero.goal:100*/ for _, f := range missingStructFields(st, present) {
+		/*line nozero.goal:101*/ if foreign && !f.Exported() {
+			/*line nozero.goal:102*/ continue
 		}
-		/*line nozero.goal:106*/ if gt, ok := goalFieldType(p, named.Obj().Name(), f.Name()); ok && sema.ZeroSafety(gt, nil, p.Sema, 0) == "" {
-			/*line nozero.goal:107*/ continue
+		/*line nozero.goal:104*/ reason := zeroUnsafeType(p, f.Type())
+		/*line nozero.goal:105*/ if reason == "" {
+			/*line nozero.goal:106*/ continue
 		}
-		/*line nozero.goal:109*/ code, message := litMessage(kind, named, p.Info.Types[cl].Type, f.Name(), types.TypeString(f.Type(), func(*types.Package) string {
-			/*line nozero.goal:110*/ return ""
+		/*line nozero.goal:113*/ if gt, info, ok := goalFieldType(p, named, f.Name()); ok && sema.ZeroSafety(gt, info, 0) == "" {
+			/*line nozero.goal:114*/ continue
+		}
+		/*line nozero.goal:116*/ code, message := litMessage(kind, p.Types, named, p.Info.Types[cl].Type, f.Name(), types.TypeString(f.Type(), func(*types.Package) string {
+			/*line nozero.goal:117*/ return ""
 		}), reason)
-		/*line nozero.goal:111*/ diags = append(diags, Diagnostic{Pos: p.Fset.Position(cl.Pos()), Severity: sema.Severity(sema.Severity_Error{}), Feature: "08-no-zero-value", Code: code, Message: message})
+		/*line nozero.goal:118*/ diags = append(diags, Diagnostic{Pos: p.Fset.Position(cl.Pos()), Severity: sema.Severity{Variant: sema.Severity_Error{}}, Feature: "08-no-zero-value", Code: code, Message: message})
 	}
-	/*line nozero.goal:119*/ return diags
+	/*line nozero.goal:126*/ return diags
 }
 
-//line nozero.goal:126
-func litMessage(kind litClass, named *types.Named, inst types.Type, field, ftype, reason string) (code, message string) {
-	/*line nozero.goal:127*/ if kind == classGeneric {
-		/*line nozero.goal:128*/ spelled := types.TypeString(inst, func(*types.Package) string {
-			/*line nozero.goal:128*/ return ""
+//line nozero.goal:133
+func litMessage(kind litClass, home *types.Package, named *types.Named, inst types.Type, field, ftype, reason string) (code, message string) {
+	/*line nozero.goal:134*/ if kind == classGeneric {
+		/*line nozero.goal:135*/ spelled := types.TypeString(inst, func(*types.Package) string {
+			/*line nozero.goal:135*/ return ""
 		})
-		/*line nozero.goal:129*/ return "unsafe-zero", fmt.Sprintf("generic literal `%s` omits field `%s` of type `%s`: %s", spelled, field, ftype, reason)
+		/*line nozero.goal:136*/ return "unsafe-zero", fmt.Sprintf("generic literal `%s` omits field `%s` of type `%s`: %s", spelled, field, ftype, reason)
 	}
-	/*line nozero.goal:133*/ name := named.Obj().Name()
-	/*line nozero.goal:134*/ return "unsafe-zero", fmt.Sprintf("elided literal of `%s` omits field `%s` of type `%s`: %s", name, field, ftype, reason)
+	/*line nozero.goal:140*/ name := types.TypeString(named, qualifyForeign(home))
+	/*line nozero.goal:141*/ return "unsafe-zero", fmt.Sprintf("elided literal of `%s` omits field `%s` of type `%s`: %s", name, field, ftype, reason)
 }
 
-//line nozero.goal:147
+//line nozero.goal:154
 func zeroUnsafeType(p *Package, t types.Type) string {
-	/*line nozero.goal:148*/ switch u := t.(type) {
+	/*line nozero.goal:155*/ switch u := t.(type) {
 	case *types.Pointer:
 		return "a nil pointer has no safe zero — replace the pointer with `Option[T]` if the field is optional, or set it explicitly"
 	case *types.Map:
@@ -114,97 +114,127 @@ func zeroUnsafeType(p *Package, t types.Type) string {
 		return ""
 	case *types.Interface:
 		if u.NumMethods() == 0 {
-			/*line nozero.goal:163*/ return ""
+			/*line nozero.goal:170*/ return ""
 		}
 		return "a nil interface has no safe zero — set it explicitly"
 	case *types.Named:
 		name := u.Obj().Name()
-		if p.Sema != nil && (p.Sema.Enums[name] != nil || p.Sema.Sealed[name]) {
-			/*line nozero.goal:169*/ return "a sum type has no valid zero variant — set it explicitly"
+		local := u.Obj().Pkg() == p.Types
+		if local && p.Sema != nil && (p.Sema.Enums[name] != nil || p.Sema.Sealed[name]) {
+			/*line nozero.goal:177*/ return "a sum type has no valid zero variant — set it explicitly"
+		}
+		if !local && u.Obj().Pkg() != nil {
+			/*line nozero.goal:180*/ if info := p.importedSema(u.Obj().Pkg().Path()); info != nil && info.Sealed[name] {
+				/*line nozero.goal:181*/ return "a sum type has no valid zero variant — set it explicitly"
+			}
+		}
+		if isEnumBox(u) {
+			/*line nozero.goal:185*/ return "a sum type has no valid zero variant — set it explicitly"
 		}
 		if name == "error" {
-			/*line nozero.goal:172*/ return ""
+			/*line nozero.goal:188*/ return ""
 		}
 		switch under := u.Underlying().(type) {
 		case *types.Struct:
 			return ""
 		case *types.Interface:
 			if under.NumMethods() == 0 {
-				/*line nozero.goal:179*/ return ""
+				/*line nozero.goal:195*/ return ""
 			}
 			return "a nil interface has no safe zero — set it explicitly"
 		default:
 			return zeroUnsafeType(p, u.Underlying())
 		}
 	}
-	/*line nozero.goal:186*/ return ""
+	/*line nozero.goal:202*/ return ""
 }
 
-//line nozero.goal:195
-func goalFieldType(p *Package, structName, field string) (string, bool) {
-	/*line nozero.goal:196*/ if p.Sema == nil {
-		/*line nozero.goal:197*/ return "", false
+//line nozero.goal:212
+func goalFieldType(p *Package, named *types.Named, field string) (string, *sema.Info, bool) {
+	/*line nozero.goal:213*/ info := p.Sema
+	/*line nozero.goal:214*/ if pkg := named.Obj().Pkg(); pkg != nil && pkg != p.Types {
+		/*line nozero.goal:215*/ info = p.importedSema(pkg.Path())
 	}
-	/*line nozero.goal:199*/ for _, f := range p.Sema.Structs[structName] {
-		/*line nozero.goal:200*/ if f.Name == field {
-			/*line nozero.goal:201*/ return f.Type, true
+	/*line nozero.goal:217*/ if info == nil {
+		/*line nozero.goal:218*/ return "", nil, false
+	}
+	/*line nozero.goal:220*/ for _, f := range info.Structs[named.Obj().Name()] {
+		/*line nozero.goal:221*/ if f.Name == field {
+			/*line nozero.goal:222*/ return f.Type, info, true
 		}
 	}
-	/*line nozero.goal:204*/ return "", false
+	/*line nozero.goal:225*/ return "", nil, false
 }
 
-//line nozero.goal:209
+//line nozero.goal:230
+func qualifyForeign(home *types.Package) types.Qualifier {
+	/*line nozero.goal:231*/ return func(pkg *types.Package) string {
+		/*line nozero.goal:232*/ if pkg == nil || pkg == home {
+			/*line nozero.goal:233*/ return ""
+		}
+		/*line nozero.goal:235*/ return pkg.Name()
+	}
+}
+
+//line nozero.goal:241
 func goalStructLit(p *Package, cl *ast.CompositeLit) (*types.Struct, *types.Named) {
-	/*line nozero.goal:210*/ tv, ok := p.Info.Types[cl]
-	/*line nozero.goal:211*/ if !ok || tv.Type == nil {
-		/*line nozero.goal:212*/ return nil, nil
+	/*line nozero.goal:242*/ tv, ok := p.Info.Types[cl]
+	/*line nozero.goal:243*/ if !ok || tv.Type == nil {
+		/*line nozero.goal:244*/ return nil, nil
 	}
-	/*line nozero.goal:214*/ named, ok := tv.Type.(*types.Named)
-	/*line nozero.goal:215*/ if !ok || !isGoalDeclared(p, named) {
-		/*line nozero.goal:216*/ return nil, nil
+	/*line nozero.goal:246*/ named, ok := tv.Type.(*types.Named)
+	/*line nozero.goal:247*/ if !ok || !isGoalDeclared(p, named) {
+		/*line nozero.goal:248*/ return nil, nil
 	}
-	/*line nozero.goal:218*/ st, ok := named.Underlying().(*types.Struct)
-	/*line nozero.goal:219*/ if !ok {
-		/*line nozero.goal:220*/ return nil, nil
+	/*line nozero.goal:250*/ st, ok := named.Underlying().(*types.Struct)
+	/*line nozero.goal:251*/ if !ok {
+		/*line nozero.goal:252*/ return nil, nil
 	}
-	/*line nozero.goal:222*/ return st, named
+	/*line nozero.goal:254*/ return st, named
 }
 
-//line nozero.goal:231
+//line nozero.goal:265
 func isGoalDeclared(p *Package, named *types.Named) bool {
-	/*line nozero.goal:232*/ obj := named.Obj()
-	/*line nozero.goal:233*/ if obj.Pkg() != p.Types {
-		/*line nozero.goal:234*/ return false
-	}
-	/*line nozero.goal:236*/ return strings.HasSuffix(p.Fset.Position(obj.Pos()).Filename, ".goal")
+	/*line nozero.goal:266*/ return strings.HasSuffix(p.Fset.Position(named.Obj().Pos()).Filename, ".goal")
 }
 
-//line nozero.goal:244
+//line nozero.goal:274
 func litFieldKeys(cl *ast.CompositeLit) (present map[string]bool, keyed bool) {
-	/*line nozero.goal:245*/ present = map[string]bool{}
-	/*line nozero.goal:246*/ for _, e := range cl.Elts {
-		/*line nozero.goal:247*/ kv, ok := e.(*ast.KeyValueExpr)
-		/*line nozero.goal:248*/ if !ok {
-			/*line nozero.goal:249*/ return nil, false
+	/*line nozero.goal:275*/ present = map[string]bool{}
+	/*line nozero.goal:276*/ for _, e := range cl.Elts {
+		/*line nozero.goal:277*/ kv, ok := e.(*ast.KeyValueExpr)
+		/*line nozero.goal:278*/ if !ok {
+			/*line nozero.goal:279*/ return nil, false
 		}
-		/*line nozero.goal:251*/ id, ok := kv.Key.(*ast.Ident)
-		/*line nozero.goal:252*/ if !ok {
-			/*line nozero.goal:253*/ return nil, false
+		/*line nozero.goal:281*/ id, ok := kv.Key.(*ast.Ident)
+		/*line nozero.goal:282*/ if !ok {
+			/*line nozero.goal:283*/ return nil, false
 		}
-		/*line nozero.goal:255*/ present[id.Name] = true
+		/*line nozero.goal:285*/ present[id.Name] = true
 	}
-	/*line nozero.goal:257*/ return present, true
+	/*line nozero.goal:287*/ return present, true
 }
 
-//line nozero.goal:263
+//line nozero.goal:293
 func missingStructFields(st *types.Struct, present map[string]bool) []*types.Var {
-	/*line nozero.goal:264*/ var missing []*types.Var
-
-	/*line nozero.goal:265*/
-	for i := 0; i < st.NumFields(); i++ {
-		/*line nozero.goal:266*/ if f := st.Field(i); !present[f.Name()] {
-			/*line nozero.goal:267*/ missing = append(missing, f)
+	/*line nozero.goal:294*/ var missing []*types.Var
+	/*line nozero.goal:295*/ for i := 0; i < st.NumFields(); i++ {
+		/*line nozero.goal:296*/ if f := st.Field(i); !present[f.Name()] {
+			/*line nozero.goal:297*/ missing = append(missing, f)
 		}
 	}
-	/*line nozero.goal:270*/ return missing
+	/*line nozero.goal:300*/ return missing
+}
+
+//line nozero.goal:306
+func isEnumBox(n *types.Named) bool {
+	/*line nozero.goal:307*/ st, ok := n.Underlying().(*types.Struct)
+	/*line nozero.goal:308*/ if !ok || st.NumFields() != 1 || st.Field(0).Name() != "Variant" {
+		/*line nozero.goal:309*/ return false
+	}
+	/*line nozero.goal:311*/ it, ok := st.Field(0).Type().Underlying().(*types.Interface)
+	/*line nozero.goal:312*/ if !ok || it.NumMethods() != 1 {
+		/*line nozero.goal:313*/ return false
+	}
+	/*line nozero.goal:315*/ return it.Method(0).Name() == "is"+n.Obj().Name()
 }

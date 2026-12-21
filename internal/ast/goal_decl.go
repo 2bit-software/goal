@@ -7,7 +7,7 @@ package ast
 import "goal/internal/token"
 
 //line goal_decl.goal:20
-type FuncMod interface{ isFuncMod() }
+type FuncMod struct{ Variant interface{ isFuncMod() } }
 
 //line goal_decl.go:10
 type FuncMod_FuncPlain struct{}
@@ -159,7 +159,5 @@ func (c *ImplementsClause) End() token.Pos {
 		/*line goal_decl.goal:130*/ return c.Type.End()
 	}
 	/*line goal_decl.goal:132*/ const n = len("implements")
-
-	/*line goal_decl.goal:133*/
-	return token.Pos{Offset: c.Implements.Offset + n, Line: c.Implements.Line, Col: c.Implements.Col + n}
+	/*line goal_decl.goal:133*/ return token.Pos{Offset: c.Implements.Offset + n, Line: c.Implements.Line, Col: c.Implements.Col + n}
 }

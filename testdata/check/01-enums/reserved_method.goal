@@ -1,0 +1,24 @@
+package app
+
+// An enum's box carries a field named Variant and the codecs goal generates for it, so
+// an enum method may take none of those names.
+
+enum Kind {
+	A
+	B
+}
+
+func (k Kind) Variant() string { // want "enum `Kind` cannot declare a method named `Variant`"
+	return "x"
+}
+
+func (k Kind) MarshalText() ([]byte, error) { // want "enum `Kind` cannot declare a method named `MarshalText`"
+	return nil, nil
+}
+
+func (k Kind) Name() string {
+	return match k {
+		Kind.A => "a"
+		Kind.B => "b"
+	}
+}

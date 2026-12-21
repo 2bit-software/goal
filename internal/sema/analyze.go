@@ -25,10 +25,8 @@ func Analyze(src string) (ok []Diagnostic, err error) {
 func lexDiagnostics(src string) []Diagnostic {
 	/*line analyze.goal:36*/ _, errs := lexer.Scan(src)
 	/*line analyze.goal:37*/ var diags []Diagnostic
-
-	/*line analyze.goal:38*/
-	for _, e := range errs {
-		/*line analyze.goal:39*/ diags = append(diags, Diagnostic{Pos: e.Pos, Severity: Severity(Severity_Error{}), Feature: "00-lex", Code: e.Code, Message: e.Msg})
+	/*line analyze.goal:38*/ for _, e := range errs {
+		/*line analyze.goal:39*/ diags = append(diags, Diagnostic{Pos: e.Pos, Severity: Severity{Variant: Severity_Error{}}, Feature: "00-lex", Code: e.Code, Message: e.Msg})
 	}
 	/*line analyze.goal:47*/ return diags
 }
@@ -37,13 +35,13 @@ func lexDiagnostics(src string) []Diagnostic {
 func HasErrors(diags []Diagnostic) bool {
 	/*line analyze.goal:53*/ for _, d := range diags {
 		/*line analyze.goal:54*/ var isErr bool
-		switch d.Severity.(type) {
+		switch d.Severity.Variant.(type) {
 		case Severity_Error:
 			isErr = true
 		case Severity_Warning:
 			isErr = false
 		default:
-			panic("unreachable: non-exhaustive Severity (compiler invariant violated)")
+			/*line analyze.goal:54*/ panic("goal: a Severity with no variant (a zero value) reached the match at analyze.goal:54")
 		}
 		/*line analyze.goal:58*/ if isErr {
 			/*line analyze.goal:59*/ return true

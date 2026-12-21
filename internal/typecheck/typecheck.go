@@ -7,6 +7,7 @@ package typecheck
 import (
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/importer"
 	"go/parser"
 	"go/token"
@@ -16,9 +17,12 @@ import (
 	goalparser "goal/internal/parser"
 	"goal/internal/project"
 	"goal/internal/sema"
+	"os"
+	"path/filepath"
+	"strings"
 )
 
-//line typecheck.goal:36
+//line typecheck.goal:40
 type Package struct {
 	Fset      *token.FileSet
 	Types     *types.Package
@@ -28,62 +32,181 @@ type Package struct {
 	Errors    []error
 	Src       *project.Package
 	goalFiles []*goalast.File
+	imports   *goalImporter
 }
 
-//line typecheck.goal:69
+//line typecheck.goal:67
+func (p *Package) importedSema(path string) *sema.Info {
+	/*line typecheck.goal:68*/ if p.imports == nil {
+		/*line typecheck.goal:69*/ return nil
+	}
+	/*line typecheck.goal:71*/ return p.imports.semas[path]
+}
+
+//line typecheck.goal:84
 type Importers struct {
 	Fset *token.FileSet
 	Imp  types.Importer
+	goal *goalImporter
 }
 
-//line typecheck.goal:78
+//line typecheck.goal:94
 func NewImporters() *Importers {
-	/*line typecheck.goal:79*/ fset := token.NewFileSet()
-	/*line typecheck.goal:80*/ return &Importers{Fset: fset, Imp: importer.ForCompiler(fset, "source", nil)}
+	/*line typecheck.goal:95*/ fset := token.NewFileSet()
+	/*line typecheck.goal:96*/ g := &goalImporter{fset: fset, src: importer.ForCompiler(fset, "source", nil), modRoot: "", modPath: "", pkgs: map[string]*types.Package{}, semas: map[string]*sema.Info{}, loading: map[string]bool{}}
+	/*line typecheck.goal:105*/ return &Importers{Fset: fset, Imp: g, goal: g}
 }
 
-//line typecheck.goal:97
-func Load(pkg *project.Package, shared *Importers) (ok *Package, err1 error) {
-	/*line typecheck.goal:98*/ out, err := backend.TranspilePackage(pkg)
-	/*line typecheck.goal:99*/ if err != nil {
-		/*line typecheck.goal:100*/ return ok, fmt.Errorf("transpile: %w", err)
-	}
-	/*line typecheck.goal:107*/ goalFiles := make([]*goalast.File, len(pkg.Files))
-	/*line typecheck.goal:108*/ for i, f := range pkg.Files {
-		/*line typecheck.goal:109*/ gf, perr := goalparser.ParseFile(f.Src)
-		/*line typecheck.goal:110*/ if perr != nil {
-			/*line typecheck.goal:111*/ return ok, fmt.Errorf("parse goal source %s: %w", f.Path, perr)
-		}
-		/*line typecheck.goal:113*/ goalFiles[i] = gf
-	}
-	/*line typecheck.goal:115*/ semaInfo := sema.ResolvePackage(goalFiles)
-	/*line typecheck.goal:119*/ if shared == nil {
-		/*line typecheck.goal:120*/ shared = NewImporters()
-	}
-	/*line typecheck.goal:122*/ fset := shared.Fset
-	/*line typecheck.goal:123*/ var files []*ast.File
+//line typecheck.goal:116
+type goalImporter struct {
+	fset    *token.FileSet
+	src     types.Importer
+	modRoot string
+	modPath string
+	pkgs    map[string]*types.Package
+	semas   map[string]*sema.Info
+	loading map[string]bool
+}
 
-	/*line typecheck.goal:124*/
-	for _, gf := range out.Files {
-		/*line typecheck.goal:125*/ f, err := parser.ParseFile(fset, gf.Name, gf.Go, parser.SkipObjectResolution)
-		/*line typecheck.goal:126*/ if err != nil {
-			/*line typecheck.goal:127*/ return ok, fmt.Errorf("parse generated %s: %w", gf.Name, err)
-		}
-		/*line typecheck.goal:129*/ files = append(files, f)
+//line typecheck.goal:132
+func (g *goalImporter) bindModule(dir string) {
+	/*line typecheck.goal:133*/ root, path, ok := project.FindModule(dir)
+	/*line typecheck.goal:134*/ if !ok {
+		/*line typecheck.goal:135*/ return
 	}
-	/*line typecheck.goal:132*/ info := &types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Types: map[ast.Expr]types.TypeAndValue{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
-	/*line typecheck.goal:141*/ var typeErrs []error
+	/*line typecheck.goal:137*/ g.modRoot, g.modPath = root, path
+	/*line typecheck.goal:138*/ build.Default.Dir = root
+}
 
-	/*line typecheck.goal:142*/
-	conf := types.Config{Importer: shared.Imp, Error: func(e error) {
-		/*line typecheck.goal:144*/ typeErrs = append(typeErrs, e)
+//line typecheck.goal:142
+func (g *goalImporter) Import(path string) (*types.Package, error) {
+	/*line typecheck.goal:143*/ return g.ImportFrom(path, "", 0)
+}
+
+//line typecheck.goal:147
+func (g *goalImporter) ImportFrom(path, dir string, mode types.ImportMode) (*types.Package, error) {
+	/*line typecheck.goal:148*/ if p, ok := g.pkgs[path]; ok {
+		/*line typecheck.goal:149*/ return p, nil
+	}
+	/*line typecheck.goal:151*/ if gdir, ok := g.goalDir(path); ok {
+		/*line typecheck.goal:152*/ if p, err := g.importGoal(path, gdir); err == nil {
+			/*line typecheck.goal:153*/ return p, nil
+		} else if !hasGoFiles(gdir) {
+			/*line typecheck.goal:155*/ return nil, err
+		}
+	}
+	/*line typecheck.goal:159*/ if from, ok := g.src.(types.ImporterFrom); ok {
+		/*line typecheck.goal:160*/ return from.ImportFrom(path, dir, mode)
+	}
+	/*line typecheck.goal:162*/ return g.src.Import(path)
+}
+
+//line typecheck.goal:167
+func (g *goalImporter) goalDir(path string) (string, bool) {
+	/*line typecheck.goal:168*/ if g.modPath == "" || (path != g.modPath && !strings.HasPrefix(path, g.modPath+"/")) {
+		/*line typecheck.goal:169*/ return "", false
+	}
+	/*line typecheck.goal:171*/ dir := filepath.Join(g.modRoot, filepath.FromSlash(strings.TrimPrefix(strings.TrimPrefix(path, g.modPath), "/")))
+	/*line typecheck.goal:172*/ entries, err := os.ReadDir(dir)
+	/*line typecheck.goal:173*/ if err != nil {
+		/*line typecheck.goal:174*/ return "", false
+	}
+	/*line typecheck.goal:176*/ for _, e := range entries {
+		/*line typecheck.goal:177*/ if !e.IsDir() && strings.HasSuffix(e.Name(), project.Ext) {
+			/*line typecheck.goal:178*/ return dir, true
+		}
+	}
+	/*line typecheck.goal:181*/ return "", false
+}
+
+//line typecheck.goal:186
+func hasGoFiles(dir string) bool {
+	/*line typecheck.goal:187*/ entries, err := os.ReadDir(dir)
+	/*line typecheck.goal:188*/ if err != nil {
+		/*line typecheck.goal:189*/ return false
+	}
+	/*line typecheck.goal:191*/ for _, e := range entries {
+		/*line typecheck.goal:192*/ if !e.IsDir() && strings.HasSuffix(e.Name(), ".go") && !strings.HasSuffix(e.Name(), "_test.go") {
+			/*line typecheck.goal:193*/ return true
+		}
+	}
+	/*line typecheck.goal:196*/ return false
+}
+
+//line typecheck.goal:202
+func (g *goalImporter) importGoal(path, dir string) (*types.Package, error) {
+	/*line typecheck.goal:203*/ if g.loading[path] {
+		/*line typecheck.goal:204*/ return nil, fmt.Errorf("import cycle through %s", path)
+	}
+	/*line typecheck.goal:206*/ g.loading[path] = true
+	/*line typecheck.goal:207*/ defer delete(g.loading, path)
+	/*line typecheck.goal:208*/ pkg, err := project.ReadDir(dir)
+	/*line typecheck.goal:209*/ if err != nil || pkg == nil {
+		/*line typecheck.goal:210*/ return nil, fmt.Errorf("read %s: %v", dir, err)
+	}
+	/*line typecheck.goal:212*/ a, err := backend.AnalyzePackage(pkg)
+	/*line typecheck.goal:213*/ if err != nil {
+		/*line typecheck.goal:214*/ return nil, fmt.Errorf("transpile %s: %w", path, err)
+	}
+	/*line typecheck.goal:216*/ out, err := backend.EmitAnalyzed(pkg, a)
+	/*line typecheck.goal:217*/ if err != nil {
+		/*line typecheck.goal:218*/ return nil, fmt.Errorf("transpile %s: %w", path, err)
+	}
+	/*line typecheck.goal:220*/ var files []*ast.File
+	/*line typecheck.goal:221*/ for _, gf := range out.Files {
+		/*line typecheck.goal:222*/ f, perr := parser.ParseFile(g.fset, filepath.Join(dir, gf.Name), gf.Go, parser.SkipObjectResolution)
+		/*line typecheck.goal:223*/ if perr != nil {
+			/*line typecheck.goal:224*/ return nil, fmt.Errorf("parse generated %s: %w", gf.Name, perr)
+		}
+		/*line typecheck.goal:226*/ files = append(files, f)
+	}
+	/*line typecheck.goal:228*/ conf := types.Config{Importer: g, Error: func(error) {
 	}}
-	/*line typecheck.goal:147*/ typesPkg, _ := conf.Check(pkg.Name, fset, files, info)
-	/*line typecheck.goal:148*/ p := &Package{Fset: fset, Info: info, Files: files, Sema: semaInfo, Src: pkg, goalFiles: goalFiles, Types: typesPkg, Errors: typeErrs}
-	/*line typecheck.goal:150*/ return p, nil
+	/*line typecheck.goal:229*/ tp, _ := conf.Check(path, g.fset, files, nil)
+	/*line typecheck.goal:230*/ g.pkgs[path] = tp
+	/*line typecheck.goal:231*/ g.semas[path] = a.Info()
+	/*line typecheck.goal:232*/ return tp, nil
 }
 
-//line typecheck.goal:157
+//line typecheck.goal:249
+func Load(pkg *project.Package, shared *Importers) (ok1 *Package, err1 error) {
+	/*line typecheck.goal:250*/ out, err := backend.TranspilePackage(pkg)
+	/*line typecheck.goal:251*/ if err != nil {
+		/*line typecheck.goal:252*/ return ok1, fmt.Errorf("transpile: %w", err)
+	}
+	/*line typecheck.goal:259*/ goalFiles := make([]*goalast.File, len(pkg.Files))
+	/*line typecheck.goal:260*/ for i, f := range pkg.Files {
+		/*line typecheck.goal:261*/ gf, perr := goalparser.ParseFile(f.Src)
+		/*line typecheck.goal:262*/ if perr != nil {
+			/*line typecheck.goal:263*/ return ok1, fmt.Errorf("parse goal source %s: %w", f.Path, perr)
+		}
+		/*line typecheck.goal:265*/ goalFiles[i] = gf
+	}
+	/*line typecheck.goal:267*/ semaInfo := sema.ResolvePackage(goalFiles)
+	/*line typecheck.goal:271*/ if shared == nil {
+		/*line typecheck.goal:272*/ shared = NewImporters()
+	}
+	/*line typecheck.goal:274*/ shared.goal.bindModule(pkg.Dir)
+	/*line typecheck.goal:275*/ fset := shared.Fset
+	/*line typecheck.goal:276*/ var files []*ast.File
+	/*line typecheck.goal:277*/ for _, gf := range out.Files {
+		/*line typecheck.goal:278*/ f, err := parser.ParseFile(fset, gf.Name, gf.Go, parser.SkipObjectResolution)
+		/*line typecheck.goal:279*/ if err != nil {
+			/*line typecheck.goal:280*/ return ok1, fmt.Errorf("parse generated %s: %w", gf.Name, err)
+		}
+		/*line typecheck.goal:282*/ files = append(files, f)
+	}
+	/*line typecheck.goal:285*/ info := &types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Types: map[ast.Expr]types.TypeAndValue{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
+	/*line typecheck.goal:294*/ var typeErrs []error
+	/*line typecheck.goal:295*/ conf := types.Config{Importer: shared.Imp, Error: func(e error) {
+		/*line typecheck.goal:297*/ typeErrs = append(typeErrs, e)
+	}}
+	/*line typecheck.goal:300*/ typesPkg, _ := conf.Check(pkg.Name, fset, files, info)
+	/*line typecheck.goal:301*/ p := &Package{Fset: fset, Info: info, Files: files, Sema: semaInfo, Src: pkg, goalFiles: goalFiles, Types: typesPkg, Errors: typeErrs, imports: shared.goal}
+	/*line typecheck.goal:303*/ return p, nil
+}
+
+//line typecheck.goal:310
 type Diagnostic struct {
 	Pos      token.Position
 	Severity sema.Severity
@@ -92,20 +215,20 @@ type Diagnostic struct {
 	Message  string
 }
 
-//line typecheck.goal:166
+//line typecheck.goal:319
 func (d Diagnostic) String() string {
-	/*line typecheck.goal:167*/ return fmt.Sprintf("%s: %s: [%s] %s", d.Pos, d.Severity, d.Code, d.Message)
+	/*line typecheck.goal:320*/ return fmt.Sprintf("%s: %s: [%s] %s", d.Pos, d.Severity, d.Code, d.Message)
 }
 
-//line typecheck.goal:173
+//line typecheck.goal:326
 func (p *Package) GoalPos(n ast.Node) token.Position {
-	/*line typecheck.goal:174*/ return p.Fset.Position(n.Pos())
+	/*line typecheck.goal:327*/ return p.Fset.Position(n.Pos())
 }
 
-//line typecheck.goal:179
+//line typecheck.goal:332
 func (p *Package) Lookup(name string) types.Object {
-	/*line typecheck.goal:180*/ if p.Types == nil {
-		/*line typecheck.goal:181*/ return nil
+	/*line typecheck.goal:333*/ if p.Types == nil {
+		/*line typecheck.goal:334*/ return nil
 	}
-	/*line typecheck.goal:183*/ return p.Types.Scope().Lookup(name)
+	/*line typecheck.goal:336*/ return p.Types.Scope().Lookup(name)
 }

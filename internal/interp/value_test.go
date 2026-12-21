@@ -151,13 +151,13 @@ func TestValuePredicates(t *testing.T) {
 	// Pointer-backed predicates reject a variant whose payload pointer is nil.
 	// With the sum-type representation the constructors always allocate, so a
 	// nil-payload variant is only reachable via the raw generated variant struct.
-	if (Value_Struct{}).isStruct() {
+	if (Value{Variant: Value_Struct{}}).isStruct() {
 		t.Error("isStruct() should be false when the struct payload is nil")
 	}
-	if (Value_Map{}).isMap() {
+	if (Value{Variant: Value_Map{}}).isMap() {
 		t.Error("isMap() should be false when the map payload is nil")
 	}
-	if (Value_Variant{}).isVariant() {
+	if (Value{Variant: Value_Variant{}}).isVariant() {
 		t.Error("isVariant() should be false when the variant payload is nil")
 	}
 }

@@ -12,9 +12,7 @@ import (
 //line enums.goal:30
 func CheckEnumConstruction(file *ast.File, info *Info) []Diagnostic {
 	/*line enums.goal:31*/ var diags []Diagnostic
-
-	/*line enums.goal:32*/
-	if file == nil || info == nil {
+	/*line enums.goal:32*/ if file == nil || info == nil {
 		/*line enums.goal:33*/ return diags
 	}
 	/*line enums.goal:35*/ local := localEnumNames(file)
@@ -31,88 +29,110 @@ func CheckEnumConstruction(file *ast.File, info *Info) []Diagnostic {
 		/*line enums.goal:46*/ if enumDecl == nil || enumDecl.VSet[variant] {
 			/*line enums.goal:47*/ return true
 		}
-		/*line enums.goal:49*/ diags = append(diags, Diagnostic{Pos: expr.Pos(), Severity: Severity(Severity_Error{}), Feature: "01-enums", Code: "unknown-variant", Message: fmt.Sprintf("`%s.%s` names `%s`, which is not a variant of enum `%s` — its variants are %s", qual, variant, variant, qual, semaVariantList(enumDecl))})
+		/*line enums.goal:49*/ diags = append(diags, Diagnostic{Pos: expr.Pos(), Severity: Severity{Variant: Severity_Error{}}, Feature: "01-enums", Code: "unknown-variant", Message: fmt.Sprintf("`%s.%s` names `%s`, which is not a variant of enum `%s` — its variants are %s", qual, variant, variant, qual, semaVariantList(enumDecl))})
 		/*line enums.goal:57*/ return true
 	}), file)
 	/*line enums.goal:59*/ return diags
 }
 
-//line enums.goal:72
+//line enums.goal:70
 func CheckEnumReceiver(file *ast.File, info *Info) []Diagnostic {
-	/*line enums.goal:73*/ var diags []Diagnostic
-
-	/*line enums.goal:74*/
-	if file == nil || info == nil {
-		/*line enums.goal:75*/ return diags
+	/*line enums.goal:71*/ var diags []Diagnostic
+	/*line enums.goal:72*/ if file == nil || info == nil {
+		/*line enums.goal:73*/ return diags
 	}
-	/*line enums.goal:77*/ for _, d := range file.Decls {
-		/*line enums.goal:78*/ fd, ok := d.(*ast.FuncDecl)
-		/*line enums.goal:79*/ if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 {
-			/*line enums.goal:80*/ continue
+	/*line enums.goal:75*/ for _, d := range file.Decls {
+		/*line enums.goal:76*/ fd, ok := d.(*ast.FuncDecl)
+		/*line enums.goal:77*/ if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 {
+			/*line enums.goal:78*/ continue
 		}
-		/*line enums.goal:82*/ recvField := fd.Recv.List[0]
-		/*line enums.goal:83*/ base, isPtr := recvPointerBase(recvField.Type)
-		/*line enums.goal:84*/ if !isPtr || base == "" {
-			/*line enums.goal:85*/ continue
+		/*line enums.goal:80*/ recvField := fd.Recv.List[0]
+		/*line enums.goal:81*/ base, isPtr := recvPointerBase(recvField.Type)
+		/*line enums.goal:82*/ if !isPtr || base == "" {
+			/*line enums.goal:83*/ continue
 		}
-		/*line enums.goal:90*/ if info.Enums[base] == nil && !info.Sealed[base] {
-			/*line enums.goal:91*/ continue
+		/*line enums.goal:88*/ if info.Enums[base] == nil && !info.Sealed[base] {
+			/*line enums.goal:89*/ continue
 		}
-		/*line enums.goal:93*/ diags = append(diags, Diagnostic{Pos: recvField.Type.Pos(), Severity: Severity(Severity_Error{}), Feature: "01-enums", Code: "sum-type-pointer-receiver", Message: fmt.Sprintf("pointer receiver `*%s` is not a supported receiver form on sum type `%s`: a sum type lowers to a Go interface, which cannot carry a pointer receiver — declare the method with a value receiver `(%s %s)` instead", base, base, receiverName(recvField), base)})
+		/*line enums.goal:91*/ diags = append(diags, Diagnostic{Pos: recvField.Type.Pos(), Severity: Severity{Variant: Severity_Error{}}, Feature: "01-enums", Code: "sum-type-pointer-receiver", Message: fmt.Sprintf("pointer receiver `*%s` is not a supported receiver form on sum type `%s`: a sum type is matched by variant, never mutated in place through a pointer — declare the method with a value receiver `(%s %s)` instead", base, base, receiverName(recvField), base)})
 	}
-	/*line enums.goal:102*/ return diags
+	/*line enums.goal:100*/ return diags
 }
 
 //line enums.goal:108
-func recvPointerBase(t ast.Expr) (string, bool) {
-	/*line enums.goal:109*/ star, ok := t.(*ast.StarExpr)
-	/*line enums.goal:110*/ if !ok {
-		/*line enums.goal:111*/ return "", false
+var enumReservedMethods = map[string]string{"Variant": "the field of the enum's box that holds its variant", "MarshalText": "a codec goal generates for every enum", "UnmarshalText": "a codec goal generates for every enum", "MarshalJSON": "a codec goal generates for every enum", "UnmarshalJSON": "a codec goal generates for every enum", "MarshalYAML": "a codec goal generates for every enum", "UnmarshalYAML": "a codec goal generates for every enum", "goalWire": "a helper of the codecs goal generates for every enum"}
+
+//line enums.goal:121
+func CheckEnumReservedMethod(file *ast.File, info *Info) []Diagnostic {
+	/*line enums.goal:122*/ var diags []Diagnostic
+	/*line enums.goal:123*/ if file == nil || info == nil {
+		/*line enums.goal:124*/ return diags
 	}
-	/*line enums.goal:113*/ return typeBaseName(star.X), true
+	/*line enums.goal:126*/ for _, d := range file.Decls {
+		/*line enums.goal:127*/ fd, ok := d.(*ast.FuncDecl)
+		/*line enums.goal:128*/ if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 || fd.Name == nil {
+			/*line enums.goal:129*/ continue
+		}
+		/*line enums.goal:131*/ base := typeBaseName(fd.Recv.List[0].Type)
+		/*line enums.goal:132*/ why, reserved := enumReservedMethods[fd.Name.Name]
+		/*line enums.goal:133*/ if !reserved || info.Enums[base] == nil {
+			/*line enums.goal:134*/ continue
+		}
+		/*line enums.goal:136*/ diags = append(diags, Diagnostic{Pos: fd.Name.Pos(), Severity: Severity{Variant: Severity_Error{}}, Feature: "01-enums", Code: "enum-reserved-method", Message: fmt.Sprintf("enum `%s` cannot declare a method named `%s`: it is %s — rename the method", base, fd.Name.Name, why), Fix: nil})
+	}
+	/*line enums.goal:146*/ return diags
 }
 
-//line enums.goal:119
+//line enums.goal:152
+func recvPointerBase(t ast.Expr) (string, bool) {
+	/*line enums.goal:153*/ star, ok := t.(*ast.StarExpr)
+	/*line enums.goal:154*/ if !ok {
+		/*line enums.goal:155*/ return "", false
+	}
+	/*line enums.goal:157*/ return typeBaseName(star.X), true
+}
+
+//line enums.goal:163
 func typeBaseName(x ast.Expr) string {
-	/*line enums.goal:120*/ switch v := x.(type) {
+	/*line enums.goal:164*/ switch v := x.(type) {
 	case *ast.Ident:
 		{
-			/*line enums.goal:122*/ return v.Name
+			/*line enums.goal:166*/ return v.Name
 		}
 	case *ast.IndexExpr:
 		{
-			/*line enums.goal:125*/ return typeBaseName(v.X)
+			/*line enums.goal:169*/ return typeBaseName(v.X)
 		}
 	case *ast.IndexListExpr:
 		{
-			/*line enums.goal:128*/ return typeBaseName(v.X)
+			/*line enums.goal:172*/ return typeBaseName(v.X)
 		}
 	case *ast.StarExpr:
 		{
-			/*line enums.goal:131*/ return typeBaseName(v.X)
+			/*line enums.goal:175*/ return typeBaseName(v.X)
 		}
 	default:
 		{
-			/*line enums.goal:134*/ return ""
+			/*line enums.goal:178*/ return ""
 		}
 	}
 }
 
-//line enums.goal:141
+//line enums.goal:185
 func receiverName(f *ast.Field) string {
-	/*line enums.goal:142*/ if len(f.Names) > 0 && f.Names[0] != nil && f.Names[0].Name != "" && f.Names[0].Name != "_" {
-		/*line enums.goal:143*/ return f.Names[0].Name
+	/*line enums.goal:186*/ if len(f.Names) > 0 && f.Names[0] != nil && f.Names[0].Name != "" && f.Names[0].Name != "_" {
+		/*line enums.goal:187*/ return f.Names[0].Name
 	}
-	/*line enums.goal:145*/ return "v"
+	/*line enums.goal:189*/ return "v"
 }
 
-//line enums.goal:150
+//line enums.goal:194
 func localEnumNames(file *ast.File) map[string]bool {
-	/*line enums.goal:151*/ names := map[string]bool{}
-	/*line enums.goal:152*/ for _, d := range file.Decls {
-		/*line enums.goal:153*/ if ed, ok := d.(*ast.EnumDecl); ok && ed.Name != nil {
-			/*line enums.goal:154*/ names[ed.Name.Name] = true
+	/*line enums.goal:195*/ names := map[string]bool{}
+	/*line enums.goal:196*/ for _, d := range file.Decls {
+		/*line enums.goal:197*/ if ed, ok := d.(*ast.EnumDecl); ok && ed.Name != nil {
+			/*line enums.goal:198*/ names[ed.Name.Name] = true
 		}
 	}
-	/*line enums.goal:157*/ return names
+	/*line enums.goal:201*/ return names
 }

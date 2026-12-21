@@ -9,7 +9,8 @@ package backend
 //     an enum, struct, or signature declared in a sibling file.
 //   - A single shared prelude: the closed-E Result sum encoding is emitted once for
 //     the package (goal_prelude.go), not per file, by suppressing the inline
-//     prelude in each file's emit (emitFileWith) and appending the shared one.
+//     prelude in each file's emit (emitFileWith) and appending the shared one. Every
+//     enum's JSON/YAML codecs go to one shared file (goal_enums.go) the same way.
 //   - Foreign-import resolution: a `derive func` / `from func` whose source or
 //     target is an out-of-package Go type needs that type's field set. The foreign
 //     loading (read the imported package's exported decls) is sema.EnrichForeign —
@@ -35,18 +36,65 @@ import (
 // the splice engine. It does no disk I/O for output (the Go is returned in memory);
 // the only IO is foreign-import resolution, which reads the imported Go packages.
 func TranspilePackage(pkg *project.Package) (pipeline.PackageOutput, error) {
+	files, info, err := resolvePackage(pkg)
+	if err != nil {
+		return pipeline.PackageOutput{}, err
+	}
+	return emitResolved(pkg, files, info)
+}
+
+// Analysis is a goal package parsed, resolved and foreign-enriched, with the
+// checker's findings over it. It is the front half of a checked build: the build
+// judges the package on the same facts it then lowers (EmitAnalyzed), enriched once.
+type Analysis struct {
+	files []*ast.File
+	info  *sema.Info
+	// Diags holds one []sema.Diagnostic per source file, in pkg.Files order.
+	Diags [][]sema.Diagnostic
+}
+
+// AnalyzePackage parses, resolves and foreign-enriches a goal package, then runs the
+// checker over it. A parse failure is the only error.
+func AnalyzePackage(pkg *project.Package) (*Analysis, error) {
+	files, info, err := resolvePackage(pkg)
+	if err != nil {
+		return nil, err
+	}
+	srcs := make([]string, len(pkg.Files))
+	for i, f := range pkg.Files {
+		srcs[i] = f.Src
+	}
+	return &Analysis{files: files, info: info, Diags: sema.CheckPackageFiles(srcs, files, info)}, nil
+}
+
+// Info returns the package's resolved, foreign-enriched facts.
+func (a *Analysis) Info() *sema.Info {
+	return a.info
+}
+
+// EmitAnalyzed lowers a package AnalyzePackage has analyzed, as TranspilePackage does.
+func EmitAnalyzed(pkg *project.Package, a *Analysis) (pipeline.PackageOutput, error) {
+	return emitResolved(pkg, a.files, a.info)
+}
+
+// resolvePackage parses every file of pkg and builds the package's merged facts,
+// enriched from its imports.
+func resolvePackage(pkg *project.Package) ([]*ast.File, *sema.Info, error) {
 	files := make([]*ast.File, len(pkg.Files))
 	for i, f := range pkg.Files {
 		parsed, err := parser.ParseFile(f.Src)
 		if err != nil {
-			return pipeline.PackageOutput{}, fmt.Errorf("%s: parse: %w", f.Name, err)
+			return nil, nil, fmt.Errorf("%s: parse: %w", f.Name, err)
 		}
 		files[i] = parsed
 	}
-
 	info := sema.ResolvePackage(files)
 	enrichForeign(info, files, pkg.Dir)
+	return files, info, nil
+}
 
+// emitResolved lowers a resolved package to Go.
+func emitResolved(pkg *project.Package, files []*ast.File, info *sema.Info) (pipeline.PackageOutput, error) {
 	// Phase 1: emit in probe mode. Any value-position `name := match` whose result
 	// type is not derivable from the AST emits a type-check probe instead of failing,
 	// and is reported in unresolved. With none, the probe output is already the final
@@ -123,6 +171,15 @@ func emitPackage(pkg *project.Package, files []*ast.File, info *sema.Info, probe
 			return pipeline.PackageOutput{}, nil, fmt.Errorf("prelude: %w", err)
 		}
 		out.Files = append(out.Files, pipeline.GoFile{Name: "goal_prelude.go", Go: string(preludeGo)})
+	}
+	// Every enum's codecs (genEnumCodecs) live in one shared file with its own
+	// imports, so they never collide with a user file's.
+	if codecs := genPackageEnumCodecs(pkg.Name, files, info); codecs != "" {
+		codecsGo, err := GoFormatter{}.Format([]byte(codecs))
+		if err != nil {
+			return pipeline.PackageOutput{}, nil, fmt.Errorf("enum codecs: %w", err)
+		}
+		out.Files = append(out.Files, pipeline.GoFile{Name: "goal_enums.go", Go: string(codecsGo)})
 	}
 	// The Option boxing helper is shared package-wide (one definition), emitted only
 	// when some file produced a goalSome(...) call. Per-file emit suppresses it.

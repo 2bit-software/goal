@@ -44,7 +44,9 @@ _transpiles to:_
 ```go
 package traffic
 
-type Light interface{ isLight() }
+import "fmt"
+
+type Light struct{ Variant interface{ isLight() } }
 
 type Light_Red struct{}
 type Light_Yellow struct{}
@@ -55,12 +57,17 @@ func (Light_Yellow) isLight() {}
 func (Light_Green) isLight()  {}
 
 func first() Light {
-	return Light(Light_Red{})
+	return Light{Variant: Light_Red{}}
 }
+
+// … plus each enum's generated JSON/YAML codecs (MarshalText/UnmarshalText,
+// or MarshalJSON/UnmarshalJSON/MarshalYAML/UnmarshalYAML), elided here.
 ```
 
-**Lowers to:** a sealed interface (`interface{ isLight() }`) with one per-variant struct
-and an unexported marker method each — closing the set in Go's own type system.
+**Lowers to:** a box struct, `Light{Variant: …}`, whose `Variant` field holds one of the
+per-variant structs. Each variant struct carries an unexported marker method, which closes
+the set in Go's own type system. The box can carry methods, and goal generates its JSON and
+YAML codecs: `Light` encodes as its variant name, `"Red"`, and decodes back from it.
 
 #### Rejecting an unknown enum variant
 
@@ -141,6 +148,11 @@ _transpiles to:_
 ```go
 package status
 
+import (
+	"encoding/json"
+	"fmt"
+)
+
 type Time = int64
 
 func render(t Time) {
@@ -149,15 +161,15 @@ func render(t Time) {
 func showPlaceholder() {
 }
 
-type Status interface{ isStatus() }
+type Status struct{ Variant interface{ isStatus() } }
 
 type Status_Pending struct{}
 type Status_Active struct {
-	Since Time
+	Since Time `json:"since" yaml:"since"`
 }
 type Status_Cancelled struct {
-	Reason string
-	At     Time
+	Reason string `json:"reason" yaml:"reason"`
+	At     Time   `json:"at" yaml:"at"`
 }
 
 func (Status_Pending) isStatus()   {}
@@ -165,17 +177,21 @@ func (Status_Active) isStatus()    {}
 func (Status_Cancelled) isStatus() {}
 
 func handle2(s Status) {
-	switch v := s.(type) {
+	switch v := s.Variant.(type) {
 	case Status_Active:
 		render(v.Since)
 	default:
 		showPlaceholder()
 	}
 }
+
+// … plus each enum's generated JSON/YAML codecs (MarshalText/UnmarshalText,
+// or MarshalJSON/UnmarshalJSON/MarshalYAML/UnmarshalYAML), elided here.
 ```
 
-**Lowers to:** a Go type switch over the variant structs. An exhaustive `match` emits a
-defensive panicking `default`; an explicit `_` arm becomes a real `default:` block.
+**Lowers to:** a Go type switch on the enum box's `Variant` field, over the variant
+structs. An exhaustive `match` emits a defensive panicking `default`; an explicit `_` arm
+becomes a real `default:` block.
 
 #### Rejecting a non-exhaustive match
 
@@ -670,6 +686,11 @@ _transpiles to:_
 ```go
 package parse
 
+import (
+	"encoding/json"
+	"fmt"
+)
+
 type Result[T, E any] interface{ isResult() }
 type Ok[T, E any] struct{ Value T }
 type Err[T, E any] struct{ Value E }
@@ -677,11 +698,11 @@ type Err[T, E any] struct{ Value E }
 func (Ok[T, E]) isResult()  {}
 func (Err[T, E]) isResult() {}
 
-type ParseError interface{ isParseError() }
+type ParseError struct{ Variant interface{ isParseError() } }
 
 type ParseError_Empty struct{}
 type ParseError_BadKey struct {
-	Key string
+	Key string `json:"key" yaml:"key"`
 }
 
 func (ParseError_Empty) isParseError()  {}
@@ -693,7 +714,7 @@ type Config struct {
 
 func parse(s string) Result[Config, ParseError] {
 	if s == "" {
-		return Err[Config, ParseError]{Value: ParseError(ParseError_Empty{})}
+		return Err[Config, ParseError]{Value: ParseError{Variant: ParseError_Empty{}}}
 	}
 	return Ok[Config, ParseError]{Value: Config{Raw: s}}
 }
@@ -713,9 +734,12 @@ func handle(input string) {
 		e := r.Value
 		report(e)
 	default:
-		panic("unreachable: non-exhaustive Result[Config, ParseError] (compiler invariant violated)")
+		panic("goal: a nil Result[Config, ParseError] reached the match at line 23")
 	}
 }
+
+// … plus each enum's generated JSON/YAML codecs (MarshalText/UnmarshalText,
+// or MarshalJSON/UnmarshalJSON/MarshalYAML/UnmarshalYAML), elided here.
 ```
 
 **Lowers to:** a generic sum encoding — `interface{ isResult() }` with `Ok[T,E]` and
@@ -1053,56 +1077,49 @@ _transpiles to:_
 ```go
 package main
 
+import "encoding/json"
+
 import "fmt"
 
-type Shape interface {
-	Area() float64
-	isShape()
-}
+type Shape struct{ Variant interface{ isShape() } }
 
 type Shape_Circle struct {
-	R float64
+	R float64 `json:"r" yaml:"r"`
 }
 type Shape_Rect struct {
-	W float64
-	H float64
+	W float64 `json:"w" yaml:"w"`
+	H float64 `json:"h" yaml:"h"`
 }
 
 func (Shape_Circle) isShape() {}
 func (Shape_Rect) isShape()   {}
 
-func Shape_Area(s Shape) float64 {
-	switch v := s.(type) {
+func (s Shape) Area() float64 {
+	switch v := s.Variant.(type) {
 	case Shape_Circle:
 		return 3.14 * v.R * v.R
 	case Shape_Rect:
 		return v.W * v.H
 	default:
-		panic("unreachable: non-exhaustive Shape (compiler invariant violated)")
+		panic("goal: a Shape with no variant (a zero value) reached the match at line 11")
 	}
 }
 
-func (s Shape_Circle) Area() float64 {
-	return Shape_Area(s)
-}
-
-func (s Shape_Rect) Area() float64 {
-	return Shape_Area(s)
-}
-
 func main() {
-	shapes := []Shape{Shape(Shape_Circle{R: 2}), Shape(Shape_Rect{W: 3, H: 4})}
+	shapes := []Shape{Shape{Variant: Shape_Circle{R: 2}}, Shape{Variant: Shape_Rect{W: 3, H: 4}}}
 	for _, s := range shapes {
 		fmt.Printf("%.2f\n", s.Area())
 	}
 }
+
+// … plus each enum's generated JSON/YAML codecs (MarshalText/UnmarshalText,
+// or MarshalJSON/UnmarshalJSON/MarshalYAML/UnmarshalYAML), elided here.
 ```
 
-**Lowers to:** the method signature is folded into the enum's interface method set, one
-shared free function (`Shape_Area`) holds the body, and each variant gets a forwarding
-method that delegates to it — so `s.Area()` resolves through the interface regardless of
-which variant `s` holds. Pointer receivers on an enum are rejected at the declaration
-(the receiver form has no single owning variant); use a value receiver.
+**Lowers to:** an ordinary Go method on the enum's box, `func (s Shape) Area() float64`,
+whose body is the source body, so `s.Area()` works whichever variant `s` holds. Pointer
+receivers on an enum are rejected at the declaration: an enum is matched by variant,
+never mutated in place, so use a value receiver.
 
 ### Runtime & test feedback
 
@@ -1461,7 +1478,10 @@ _transpiles to:_
 ```go
 package app
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 import "errors"
 
@@ -1495,11 +1515,11 @@ func (t Tag) String() string {
 	return t.v
 }
 
-type State interface{ isState() }
+type State struct{ Variant interface{ isState() } }
 
 type State_Idle struct{}
 type State_Running struct {
-	Pid int
+	Pid int `json:"pid" yaml:"pid"`
 }
 
 func (State_Idle) isState()    {}
@@ -1529,16 +1549,19 @@ func register(name string, age int) (ok User, err error) {
 
 func describe(s State) string {
 	var label string
-	switch s.(type) {
+	switch s.Variant.(type) {
 	case State_Idle:
 		label = "idle"
 	case State_Running:
 		label = "running"
 	default:
-		panic("unreachable: non-exhaustive State (compiler invariant violated)")
+		panic("goal: a State with no variant (a zero value) reached the match at line 54")
 	}
 	return label
 }
+
+// … plus each enum's generated JSON/YAML codecs (MarshalText/UnmarshalText,
+// or MarshalJSON/UnmarshalJSON/MarshalYAML/UnmarshalYAML), elided here.
 ```
 
 Notice how each feature lowers independently yet correctly side-by-side: `implements`

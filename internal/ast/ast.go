@@ -177,7 +177,7 @@ func (FuncDecl) isNode() {}
 //line ast.goal:159
 func (d *FuncDecl) Pos() token.Pos {
 	/*line ast.goal:160*/ var notPlain bool
-	switch d.Mod.(type) {
+	switch d.Mod.Variant.(type) {
 	case FuncMod_FuncPlain:
 		notPlain = false
 	case FuncMod_FuncFrom:
@@ -185,7 +185,7 @@ func (d *FuncDecl) Pos() token.Pos {
 	case FuncMod_FuncDerive:
 		notPlain = true
 	default:
-		panic("unreachable: non-exhaustive FuncMod (compiler invariant violated)")
+		/*line ast.goal:160*/ panic("goal: a FuncMod with no variant (a zero value) reached the match at ast.goal:160")
 	}
 	/*line ast.goal:165*/ if notPlain && d.ModPos != (token.Pos{}) {
 		/*line ast.goal:166*/ return d.ModPos
@@ -873,7 +873,7 @@ func (ChanType) isExpr() {}
 func (ChanType) isNode() {}
 
 //line ast.goal:643
-type ChanDir interface{ isChanDir() }
+type ChanDir struct{ Variant interface{ isChanDir() } }
 
 //line ast.go:876
 type ChanDir_SendRecv struct{}

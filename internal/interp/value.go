@@ -57,91 +57,66 @@ func (k Kind) String() string {
 }
 
 //line value.goal:73
-type Value interface {
-	kind() Kind
-	asInt() int64
-	asFloat() float64
-	asStr() string
-	asBool() bool
-	asStruct() *StructValue
-	asSlice() []Value
-	asMap() *MapValue
-	asFunc() *FuncValue
-	asVariant() *Variant
-	isNil() bool
-	isInt() bool
-	isFloat() bool
-	isStr() bool
-	isBool() bool
-	isStruct() bool
-	isSlice() bool
-	isMap() bool
-	isFunc() bool
-	isVariant() bool
-	Field(name string) (Value, bool)
-	Equal(other Value) bool
-	String() string
-	isValue()
-}
+type Value struct{ Variant interface{ isValue() } }
 
-//line value.go:85
+//line value.go:60
 type Value_Nil struct{}
-//line value.go:87
+//line value.go:62
 type Value_Int struct {
-	N int64
+	N int64 `json:"n" yaml:"n"`
 }
-//line value.go:91
+//line value.go:66
 type Value_Float struct {
-	F float64
+	F float64 `json:"f" yaml:"f"`
 }
-//line value.go:95
+//line value.go:70
 type Value_Str struct {
-	S string
+	S string `json:"s" yaml:"s"`
 }
-//line value.go:99
+//line value.go:74
 type Value_Bool struct {
-	B bool
+	B bool `json:"b" yaml:"b"`
 }
-//line value.go:103
+//line value.go:78
 type Value_Struct struct {
-	Sv *StructValue
+	Sv *StructValue `json:"sv" yaml:"sv"`
 }
-//line value.go:107
+//line value.go:82
 type Value_Slice struct {
-	Xs []Value
+	Xs []Value `json:"xs" yaml:"xs"`
 }
-//line value.go:111
+//line value.go:86
 type Value_Map struct {
-	Mv *MapValue
+	Mv *MapValue `json:"mv" yaml:"mv"`
 }
-//line value.go:115
+//line value.go:90
 type Value_Func struct {
-	Fv *FuncValue
+	Fv *FuncValue `json:"fv" yaml:"fv"`
 }
-//line value.go:119
+//line value.go:94
 type Value_Variant struct {
-	Vr *Variant
+	Vr *Variant `json:"vr" yaml:"vr"`
 }
 
-//line value.go:124
+//line value.go:99
 func (Value_Nil) isValue()     {}
-//line value.go:126
+//line value.go:101
 func (Value_Int) isValue()     {}
-//line value.go:128
+//line value.go:103
 func (Value_Float) isValue()   {}
-//line value.go:130
+//line value.go:105
 func (Value_Str) isValue()     {}
-//line value.go:132
+//line value.go:107
 func (Value_Bool) isValue()    {}
-//line value.go:134
+//line value.go:109
 func (Value_Struct) isValue()  {}
-//line value.go:136
+//line value.go:111
 func (Value_Slice) isValue()   {}
-//line value.go:138
+//line value.go:113
 func (Value_Map) isValue()     {}
-//line value.go:140
+//line value.go:115
 func (Value_Func) isValue()    {}
-//line value.go:142
+//line value.go:117
 func (Value_Variant) isValue() {}
 
 //line value.goal:87
@@ -195,27 +170,27 @@ type Variant struct {
 
 //line value.goal:144
 func IntVal(n int64) Value {
-	/*line value.goal:144*/ return Value(Value_Int{N: n})
+	/*line value.goal:144*/ return Value{Variant: Value_Int{N: n}}
 }
 
 //line value.goal:147
 func FloatVal(f float64) Value {
-	/*line value.goal:147*/ return Value(Value_Float{F: f})
+	/*line value.goal:147*/ return Value{Variant: Value_Float{F: f}}
 }
 
 //line value.goal:150
 func StrVal(s string) Value {
-	/*line value.goal:150*/ return Value(Value_Str{S: s})
+	/*line value.goal:150*/ return Value{Variant: Value_Str{S: s}}
 }
 
 //line value.goal:153
 func BoolVal(b bool) Value {
-	/*line value.goal:153*/ return Value(Value_Bool{B: b})
+	/*line value.goal:153*/ return Value{Variant: Value_Bool{B: b}}
 }
 
 //line value.goal:156
 func NilVal() Value {
-	/*line value.goal:156*/ return Value(Value_Nil{})
+	/*line value.goal:156*/ return Value{Variant: Value_Nil{}}
 }
 
 //line value.goal:159
@@ -223,7 +198,7 @@ func StructVal(typeID string, fields map[string]Value) Value {
 	/*line value.goal:160*/ if fields == nil {
 		/*line value.goal:161*/ fields = map[string]Value{}
 	}
-	/*line value.goal:163*/ return Value(Value_Struct{Sv: &StructValue{TypeID: typeID, Fields: fields}})
+	/*line value.goal:163*/ return Value{Variant: Value_Struct{Sv: &StructValue{TypeID: typeID, Fields: fields}}}
 }
 
 //line value.goal:167
@@ -231,7 +206,7 @@ func SliceVal(elems ...Value) Value {
 	/*line value.goal:168*/ if elems == nil {
 		/*line value.goal:169*/ elems = []Value{}
 	}
-	/*line value.goal:171*/ return Value(Value_Slice{Xs: elems})
+	/*line value.goal:171*/ return Value{Variant: Value_Slice{Xs: elems}}
 }
 
 //line value.goal:175
@@ -239,12 +214,12 @@ func MapVal(entries map[string]Value) Value {
 	/*line value.goal:176*/ if entries == nil {
 		/*line value.goal:177*/ entries = map[string]Value{}
 	}
-	/*line value.goal:179*/ return Value(Value_Map{Mv: &MapValue{Entries: entries}})
+	/*line value.goal:179*/ return Value{Variant: Value_Map{Mv: &MapValue{Entries: entries}}}
 }
 
 //line value.goal:185
 func FuncVal(name string) Value {
-	/*line value.goal:186*/ return Value(Value_Func{Fv: &FuncValue{Name: name}})
+	/*line value.goal:186*/ return Value{Variant: Value_Func{Fv: &FuncValue{Name: name}}}
 }
 
 //line value.goal:192
@@ -253,10 +228,10 @@ func FuncDeclVal(decl *ast.FuncDecl, env *Env) Value {
 	/*line value.goal:194*/ if decl != nil && decl.Name != nil {
 		/*line value.goal:195*/ name = decl.Name.Name
 	}
-	/*line value.goal:197*/ return Value(Value_Func{Fv: &FuncValue{Name: name, Decl: goalSome(decl), Env: goalSome(env)}})
+	/*line value.goal:197*/ return Value{Variant: Value_Func{Fv: &FuncValue{Name: name, Decl: goalSome(decl), Env: goalSome(env)}}}
 }
 
-//line value.go:257
+//line value.go:232
 const (
 	resultTypeID   = "Result"
 	resultOkTag    = "Ok"
@@ -265,7 +240,7 @@ const (
 	resultErrField = "error"
 )
 
-//line value.go:266
+//line value.go:241
 const (
 	optionTypeID    = "Option"
 	optionSomeTag   = "Some"
@@ -289,13 +264,13 @@ func VariantVal(typeID, tag string, fields map[string]Value) Value {
 	/*line value.goal:243*/ if fields == nil {
 		/*line value.goal:244*/ fields = map[string]Value{}
 	}
-	/*line value.goal:246*/ return Value(Value_Variant{Vr: &Variant{TypeID: typeID, Tag: tag, Fields: fields}})
+	/*line value.goal:246*/ return Value{Variant: Value_Variant{Vr: &Variant{TypeID: typeID, Tag: tag, Fields: fields}}}
 }
 
-//line value.go:293
-func Value_kind(v Value) Kind {
+//line value.goal:261
+func (v Value) kind() Kind {
 	/*line value.goal:262*/ var k Kind
-	switch v.(type) {
+	switch v.Variant.(type) {
 	case Value_Nil:
 		k = KindNil
 	case Value_Int:
@@ -317,65 +292,15 @@ func Value_kind(v Value) Kind {
 	case Value_Variant:
 		k = KindVariant
 	default:
-		panic("unreachable: non-exhaustive Value (compiler invariant violated)")
+		/*line value.goal:262*/ panic("goal: a Value with no variant (a zero value) reached the match at value.goal:262")
 	}
 	/*line value.goal:274*/ return k
 }
 
-//line value.go:323
-func (v Value_Nil) kind() Kind {
-	return Value_kind(v)
-}
-
-//line value.go:328
-func (v Value_Int) kind() Kind {
-	return Value_kind(v)
-}
-
-//line value.go:333
-func (v Value_Float) kind() Kind {
-	return Value_kind(v)
-}
-
-//line value.go:338
-func (v Value_Str) kind() Kind {
-	return Value_kind(v)
-}
-
-//line value.go:343
-func (v Value_Bool) kind() Kind {
-	return Value_kind(v)
-}
-
-//line value.go:348
-func (v Value_Struct) kind() Kind {
-	return Value_kind(v)
-}
-
-//line value.go:353
-func (v Value_Slice) kind() Kind {
-	return Value_kind(v)
-}
-
-//line value.go:358
-func (v Value_Map) kind() Kind {
-	return Value_kind(v)
-}
-
-//line value.go:363
-func (v Value_Func) kind() Kind {
-	return Value_kind(v)
-}
-
-//line value.go:368
-func (v Value_Variant) kind() Kind {
-	return Value_kind(v)
-}
-
-//line value.go:373
-func Value_asInt(v Value) int64 {
+//line value.goal:278
+func (v Value) asInt() int64 {
 	/*line value.goal:279*/ var n int64
-	switch v1 := v.(type) {
+	switch v1 := v.Variant.(type) {
 	case Value_Int:
 		n = v1.N
 	default:
@@ -384,60 +309,10 @@ func Value_asInt(v Value) int64 {
 	/*line value.goal:283*/ return n
 }
 
-//line value.go:385
-func (v Value_Nil) asInt() int64 {
-	return Value_asInt(v)
-}
-
-//line value.go:390
-func (v Value_Int) asInt() int64 {
-	return Value_asInt(v)
-}
-
-//line value.go:395
-func (v Value_Float) asInt() int64 {
-	return Value_asInt(v)
-}
-
-//line value.go:400
-func (v Value_Str) asInt() int64 {
-	return Value_asInt(v)
-}
-
-//line value.go:405
-func (v Value_Bool) asInt() int64 {
-	return Value_asInt(v)
-}
-
-//line value.go:410
-func (v Value_Struct) asInt() int64 {
-	return Value_asInt(v)
-}
-
-//line value.go:415
-func (v Value_Slice) asInt() int64 {
-	return Value_asInt(v)
-}
-
-//line value.go:420
-func (v Value_Map) asInt() int64 {
-	return Value_asInt(v)
-}
-
-//line value.go:425
-func (v Value_Func) asInt() int64 {
-	return Value_asInt(v)
-}
-
-//line value.go:430
-func (v Value_Variant) asInt() int64 {
-	return Value_asInt(v)
-}
-
-//line value.go:435
-func Value_asFloat(v Value) float64 {
+//line value.goal:287
+func (v Value) asFloat() float64 {
 	/*line value.goal:288*/ var f float64
-	switch v1 := v.(type) {
+	switch v1 := v.Variant.(type) {
 	case Value_Float:
 		f = v1.F
 	default:
@@ -446,60 +321,10 @@ func Value_asFloat(v Value) float64 {
 	/*line value.goal:292*/ return f
 }
 
-//line value.go:447
-func (v Value_Nil) asFloat() float64 {
-	return Value_asFloat(v)
-}
-
-//line value.go:452
-func (v Value_Int) asFloat() float64 {
-	return Value_asFloat(v)
-}
-
-//line value.go:457
-func (v Value_Float) asFloat() float64 {
-	return Value_asFloat(v)
-}
-
-//line value.go:462
-func (v Value_Str) asFloat() float64 {
-	return Value_asFloat(v)
-}
-
-//line value.go:467
-func (v Value_Bool) asFloat() float64 {
-	return Value_asFloat(v)
-}
-
-//line value.go:472
-func (v Value_Struct) asFloat() float64 {
-	return Value_asFloat(v)
-}
-
-//line value.go:477
-func (v Value_Slice) asFloat() float64 {
-	return Value_asFloat(v)
-}
-
-//line value.go:482
-func (v Value_Map) asFloat() float64 {
-	return Value_asFloat(v)
-}
-
-//line value.go:487
-func (v Value_Func) asFloat() float64 {
-	return Value_asFloat(v)
-}
-
-//line value.go:492
-func (v Value_Variant) asFloat() float64 {
-	return Value_asFloat(v)
-}
-
-//line value.go:497
-func Value_asStr(v Value) string {
+//line value.goal:296
+func (v Value) asStr() string {
 	/*line value.goal:297*/ var s string
-	switch v1 := v.(type) {
+	switch v1 := v.Variant.(type) {
 	case Value_Str:
 		s = v1.S
 	default:
@@ -508,60 +333,10 @@ func Value_asStr(v Value) string {
 	/*line value.goal:301*/ return s
 }
 
-//line value.go:509
-func (v Value_Nil) asStr() string {
-	return Value_asStr(v)
-}
-
-//line value.go:514
-func (v Value_Int) asStr() string {
-	return Value_asStr(v)
-}
-
-//line value.go:519
-func (v Value_Float) asStr() string {
-	return Value_asStr(v)
-}
-
-//line value.go:524
-func (v Value_Str) asStr() string {
-	return Value_asStr(v)
-}
-
-//line value.go:529
-func (v Value_Bool) asStr() string {
-	return Value_asStr(v)
-}
-
-//line value.go:534
-func (v Value_Struct) asStr() string {
-	return Value_asStr(v)
-}
-
-//line value.go:539
-func (v Value_Slice) asStr() string {
-	return Value_asStr(v)
-}
-
-//line value.go:544
-func (v Value_Map) asStr() string {
-	return Value_asStr(v)
-}
-
-//line value.go:549
-func (v Value_Func) asStr() string {
-	return Value_asStr(v)
-}
-
-//line value.go:554
-func (v Value_Variant) asStr() string {
-	return Value_asStr(v)
-}
-
-//line value.go:559
-func Value_asBool(v Value) bool {
+//line value.goal:305
+func (v Value) asBool() bool {
 	/*line value.goal:306*/ var b bool
-	switch v1 := v.(type) {
+	switch v1 := v.Variant.(type) {
 	case Value_Bool:
 		b = v1.B
 	default:
@@ -570,60 +345,10 @@ func Value_asBool(v Value) bool {
 	/*line value.goal:310*/ return b
 }
 
-//line value.go:571
-func (v Value_Nil) asBool() bool {
-	return Value_asBool(v)
-}
-
-//line value.go:576
-func (v Value_Int) asBool() bool {
-	return Value_asBool(v)
-}
-
-//line value.go:581
-func (v Value_Float) asBool() bool {
-	return Value_asBool(v)
-}
-
-//line value.go:586
-func (v Value_Str) asBool() bool {
-	return Value_asBool(v)
-}
-
-//line value.go:591
-func (v Value_Bool) asBool() bool {
-	return Value_asBool(v)
-}
-
-//line value.go:596
-func (v Value_Struct) asBool() bool {
-	return Value_asBool(v)
-}
-
-//line value.go:601
-func (v Value_Slice) asBool() bool {
-	return Value_asBool(v)
-}
-
-//line value.go:606
-func (v Value_Map) asBool() bool {
-	return Value_asBool(v)
-}
-
-//line value.go:611
-func (v Value_Func) asBool() bool {
-	return Value_asBool(v)
-}
-
-//line value.go:616
-func (v Value_Variant) asBool() bool {
-	return Value_asBool(v)
-}
-
-//line value.go:621
-func Value_asStruct(v Value) *StructValue {
+//line value.goal:314
+func (v Value) asStruct() *StructValue {
 	/*line value.goal:315*/ var s *StructValue
-	switch v1 := v.(type) {
+	switch v1 := v.Variant.(type) {
 	case Value_Struct:
 		s = v1.Sv
 	default:
@@ -632,60 +357,10 @@ func Value_asStruct(v Value) *StructValue {
 	/*line value.goal:319*/ return s
 }
 
-//line value.go:633
-func (v Value_Nil) asStruct() *StructValue {
-	return Value_asStruct(v)
-}
-
-//line value.go:638
-func (v Value_Int) asStruct() *StructValue {
-	return Value_asStruct(v)
-}
-
-//line value.go:643
-func (v Value_Float) asStruct() *StructValue {
-	return Value_asStruct(v)
-}
-
-//line value.go:648
-func (v Value_Str) asStruct() *StructValue {
-	return Value_asStruct(v)
-}
-
-//line value.go:653
-func (v Value_Bool) asStruct() *StructValue {
-	return Value_asStruct(v)
-}
-
-//line value.go:658
-func (v Value_Struct) asStruct() *StructValue {
-	return Value_asStruct(v)
-}
-
-//line value.go:663
-func (v Value_Slice) asStruct() *StructValue {
-	return Value_asStruct(v)
-}
-
-//line value.go:668
-func (v Value_Map) asStruct() *StructValue {
-	return Value_asStruct(v)
-}
-
-//line value.go:673
-func (v Value_Func) asStruct() *StructValue {
-	return Value_asStruct(v)
-}
-
-//line value.go:678
-func (v Value_Variant) asStruct() *StructValue {
-	return Value_asStruct(v)
-}
-
-//line value.go:683
-func Value_asSlice(v Value) []Value {
+//line value.goal:323
+func (v Value) asSlice() []Value {
 	/*line value.goal:324*/ var xs []Value
-	switch v1 := v.(type) {
+	switch v1 := v.Variant.(type) {
 	case Value_Slice:
 		xs = v1.Xs
 	default:
@@ -694,60 +369,10 @@ func Value_asSlice(v Value) []Value {
 	/*line value.goal:328*/ return xs
 }
 
-//line value.go:695
-func (v Value_Nil) asSlice() []Value {
-	return Value_asSlice(v)
-}
-
-//line value.go:700
-func (v Value_Int) asSlice() []Value {
-	return Value_asSlice(v)
-}
-
-//line value.go:705
-func (v Value_Float) asSlice() []Value {
-	return Value_asSlice(v)
-}
-
-//line value.go:710
-func (v Value_Str) asSlice() []Value {
-	return Value_asSlice(v)
-}
-
-//line value.go:715
-func (v Value_Bool) asSlice() []Value {
-	return Value_asSlice(v)
-}
-
-//line value.go:720
-func (v Value_Struct) asSlice() []Value {
-	return Value_asSlice(v)
-}
-
-//line value.go:725
-func (v Value_Slice) asSlice() []Value {
-	return Value_asSlice(v)
-}
-
-//line value.go:730
-func (v Value_Map) asSlice() []Value {
-	return Value_asSlice(v)
-}
-
-//line value.go:735
-func (v Value_Func) asSlice() []Value {
-	return Value_asSlice(v)
-}
-
-//line value.go:740
-func (v Value_Variant) asSlice() []Value {
-	return Value_asSlice(v)
-}
-
-//line value.go:745
-func Value_asMap(v Value) *MapValue {
+//line value.goal:332
+func (v Value) asMap() *MapValue {
 	/*line value.goal:333*/ var m *MapValue
-	switch v1 := v.(type) {
+	switch v1 := v.Variant.(type) {
 	case Value_Map:
 		m = v1.Mv
 	default:
@@ -756,60 +381,10 @@ func Value_asMap(v Value) *MapValue {
 	/*line value.goal:337*/ return m
 }
 
-//line value.go:757
-func (v Value_Nil) asMap() *MapValue {
-	return Value_asMap(v)
-}
-
-//line value.go:762
-func (v Value_Int) asMap() *MapValue {
-	return Value_asMap(v)
-}
-
-//line value.go:767
-func (v Value_Float) asMap() *MapValue {
-	return Value_asMap(v)
-}
-
-//line value.go:772
-func (v Value_Str) asMap() *MapValue {
-	return Value_asMap(v)
-}
-
-//line value.go:777
-func (v Value_Bool) asMap() *MapValue {
-	return Value_asMap(v)
-}
-
-//line value.go:782
-func (v Value_Struct) asMap() *MapValue {
-	return Value_asMap(v)
-}
-
-//line value.go:787
-func (v Value_Slice) asMap() *MapValue {
-	return Value_asMap(v)
-}
-
-//line value.go:792
-func (v Value_Map) asMap() *MapValue {
-	return Value_asMap(v)
-}
-
-//line value.go:797
-func (v Value_Func) asMap() *MapValue {
-	return Value_asMap(v)
-}
-
-//line value.go:802
-func (v Value_Variant) asMap() *MapValue {
-	return Value_asMap(v)
-}
-
-//line value.go:807
-func Value_asFunc(v Value) *FuncValue {
+//line value.goal:341
+func (v Value) asFunc() *FuncValue {
 	/*line value.goal:342*/ var f *FuncValue
-	switch v1 := v.(type) {
+	switch v1 := v.Variant.(type) {
 	case Value_Func:
 		f = v1.Fv
 	default:
@@ -818,60 +393,10 @@ func Value_asFunc(v Value) *FuncValue {
 	/*line value.goal:346*/ return f
 }
 
-//line value.go:819
-func (v Value_Nil) asFunc() *FuncValue {
-	return Value_asFunc(v)
-}
-
-//line value.go:824
-func (v Value_Int) asFunc() *FuncValue {
-	return Value_asFunc(v)
-}
-
-//line value.go:829
-func (v Value_Float) asFunc() *FuncValue {
-	return Value_asFunc(v)
-}
-
-//line value.go:834
-func (v Value_Str) asFunc() *FuncValue {
-	return Value_asFunc(v)
-}
-
-//line value.go:839
-func (v Value_Bool) asFunc() *FuncValue {
-	return Value_asFunc(v)
-}
-
-//line value.go:844
-func (v Value_Struct) asFunc() *FuncValue {
-	return Value_asFunc(v)
-}
-
-//line value.go:849
-func (v Value_Slice) asFunc() *FuncValue {
-	return Value_asFunc(v)
-}
-
-//line value.go:854
-func (v Value_Map) asFunc() *FuncValue {
-	return Value_asFunc(v)
-}
-
-//line value.go:859
-func (v Value_Func) asFunc() *FuncValue {
-	return Value_asFunc(v)
-}
-
-//line value.go:864
-func (v Value_Variant) asFunc() *FuncValue {
-	return Value_asFunc(v)
-}
-
-//line value.go:869
-func Value_asVariant(v Value) *Variant {
+//line value.goal:350
+func (v Value) asVariant() *Variant {
 	/*line value.goal:351*/ var vr *Variant
-	switch v1 := v.(type) {
+	switch v1 := v.Variant.(type) {
 	case Value_Variant:
 		vr = v1.Vr
 	default:
@@ -880,60 +405,10 @@ func Value_asVariant(v Value) *Variant {
 	/*line value.goal:355*/ return vr
 }
 
-//line value.go:881
-func (v Value_Nil) asVariant() *Variant {
-	return Value_asVariant(v)
-}
-
-//line value.go:886
-func (v Value_Int) asVariant() *Variant {
-	return Value_asVariant(v)
-}
-
-//line value.go:891
-func (v Value_Float) asVariant() *Variant {
-	return Value_asVariant(v)
-}
-
-//line value.go:896
-func (v Value_Str) asVariant() *Variant {
-	return Value_asVariant(v)
-}
-
-//line value.go:901
-func (v Value_Bool) asVariant() *Variant {
-	return Value_asVariant(v)
-}
-
-//line value.go:906
-func (v Value_Struct) asVariant() *Variant {
-	return Value_asVariant(v)
-}
-
-//line value.go:911
-func (v Value_Slice) asVariant() *Variant {
-	return Value_asVariant(v)
-}
-
-//line value.go:916
-func (v Value_Map) asVariant() *Variant {
-	return Value_asVariant(v)
-}
-
-//line value.go:921
-func (v Value_Func) asVariant() *Variant {
-	return Value_asVariant(v)
-}
-
-//line value.go:926
-func (v Value_Variant) asVariant() *Variant {
-	return Value_asVariant(v)
-}
-
-//line value.go:931
-func Value_isNil(v Value) bool {
+//line value.goal:359
+func (v Value) isNil() bool {
 	/*line value.goal:360*/ var ok bool
-	switch v.(type) {
+	switch v.Variant.(type) {
 	case Value_Nil:
 		ok = true
 	default:
@@ -942,60 +417,10 @@ func Value_isNil(v Value) bool {
 	/*line value.goal:364*/ return ok
 }
 
-//line value.go:943
-func (v Value_Nil) isNil() bool {
-	return Value_isNil(v)
-}
-
-//line value.go:948
-func (v Value_Int) isNil() bool {
-	return Value_isNil(v)
-}
-
-//line value.go:953
-func (v Value_Float) isNil() bool {
-	return Value_isNil(v)
-}
-
-//line value.go:958
-func (v Value_Str) isNil() bool {
-	return Value_isNil(v)
-}
-
-//line value.go:963
-func (v Value_Bool) isNil() bool {
-	return Value_isNil(v)
-}
-
-//line value.go:968
-func (v Value_Struct) isNil() bool {
-	return Value_isNil(v)
-}
-
-//line value.go:973
-func (v Value_Slice) isNil() bool {
-	return Value_isNil(v)
-}
-
-//line value.go:978
-func (v Value_Map) isNil() bool {
-	return Value_isNil(v)
-}
-
-//line value.go:983
-func (v Value_Func) isNil() bool {
-	return Value_isNil(v)
-}
-
-//line value.go:988
-func (v Value_Variant) isNil() bool {
-	return Value_isNil(v)
-}
-
-//line value.go:993
-func Value_isInt(v Value) bool {
+//line value.goal:368
+func (v Value) isInt() bool {
 	/*line value.goal:369*/ var ok bool
-	switch v.(type) {
+	switch v.Variant.(type) {
 	case Value_Int:
 		ok = true
 	default:
@@ -1004,60 +429,10 @@ func Value_isInt(v Value) bool {
 	/*line value.goal:373*/ return ok
 }
 
-//line value.go:1005
-func (v Value_Nil) isInt() bool {
-	return Value_isInt(v)
-}
-
-//line value.go:1010
-func (v Value_Int) isInt() bool {
-	return Value_isInt(v)
-}
-
-//line value.go:1015
-func (v Value_Float) isInt() bool {
-	return Value_isInt(v)
-}
-
-//line value.go:1020
-func (v Value_Str) isInt() bool {
-	return Value_isInt(v)
-}
-
-//line value.go:1025
-func (v Value_Bool) isInt() bool {
-	return Value_isInt(v)
-}
-
-//line value.go:1030
-func (v Value_Struct) isInt() bool {
-	return Value_isInt(v)
-}
-
-//line value.go:1035
-func (v Value_Slice) isInt() bool {
-	return Value_isInt(v)
-}
-
-//line value.go:1040
-func (v Value_Map) isInt() bool {
-	return Value_isInt(v)
-}
-
-//line value.go:1045
-func (v Value_Func) isInt() bool {
-	return Value_isInt(v)
-}
-
-//line value.go:1050
-func (v Value_Variant) isInt() bool {
-	return Value_isInt(v)
-}
-
-//line value.go:1055
-func Value_isFloat(v Value) bool {
+//line value.goal:377
+func (v Value) isFloat() bool {
 	/*line value.goal:378*/ var ok bool
-	switch v.(type) {
+	switch v.Variant.(type) {
 	case Value_Float:
 		ok = true
 	default:
@@ -1066,60 +441,10 @@ func Value_isFloat(v Value) bool {
 	/*line value.goal:382*/ return ok
 }
 
-//line value.go:1067
-func (v Value_Nil) isFloat() bool {
-	return Value_isFloat(v)
-}
-
-//line value.go:1072
-func (v Value_Int) isFloat() bool {
-	return Value_isFloat(v)
-}
-
-//line value.go:1077
-func (v Value_Float) isFloat() bool {
-	return Value_isFloat(v)
-}
-
-//line value.go:1082
-func (v Value_Str) isFloat() bool {
-	return Value_isFloat(v)
-}
-
-//line value.go:1087
-func (v Value_Bool) isFloat() bool {
-	return Value_isFloat(v)
-}
-
-//line value.go:1092
-func (v Value_Struct) isFloat() bool {
-	return Value_isFloat(v)
-}
-
-//line value.go:1097
-func (v Value_Slice) isFloat() bool {
-	return Value_isFloat(v)
-}
-
-//line value.go:1102
-func (v Value_Map) isFloat() bool {
-	return Value_isFloat(v)
-}
-
-//line value.go:1107
-func (v Value_Func) isFloat() bool {
-	return Value_isFloat(v)
-}
-
-//line value.go:1112
-func (v Value_Variant) isFloat() bool {
-	return Value_isFloat(v)
-}
-
-//line value.go:1117
-func Value_isStr(v Value) bool {
+//line value.goal:386
+func (v Value) isStr() bool {
 	/*line value.goal:387*/ var ok bool
-	switch v.(type) {
+	switch v.Variant.(type) {
 	case Value_Str:
 		ok = true
 	default:
@@ -1128,60 +453,10 @@ func Value_isStr(v Value) bool {
 	/*line value.goal:391*/ return ok
 }
 
-//line value.go:1129
-func (v Value_Nil) isStr() bool {
-	return Value_isStr(v)
-}
-
-//line value.go:1134
-func (v Value_Int) isStr() bool {
-	return Value_isStr(v)
-}
-
-//line value.go:1139
-func (v Value_Float) isStr() bool {
-	return Value_isStr(v)
-}
-
-//line value.go:1144
-func (v Value_Str) isStr() bool {
-	return Value_isStr(v)
-}
-
-//line value.go:1149
-func (v Value_Bool) isStr() bool {
-	return Value_isStr(v)
-}
-
-//line value.go:1154
-func (v Value_Struct) isStr() bool {
-	return Value_isStr(v)
-}
-
-//line value.go:1159
-func (v Value_Slice) isStr() bool {
-	return Value_isStr(v)
-}
-
-//line value.go:1164
-func (v Value_Map) isStr() bool {
-	return Value_isStr(v)
-}
-
-//line value.go:1169
-func (v Value_Func) isStr() bool {
-	return Value_isStr(v)
-}
-
-//line value.go:1174
-func (v Value_Variant) isStr() bool {
-	return Value_isStr(v)
-}
-
-//line value.go:1179
-func Value_isBool(v Value) bool {
+//line value.goal:395
+func (v Value) isBool() bool {
 	/*line value.goal:396*/ var ok bool
-	switch v.(type) {
+	switch v.Variant.(type) {
 	case Value_Bool:
 		ok = true
 	default:
@@ -1190,60 +465,10 @@ func Value_isBool(v Value) bool {
 	/*line value.goal:400*/ return ok
 }
 
-//line value.go:1191
-func (v Value_Nil) isBool() bool {
-	return Value_isBool(v)
-}
-
-//line value.go:1196
-func (v Value_Int) isBool() bool {
-	return Value_isBool(v)
-}
-
-//line value.go:1201
-func (v Value_Float) isBool() bool {
-	return Value_isBool(v)
-}
-
-//line value.go:1206
-func (v Value_Str) isBool() bool {
-	return Value_isBool(v)
-}
-
-//line value.go:1211
-func (v Value_Bool) isBool() bool {
-	return Value_isBool(v)
-}
-
-//line value.go:1216
-func (v Value_Struct) isBool() bool {
-	return Value_isBool(v)
-}
-
-//line value.go:1221
-func (v Value_Slice) isBool() bool {
-	return Value_isBool(v)
-}
-
-//line value.go:1226
-func (v Value_Map) isBool() bool {
-	return Value_isBool(v)
-}
-
-//line value.go:1231
-func (v Value_Func) isBool() bool {
-	return Value_isBool(v)
-}
-
-//line value.go:1236
-func (v Value_Variant) isBool() bool {
-	return Value_isBool(v)
-}
-
-//line value.go:1241
-func Value_isStruct(v Value) bool {
+//line value.goal:404
+func (v Value) isStruct() bool {
 	/*line value.goal:405*/ var ok bool
-	switch v1 := v.(type) {
+	switch v1 := v.Variant.(type) {
 	case Value_Struct:
 		ok = v1.Sv != nil
 	default:
@@ -1252,60 +477,10 @@ func Value_isStruct(v Value) bool {
 	/*line value.goal:409*/ return ok
 }
 
-//line value.go:1253
-func (v Value_Nil) isStruct() bool {
-	return Value_isStruct(v)
-}
-
-//line value.go:1258
-func (v Value_Int) isStruct() bool {
-	return Value_isStruct(v)
-}
-
-//line value.go:1263
-func (v Value_Float) isStruct() bool {
-	return Value_isStruct(v)
-}
-
-//line value.go:1268
-func (v Value_Str) isStruct() bool {
-	return Value_isStruct(v)
-}
-
-//line value.go:1273
-func (v Value_Bool) isStruct() bool {
-	return Value_isStruct(v)
-}
-
-//line value.go:1278
-func (v Value_Struct) isStruct() bool {
-	return Value_isStruct(v)
-}
-
-//line value.go:1283
-func (v Value_Slice) isStruct() bool {
-	return Value_isStruct(v)
-}
-
-//line value.go:1288
-func (v Value_Map) isStruct() bool {
-	return Value_isStruct(v)
-}
-
-//line value.go:1293
-func (v Value_Func) isStruct() bool {
-	return Value_isStruct(v)
-}
-
-//line value.go:1298
-func (v Value_Variant) isStruct() bool {
-	return Value_isStruct(v)
-}
-
-//line value.go:1303
-func Value_isSlice(v Value) bool {
+//line value.goal:413
+func (v Value) isSlice() bool {
 	/*line value.goal:414*/ var ok bool
-	switch v.(type) {
+	switch v.Variant.(type) {
 	case Value_Slice:
 		ok = true
 	default:
@@ -1314,60 +489,10 @@ func Value_isSlice(v Value) bool {
 	/*line value.goal:418*/ return ok
 }
 
-//line value.go:1315
-func (v Value_Nil) isSlice() bool {
-	return Value_isSlice(v)
-}
-
-//line value.go:1320
-func (v Value_Int) isSlice() bool {
-	return Value_isSlice(v)
-}
-
-//line value.go:1325
-func (v Value_Float) isSlice() bool {
-	return Value_isSlice(v)
-}
-
-//line value.go:1330
-func (v Value_Str) isSlice() bool {
-	return Value_isSlice(v)
-}
-
-//line value.go:1335
-func (v Value_Bool) isSlice() bool {
-	return Value_isSlice(v)
-}
-
-//line value.go:1340
-func (v Value_Struct) isSlice() bool {
-	return Value_isSlice(v)
-}
-
-//line value.go:1345
-func (v Value_Slice) isSlice() bool {
-	return Value_isSlice(v)
-}
-
-//line value.go:1350
-func (v Value_Map) isSlice() bool {
-	return Value_isSlice(v)
-}
-
-//line value.go:1355
-func (v Value_Func) isSlice() bool {
-	return Value_isSlice(v)
-}
-
-//line value.go:1360
-func (v Value_Variant) isSlice() bool {
-	return Value_isSlice(v)
-}
-
-//line value.go:1365
-func Value_isMap(v Value) bool {
+//line value.goal:422
+func (v Value) isMap() bool {
 	/*line value.goal:423*/ var ok bool
-	switch v1 := v.(type) {
+	switch v1 := v.Variant.(type) {
 	case Value_Map:
 		ok = v1.Mv != nil
 	default:
@@ -1376,60 +501,10 @@ func Value_isMap(v Value) bool {
 	/*line value.goal:427*/ return ok
 }
 
-//line value.go:1377
-func (v Value_Nil) isMap() bool {
-	return Value_isMap(v)
-}
-
-//line value.go:1382
-func (v Value_Int) isMap() bool {
-	return Value_isMap(v)
-}
-
-//line value.go:1387
-func (v Value_Float) isMap() bool {
-	return Value_isMap(v)
-}
-
-//line value.go:1392
-func (v Value_Str) isMap() bool {
-	return Value_isMap(v)
-}
-
-//line value.go:1397
-func (v Value_Bool) isMap() bool {
-	return Value_isMap(v)
-}
-
-//line value.go:1402
-func (v Value_Struct) isMap() bool {
-	return Value_isMap(v)
-}
-
-//line value.go:1407
-func (v Value_Slice) isMap() bool {
-	return Value_isMap(v)
-}
-
-//line value.go:1412
-func (v Value_Map) isMap() bool {
-	return Value_isMap(v)
-}
-
-//line value.go:1417
-func (v Value_Func) isMap() bool {
-	return Value_isMap(v)
-}
-
-//line value.go:1422
-func (v Value_Variant) isMap() bool {
-	return Value_isMap(v)
-}
-
-//line value.go:1427
-func Value_isFunc(v Value) bool {
+//line value.goal:431
+func (v Value) isFunc() bool {
 	/*line value.goal:432*/ var ok bool
-	switch v.(type) {
+	switch v.Variant.(type) {
 	case Value_Func:
 		ok = true
 	default:
@@ -1438,116 +513,16 @@ func Value_isFunc(v Value) bool {
 	/*line value.goal:436*/ return ok
 }
 
-//line value.go:1439
-func (v Value_Nil) isFunc() bool {
-	return Value_isFunc(v)
-}
-
-//line value.go:1444
-func (v Value_Int) isFunc() bool {
-	return Value_isFunc(v)
-}
-
-//line value.go:1449
-func (v Value_Float) isFunc() bool {
-	return Value_isFunc(v)
-}
-
-//line value.go:1454
-func (v Value_Str) isFunc() bool {
-	return Value_isFunc(v)
-}
-
-//line value.go:1459
-func (v Value_Bool) isFunc() bool {
-	return Value_isFunc(v)
-}
-
-//line value.go:1464
-func (v Value_Struct) isFunc() bool {
-	return Value_isFunc(v)
-}
-
-//line value.go:1469
-func (v Value_Slice) isFunc() bool {
-	return Value_isFunc(v)
-}
-
-//line value.go:1474
-func (v Value_Map) isFunc() bool {
-	return Value_isFunc(v)
-}
-
-//line value.go:1479
-func (v Value_Func) isFunc() bool {
-	return Value_isFunc(v)
-}
-
-//line value.go:1484
-func (v Value_Variant) isFunc() bool {
-	return Value_isFunc(v)
-}
-
-//line value.go:1489
-func Value_isVariant(v Value) bool {
+//line value.goal:440
+func (v Value) isVariant() bool {
 	/*line value.goal:441*/ var ok bool
-	switch v1 := v.(type) {
+	switch v1 := v.Variant.(type) {
 	case Value_Variant:
 		ok = v1.Vr != nil
 	default:
 		ok = false
 	}
 	/*line value.goal:445*/ return ok
-}
-
-//line value.go:1501
-func (v Value_Nil) isVariant() bool {
-	return Value_isVariant(v)
-}
-
-//line value.go:1506
-func (v Value_Int) isVariant() bool {
-	return Value_isVariant(v)
-}
-
-//line value.go:1511
-func (v Value_Float) isVariant() bool {
-	return Value_isVariant(v)
-}
-
-//line value.go:1516
-func (v Value_Str) isVariant() bool {
-	return Value_isVariant(v)
-}
-
-//line value.go:1521
-func (v Value_Bool) isVariant() bool {
-	return Value_isVariant(v)
-}
-
-//line value.go:1526
-func (v Value_Struct) isVariant() bool {
-	return Value_isVariant(v)
-}
-
-//line value.go:1531
-func (v Value_Slice) isVariant() bool {
-	return Value_isVariant(v)
-}
-
-//line value.go:1536
-func (v Value_Map) isVariant() bool {
-	return Value_isVariant(v)
-}
-
-//line value.go:1541
-func (v Value_Func) isVariant() bool {
-	return Value_isVariant(v)
-}
-
-//line value.go:1546
-func (v Value_Variant) isVariant() bool {
-	return Value_isVariant(v)
 }
 
 //line value.goal:452
@@ -1566,8 +541,8 @@ func variantLitTag(vl *ast.VariantLit) (string, bool) {
 	/*line value.goal:466*/ return vl.Variant.Name, true
 }
 
-//line value.go:1567
-func Value_Field(v Value, name string) (Value, bool) {
+//line value.goal:471
+func (v Value) Field(name string) (Value, bool) {
 	/*line value.goal:472*/ vr := v.asVariant()
 	/*line value.goal:473*/ if vr == nil {
 		/*line value.goal:474*/ return NilVal(), false
@@ -1576,63 +551,13 @@ func Value_Field(v Value, name string) (Value, bool) {
 	/*line value.goal:477*/ return f, ok
 }
 
-//line value.go:1577
-func (v Value_Nil) Field(name string) (Value, bool) {
-	return Value_Field(v, name)
-}
-
-//line value.go:1582
-func (v Value_Int) Field(name string) (Value, bool) {
-	return Value_Field(v, name)
-}
-
-//line value.go:1587
-func (v Value_Float) Field(name string) (Value, bool) {
-	return Value_Field(v, name)
-}
-
-//line value.go:1592
-func (v Value_Str) Field(name string) (Value, bool) {
-	return Value_Field(v, name)
-}
-
-//line value.go:1597
-func (v Value_Bool) Field(name string) (Value, bool) {
-	return Value_Field(v, name)
-}
-
-//line value.go:1602
-func (v Value_Struct) Field(name string) (Value, bool) {
-	return Value_Field(v, name)
-}
-
-//line value.go:1607
-func (v Value_Slice) Field(name string) (Value, bool) {
-	return Value_Field(v, name)
-}
-
-//line value.go:1612
-func (v Value_Map) Field(name string) (Value, bool) {
-	return Value_Field(v, name)
-}
-
-//line value.go:1617
-func (v Value_Func) Field(name string) (Value, bool) {
-	return Value_Field(v, name)
-}
-
-//line value.go:1622
-func (v Value_Variant) Field(name string) (Value, bool) {
-	return Value_Field(v, name)
-}
-
-//line value.go:1627
-func Value_Equal(v Value, other Value) bool {
+//line value.goal:483
+func (v Value) Equal(other Value) bool {
 	/*line value.goal:484*/ if v.kind() != other.kind() {
 		/*line value.goal:485*/ return false
 	}
 	/*line value.goal:487*/ var eq bool
-	switch v1 := v.(type) {
+	switch v1 := v.Variant.(type) {
 	case Value_Nil:
 		eq = true
 	case Value_Int:
@@ -1654,59 +579,9 @@ func Value_Equal(v Value, other Value) bool {
 	case Value_Variant:
 		eq = variantEqual(v1.Vr, other.asVariant())
 	default:
-		panic("unreachable: non-exhaustive Value (compiler invariant violated)")
+		/*line value.goal:487*/ panic("goal: a Value with no variant (a zero value) reached the match at value.goal:487")
 	}
 	/*line value.goal:499*/ return eq
-}
-
-//line value.go:1660
-func (v Value_Nil) Equal(other Value) bool {
-	return Value_Equal(v, other)
-}
-
-//line value.go:1665
-func (v Value_Int) Equal(other Value) bool {
-	return Value_Equal(v, other)
-}
-
-//line value.go:1670
-func (v Value_Float) Equal(other Value) bool {
-	return Value_Equal(v, other)
-}
-
-//line value.go:1675
-func (v Value_Str) Equal(other Value) bool {
-	return Value_Equal(v, other)
-}
-
-//line value.go:1680
-func (v Value_Bool) Equal(other Value) bool {
-	return Value_Equal(v, other)
-}
-
-//line value.go:1685
-func (v Value_Struct) Equal(other Value) bool {
-	return Value_Equal(v, other)
-}
-
-//line value.go:1690
-func (v Value_Slice) Equal(other Value) bool {
-	return Value_Equal(v, other)
-}
-
-//line value.go:1695
-func (v Value_Map) Equal(other Value) bool {
-	return Value_Equal(v, other)
-}
-
-//line value.go:1700
-func (v Value_Func) Equal(other Value) bool {
-	return Value_Equal(v, other)
-}
-
-//line value.go:1705
-func (v Value_Variant) Equal(other Value) bool {
-	return Value_Equal(v, other)
 }
 
 //line value.goal:502
@@ -1760,10 +635,10 @@ func variantEqual(a, b *Variant) bool {
 	/*line value.goal:545*/ return a.TypeID == b.TypeID && a.Tag == b.Tag && fieldsEqual(a.Fields, b.Fields)
 }
 
-//line value.go:1761
-func Value_String(v Value) string {
+//line value.goal:549
+func (v Value) String() string {
 	/*line value.goal:550*/ var s string
-	switch v1 := v.(type) {
+	switch v1 := v.Variant.(type) {
 	case Value_Nil:
 		s = "nil"
 	case Value_Int:
@@ -1785,59 +660,9 @@ func Value_String(v Value) string {
 	case Value_Variant:
 		s = renderVariant(v1.Vr)
 	default:
-		panic("unreachable: non-exhaustive Value (compiler invariant violated)")
+		/*line value.goal:550*/ panic("goal: a Value with no variant (a zero value) reached the match at value.goal:550")
 	}
 	/*line value.goal:562*/ return s
-}
-
-//line value.go:1791
-func (v Value_Nil) String() string {
-	return Value_String(v)
-}
-
-//line value.go:1796
-func (v Value_Int) String() string {
-	return Value_String(v)
-}
-
-//line value.go:1801
-func (v Value_Float) String() string {
-	return Value_String(v)
-}
-
-//line value.go:1806
-func (v Value_Str) String() string {
-	return Value_String(v)
-}
-
-//line value.go:1811
-func (v Value_Bool) String() string {
-	return Value_String(v)
-}
-
-//line value.go:1816
-func (v Value_Struct) String() string {
-	return Value_String(v)
-}
-
-//line value.go:1821
-func (v Value_Slice) String() string {
-	return Value_String(v)
-}
-
-//line value.go:1826
-func (v Value_Map) String() string {
-	return Value_String(v)
-}
-
-//line value.go:1831
-func (v Value_Func) String() string {
-	return Value_String(v)
-}
-
-//line value.go:1836
-func (v Value_Variant) String() string {
-	return Value_String(v)
 }
 
 //line value.goal:566

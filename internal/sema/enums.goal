@@ -61,14 +61,12 @@ func CheckEnumConstruction(file *ast.File, info *Info) []Diagnostic {
 
 // CheckEnumReceiver enforces the receiver-form rule for methods on a sum type
 // (feature-01 enums, and sealed interfaces): a method whose receiver is a POINTER to a
-// sum type (`func (v *SomeEnum) m()`) is not a supported form. A sum type lowers to a
-// Go interface (§8.1), and Go forbids a pointer-to-interface receiver, so the backend
-// would otherwise emit non-compiling Go whose go/types error is dropped by the depth
-// stage (its position resolves to a generated `//line`, not a `.goal` file) — leaving
-// the author with no located feedback. This located Error names the unsupported form
-// and points at the value-receiver fix. Only pointer receivers are judged; a value
-// receiver on an enum is the supported form (it lowers to a shared free function plus
-// per-variant forwarders) and is left alone.
+// sum type (`func (v *SomeEnum) m()`) is not a supported form. A sealed interface
+// lowers to a Go interface, which Go forbids as a pointer receiver; an enum is a
+// value whose variant changes only by assigning a new one, so a method may not
+// mutate it in place either. This located Error names the unsupported form and points
+// at the value-receiver fix. Only pointer receivers are judged; a value receiver on a
+// sum type is the supported form and is left alone.
 func CheckEnumReceiver(file *ast.File, info *Info) []Diagnostic {
 	var diags []Diagnostic
 	if file == nil || info == nil {
@@ -95,8 +93,54 @@ func CheckEnumReceiver(file *ast.File, info *Info) []Diagnostic {
 			Severity: Severity.Error,
 			Feature:  "01-enums",
 			Code:     "sum-type-pointer-receiver",
-			Message: fmt.Sprintf("pointer receiver `*%s` is not a supported receiver form on sum type `%s`: a sum type lowers to a Go interface, which cannot carry a pointer receiver — declare the method with a value receiver `(%s %s)` instead",
+			Message: fmt.Sprintf("pointer receiver `*%s` is not a supported receiver form on sum type `%s`: a sum type is matched by variant, never mutated in place through a pointer — declare the method with a value receiver `(%s %s)` instead",
 				base, base, receiverName(recvField), base),
+		})
+	}
+	return diags
+}
+
+// enumReservedMethods are the names an enum's own methods may not take: Variant is
+// the §8.1 box's field, and the rest are the codecs goal generates for every enum. A
+// method of one of these names would collide in the generated Go, and overriding only
+// the Marshal half (an Unmarshal method needs a pointer receiver, which an enum may not
+// have) would encode a form the generated decoder cannot read back.
+var enumReservedMethods = map[string]string{
+	"Variant":       "the field of the enum's box that holds its variant",
+	"MarshalText":   "a codec goal generates for every enum",
+	"UnmarshalText": "a codec goal generates for every enum",
+	"MarshalJSON":   "a codec goal generates for every enum",
+	"UnmarshalJSON": "a codec goal generates for every enum",
+	"MarshalYAML":   "a codec goal generates for every enum",
+	"UnmarshalYAML": "a codec goal generates for every enum",
+	"goalWire":      "a helper of the codecs goal generates for every enum",
+}
+
+// CheckEnumReservedMethod reports a method on an enum whose name enumReservedMethods
+// reserves.
+func CheckEnumReservedMethod(file *ast.File, info *Info) []Diagnostic {
+	var diags []Diagnostic
+	if file == nil || info == nil {
+		return diags
+	}
+	for _, d := range file.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 || fd.Name == nil {
+			continue
+		}
+		base := typeBaseName(fd.Recv.List[0].Type)
+		why, reserved := enumReservedMethods[fd.Name.Name]
+		if !reserved || info.Enums[base] == nil {
+			continue
+		}
+		diags = append(diags, Diagnostic{
+			Pos:      fd.Name.Pos(),
+			Severity: Severity.Error,
+			Feature:  "01-enums",
+			Code:     "enum-reserved-method",
+			Message: fmt.Sprintf("enum `%s` cannot declare a method named `%s`: it is %s — rename the method",
+				base, fd.Name.Name, why),
+			Fix: Option.None,
 		})
 	}
 	return diags

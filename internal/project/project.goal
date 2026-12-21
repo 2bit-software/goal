@@ -111,6 +111,75 @@ func packageName(dir string, files []File) (string, error) {
 	return name, nil
 }
 
+// ReadDir reads exactly the .goal files directly in dir (non-recursively) as one
+// package, as Discover would for that one directory. It returns nil, and no error, when
+// dir has no .goal files or does not exist — the cases a module-local import need not
+// (or cannot) transpile. Reading only the named directory avoids walking sibling trees.
+func ReadDir(dir string) (*Package, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, nil
+	}
+	name := ""
+	var files []File
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), Ext) {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		src, err := os.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		clause := PackageClause(string(src))
+		if clause == "" {
+			continue
+		}
+		if name == "" {
+			name = clause
+		}
+		files = append(files, File{Path: p, Name: e.Name(), Src: string(src)})
+	}
+	if len(files) == 0 {
+		return nil, nil
+	}
+	sort.Slice(files, func(a, b int) bool { return files[a].Path < files[b].Path })
+	return &Package{Dir: dir, Name: name, Files: files}, nil
+}
+
+// FindModule locates the Go module enclosing dir: the nearest ancestor holding a
+// go.mod, as an absolute path, and that file's declared module path. It reports
+// ok=false when there is none.
+func FindModule(dir string) (root, path string, ok bool) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", "", false
+	}
+	for {
+		if data, err := os.ReadFile(filepath.Join(abs, "go.mod")); err == nil {
+			if mp := modulePath(string(data)); mp != "" {
+				return abs, mp, true
+			}
+			return "", "", false
+		}
+		parent := filepath.Dir(abs)
+		if parent == abs {
+			return "", "", false
+		}
+		abs = parent
+	}
+}
+
+// modulePath returns the path from a go.mod's `module` directive, or "".
+func modulePath(src string) string {
+	for _, line := range strings.Split(src, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
+			return strings.TrimSpace(rest)
+		}
+	}
+	return ""
+}
+
 // PackageClause returns the name in a file's leading `package <name>` clause, or "" if
 // the file has no package clause. It parses (rather than regexping) so a `package`
 // keyword inside a string or comment is never mistaken for the clause.

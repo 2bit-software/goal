@@ -56,6 +56,9 @@ func (info *Info) Merge(o *Info) {
 	maps.Copy(info.ForeignMethods, o.ForeignMethods)
 	maps.Copy(info.Interfaces, o.Interfaces)
 	maps.Copy(info.EmbeddedIfaces, o.EmbeddedIfaces)
+	maps.Copy(info.TypeDecls, o.TypeDecls)
+	maps.Copy(info.GoalPackages, o.GoalPackages)
+	maps.Copy(info.GoalStructs, o.GoalStructs)
 }
 
 // Resolve walks a parsed file and returns its name-keyed semantic facts. The
@@ -74,6 +77,9 @@ func Resolve(f *ast.File) *Info {
 		ForeignMethods: map[string]FuncSig{},
 		Interfaces:     map[string][]Method{},
 		EmbeddedIfaces: map[string][]string{},
+		TypeDecls:      map[string]string{},
+		GoalPackages:   map[string]bool{},
+		GoalStructs:    map[string][]Field{},
 	}
 	if f == nil {
 		return info
@@ -216,6 +222,7 @@ func (info *Info) resolveTypeDecl(d *ast.GenDecl) {
 		if !ok || ts.Name == nil {
 			continue
 		}
+		info.TypeDecls[ts.Name.Name] = declKind(ts.Type)
 		match ts.Type {
 			*ast.StructType(t) => {
 				if t.Fields != nil {
@@ -236,6 +243,22 @@ func (info *Info) resolveTypeDecl(d *ast.GenDecl) {
 				info.resolveInterface(ts.Name.Name, t)
 			}
 			_ => {}
+		}
+	}
+}
+
+// declKind renders a type declaration's underlying form for Info.TypeDecls: "struct",
+// "interface", or the goal text of any other underlying type.
+func declKind(t ast.Expr) string {
+	match t {
+		*ast.StructType(_) => {
+			return "struct"
+		}
+		*ast.InterfaceType(_) => {
+			return "interface"
+		}
+		_ => {
+			return typeString(t)
 		}
 	}
 }

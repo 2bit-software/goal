@@ -20,16 +20,14 @@ type qsite struct {
 //line question.goal:41
 func CheckQuestion(file *ast.File, info *Info) []Diagnostic {
 	/*line question.goal:42*/ var diags []Diagnostic
-
-	/*line question.goal:43*/
-	if file == nil {
+	/*line question.goal:43*/ if file == nil {
 		/*line question.goal:44*/ return diags
 	}
 	/*line question.goal:46*/ imports := importAliases(file)
 	/*line question.goal:47*/ for _, d := range plainResultFuncs(file) {
 		/*line question.goal:48*/ caller := funcSig(d.fn.Name.Name, d.fn.Type)
 		/*line question.goal:49*/ var callerIsOpenResult bool
-		switch caller.Mode.(type) {
+		switch caller.Mode.Variant.(type) {
 		case Mode_ModeResult:
 			callerIsOpenResult = true
 		case Mode_ModeResultClosed:
@@ -39,7 +37,7 @@ func CheckQuestion(file *ast.File, info *Info) []Diagnostic {
 		case Mode_ModeNone:
 			callerIsOpenResult = false
 		default:
-			panic("unreachable: non-exhaustive Mode (compiler invariant violated)")
+			/*line question.goal:49*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:49")
 		}
 		/*line question.goal:55*/ if !callerIsOpenResult {
 			/*line question.goal:56*/ continue
@@ -56,7 +54,7 @@ func CheckQuestion(file *ast.File, info *Info) []Diagnostic {
 				/*line question.goal:67*/ if label == "" {
 					/*line question.goal:68*/ label = "the `?` callee"
 				}
-				/*line question.goal:70*/ diags = append(diags, Diagnostic{Pos: p, Severity: Severity(Severity_Warning{}), Feature: "05-question-prop", Code: "question-callee-unresolved", Message: fmt.Sprintf("cannot confirm the arity of `?` callee `%s` (its receiver type isn't inferred); `?` assumes a two-value `(T, error)` callee — if it returns only `error`, the generated Go will not compile until its arity is resolved", label)})
+				/*line question.goal:70*/ diags = append(diags, Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Warning{}}, Feature: "05-question-prop", Code: "question-callee-unresolved", Message: fmt.Sprintf("cannot confirm the arity of `?` callee `%s` (its receiver type isn't inferred); `?` assumes a two-value `(T, error)` callee — if it returns only `error`, the generated Go will not compile until its arity is resolved", label)})
 			}
 		}
 	}
@@ -66,15 +64,13 @@ func CheckQuestion(file *ast.File, info *Info) []Diagnostic {
 //line question.goal:86
 func CheckQuestionOutsideResult(file *ast.File, info *Info) []Diagnostic {
 	/*line question.goal:87*/ var diags []Diagnostic
-
-	/*line question.goal:88*/
-	if file == nil {
+	/*line question.goal:88*/ if file == nil {
 		/*line question.goal:89*/ return diags
 	}
 	/*line question.goal:91*/ for _, d := range plainResultFuncs(file) {
 		/*line question.goal:92*/ caller := funcSig(d.fn.Name.Name, d.fn.Type)
 		/*line question.goal:93*/ var carriesFailure bool
-		switch caller.Mode.(type) {
+		switch caller.Mode.Variant.(type) {
 		case Mode_ModeResult:
 			carriesFailure = true
 		case Mode_ModeResultClosed:
@@ -84,14 +80,14 @@ func CheckQuestionOutsideResult(file *ast.File, info *Info) []Diagnostic {
 		case Mode_ModeNone:
 			carriesFailure = false
 		default:
-			panic("unreachable: non-exhaustive Mode (compiler invariant violated)")
+			/*line question.goal:93*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:93")
 		}
 		/*line question.goal:105*/ if carriesFailure || trailingErrorMultiReturn(d.fn.Type) {
 			/*line question.goal:106*/ continue
 		}
 		/*line question.goal:108*/ ret := funcReturnText(d.fn.Type)
 		/*line question.goal:109*/ for _, site := range collectQuestionSites(d.fn.Body) {
-			/*line question.goal:110*/ diags = append(diags, Diagnostic{Pos: site.unwrap.Question, Severity: Severity(Severity_Error{}), Feature: "05-question-prop", Code: "question-outside-result", Message: fmt.Sprintf("`?` propagates a failure, but function `%s` returns %s, which is neither a `Result` nor an `Option`; change its return type to `Result[T, error]` or `Option[T]` so it can carry the failure", d.fn.Name.Name, ret)})
+			/*line question.goal:110*/ diags = append(diags, Diagnostic{Pos: site.unwrap.Question, Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "question-outside-result", Message: fmt.Sprintf("`?` propagates a failure, but function `%s` returns %s, which is neither a `Result` nor an `Option`; change its return type to `Result[T, error]` or `Option[T]` so it can carry the failure", d.fn.Name.Name, ret)})
 		}
 	}
 	/*line question.goal:115*/ return diags
@@ -100,9 +96,7 @@ func CheckQuestionOutsideResult(file *ast.File, info *Info) []Diagnostic {
 //line question.goal:125
 func CheckQuestionAssignForm(file *ast.File, info *Info) []Diagnostic {
 	/*line question.goal:126*/ var diags []Diagnostic
-
-	/*line question.goal:127*/
-	if file == nil {
+	/*line question.goal:127*/ if file == nil {
 		/*line question.goal:128*/ return diags
 	}
 	/*line question.goal:130*/ for _, d := range plainResultFuncs(file) {
@@ -115,9 +109,7 @@ func CheckQuestionAssignForm(file *ast.File, info *Info) []Diagnostic {
 //line question.goal:143
 func questionAssignFormDiags(body *ast.BlockStmt, nativeMulti bool) []Diagnostic {
 	/*line question.goal:144*/ var diags []Diagnostic
-
-	/*line question.goal:145*/
-	if body == nil {
+	/*line question.goal:145*/ if body == nil {
 		/*line question.goal:146*/ return diags
 	}
 	/*line question.goal:148*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
@@ -158,9 +150,7 @@ func questionAssignFormDiags(body *ast.BlockStmt, nativeMulti bool) []Diagnostic
 //line question.goal:196
 func CheckMultiFailureResult(file *ast.File, info *Info) []Diagnostic {
 	/*line question.goal:197*/ var diags []Diagnostic
-
-	/*line question.goal:198*/
-	if file == nil {
+	/*line question.goal:198*/ if file == nil {
 		/*line question.goal:199*/ return diags
 	}
 	/*line question.goal:201*/ for _, d := range plainResultFuncs(file) {
@@ -176,9 +166,7 @@ func multiFailureResultDiags(fn *ast.FuncDecl) []Diagnostic {
 		/*line question.goal:215*/ return nil
 	}
 	/*line question.goal:217*/ var failSlots []ast.Expr
-
-	/*line question.goal:218*/
-	for _, f := range t.Results.List {
+	/*line question.goal:218*/ for _, f := range t.Results.List {
 		/*line question.goal:219*/ if !isFailureType(f.Type) {
 			/*line question.goal:220*/ continue
 		}
@@ -193,7 +181,7 @@ func multiFailureResultDiags(fn *ast.FuncDecl) []Diagnostic {
 	/*line question.goal:230*/ if len(failSlots) < 2 {
 		/*line question.goal:231*/ return nil
 	}
-	/*line question.goal:233*/ return []Diagnostic{{Pos: failSlots[1].Pos(), Severity: Severity(Severity_Error{}), Feature: "05-question-prop", Code: "multi-failure-result", Message: fmt.Sprintf("function `%s` has %d failure-typed results (`error`/`Option`/`Result`), but `?` propagates a single failure: a signature may carry at most one failure-typed slot and it must be the last result — keep a single trailing `error` (or one whole-return `Result`/`Option`) and make the other results plain values", fn.Name.Name, len(failSlots))}}
+	/*line question.goal:233*/ return []Diagnostic{{Pos: failSlots[1].Pos(), Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "multi-failure-result", Message: fmt.Sprintf("function `%s` has %d failure-typed results (`error`/`Option`/`Result`), but `?` propagates a single failure: a signature may carry at most one failure-typed slot and it must be the last result — keep a single trailing `error` (or one whole-return `Result`/`Option`) and make the other results plain values", fn.Name.Name, len(failSlots))}}
 }
 
 //line question.goal:248
@@ -264,7 +252,7 @@ func isSimpleAssignTarget(e ast.Expr) bool {
 
 //line question.goal:317
 func questionAssignUnsupported(p token.Pos, detail string) Diagnostic {
-	/*line question.goal:318*/ return Diagnostic{Pos: p, Severity: Severity(Severity_Error{}), Feature: "05-question-prop", Code: "question-assign-unsupported", Message: fmt.Sprintf("`?` assignment is unsupported here: %s; bind with `x := f()?` or `x = f()?` where `x` is a single variable", detail)}
+	/*line question.goal:318*/ return Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "question-assign-unsupported", Message: fmt.Sprintf("`?` assignment is unsupported here: %s; bind with `x := f()?` or `x = f()?` where `x` is a single variable", detail)}
 }
 
 //line question.goal:326
@@ -273,9 +261,7 @@ func funcReturnText(t *ast.FuncType) string {
 		/*line question.goal:328*/ return "no value"
 	}
 	/*line question.goal:330*/ var parts []string
-
-	/*line question.goal:331*/
-	for _, f := range t.Results.List {
+	/*line question.goal:331*/ for _, f := range t.Results.List {
 		/*line question.goal:332*/ ts := typeString(f.Type)
 		/*line question.goal:333*/ n := 1
 		/*line question.goal:334*/ if len(f.Names) > 0 {
@@ -291,7 +277,7 @@ func funcReturnText(t *ast.FuncType) string {
 //line question.goal:345
 func appendQuestionResolved(diags []Diagnostic, p token.Pos, key string, csig FuncSig, discard bool) []Diagnostic {
 	/*line question.goal:346*/ var isOpenResult bool
-	switch csig.Mode.(type) {
+	switch csig.Mode.Variant.(type) {
 	case Mode_ModeResult:
 		isOpenResult = true
 	case Mode_ModeResultClosed:
@@ -301,10 +287,10 @@ func appendQuestionResolved(diags []Diagnostic, p token.Pos, key string, csig Fu
 	case Mode_ModeNone:
 		isOpenResult = false
 	default:
-		panic("unreachable: non-exhaustive Mode (compiler invariant violated)")
+		/*line question.goal:346*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:346")
 	}
 	/*line question.goal:352*/ var isOption bool
-	switch csig.Mode.(type) {
+	switch csig.Mode.Variant.(type) {
 	case Mode_ModeOption:
 		isOption = true
 	case Mode_ModeResult:
@@ -314,10 +300,10 @@ func appendQuestionResolved(diags []Diagnostic, p token.Pos, key string, csig Fu
 	case Mode_ModeNone:
 		isOption = false
 	default:
-		panic("unreachable: non-exhaustive Mode (compiler invariant violated)")
+		/*line question.goal:352*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:352")
 	}
 	/*line question.goal:358*/ var isClosed bool
-	switch csig.Mode.(type) {
+	switch csig.Mode.Variant.(type) {
 	case Mode_ModeResultClosed:
 		isClosed = true
 	case Mode_ModeResult:
@@ -327,20 +313,20 @@ func appendQuestionResolved(diags []Diagnostic, p token.Pos, key string, csig Fu
 	case Mode_ModeNone:
 		isClosed = false
 	default:
-		panic("unreachable: non-exhaustive Mode (compiler invariant violated)")
+		/*line question.goal:358*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:358")
 	}
 	/*line question.goal:364*/ switch {
 	case isOpenResult:
 	case isOption:
-		diags = append(diags, Diagnostic{Pos: p, Severity: Severity(Severity_Error{}), Feature: "05-question-prop", Code: "question-callee-no-error", Message: fmt.Sprintf("`?` in a `Result[_, error]` function propagates an `error`, but `%s` returns an `Option`; map its `None` to an error first", key)})
+		diags = append(diags, Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "question-callee-no-error", Message: fmt.Sprintf("`?` in a `Result[_, error]` function propagates an `error`, but `%s` returns an `Option`; map its `None` to an error first", key)})
 	case isClosed:
-		diags = append(diags, Diagnostic{Pos: p, Severity: Severity(Severity_Error{}), Feature: "05-question-prop", Code: "question-callee-no-error", Message: fmt.Sprintf("`?` in an open-E `Result[_, error]` function propagates `error`, but `%s` returns a closed-E `Result`; convert its error to `error` first", key)})
+		diags = append(diags, Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "question-callee-no-error", Message: fmt.Sprintf("`?` in an open-E `Result[_, error]` function propagates `error`, but `%s` returns a closed-E `Result`; convert its error to `error` first", key)})
 	case csig.Arity == 0:
-		diags = append(diags, Diagnostic{Pos: p, Severity: Severity(Severity_Error{}), Feature: "05-question-prop", Code: "question-callee-no-error", Message: fmt.Sprintf("`?` callee `%s` returns nothing; `?` needs a callee that returns a trailing `error` (or a `Result`)", key)})
+		diags = append(diags, Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "question-callee-no-error", Message: fmt.Sprintf("`?` callee `%s` returns nothing; `?` needs a callee that returns a trailing `error` (or a `Result`)", key)})
 	case !csig.EndsInError:
-		diags = append(diags, Diagnostic{Pos: p, Severity: Severity(Severity_Error{}), Feature: "05-question-prop", Code: "question-callee-no-error", Message: fmt.Sprintf("`?` callee `%s` does not return an `error` as its last result; `?` propagates an error", key)})
+		diags = append(diags, Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "question-callee-no-error", Message: fmt.Sprintf("`?` callee `%s` does not return an `error` as its last result; `?` propagates an error", key)})
 	case !discard && csig.Arity != 2:
-		diags = append(diags, Diagnostic{Pos: p, Severity: Severity(Severity_Error{}), Feature: "05-question-prop", Code: "question-binds-nonvalue", Message: fmt.Sprintf("`?` binds a value but `%s` returns %d value(s); write a bare `…?` to propagate only the error", key, csig.Arity)})
+		diags = append(diags, Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Error{}}, Feature: "05-question-prop", Code: "question-binds-nonvalue", Message: fmt.Sprintf("`?` binds a value but `%s` returns %d value(s); write a bare `…?` to propagate only the error", key, csig.Arity)})
 	}
 	/*line question.goal:388*/ return diags
 }
@@ -348,15 +334,13 @@ func appendQuestionResolved(diags []Diagnostic, p token.Pos, key string, csig Fu
 //line question.goal:395
 func CheckClosed(file *ast.File, info *Info) []Diagnostic {
 	/*line question.goal:396*/ var diags []Diagnostic
-
-	/*line question.goal:397*/
-	if file == nil {
+	/*line question.goal:397*/ if file == nil {
 		/*line question.goal:398*/ return diags
 	}
 	/*line question.goal:400*/ for _, d := range plainResultFuncs(file) {
 		/*line question.goal:401*/ caller := funcSig(d.fn.Name.Name, d.fn.Type)
 		/*line question.goal:402*/ var callerIsClosed bool
-		switch caller.Mode.(type) {
+		switch caller.Mode.Variant.(type) {
 		case Mode_ModeResultClosed:
 			callerIsClosed = true
 		case Mode_ModeResult:
@@ -366,7 +350,7 @@ func CheckClosed(file *ast.File, info *Info) []Diagnostic {
 		case Mode_ModeNone:
 			callerIsClosed = false
 		default:
-			panic("unreachable: non-exhaustive Mode (compiler invariant violated)")
+			/*line question.goal:402*/ panic("goal: a Mode with no variant (a zero value) reached the match at question.goal:402")
 		}
 		/*line question.goal:408*/ if !callerIsClosed {
 			/*line question.goal:409*/ continue
@@ -380,13 +364,11 @@ func CheckClosed(file *ast.File, info *Info) []Diagnostic {
 //line question.goal:420
 func closedQuestionDiags(body *ast.BlockStmt, caller FuncSig, info *Info) []Diagnostic {
 	/*line question.goal:421*/ var diags []Diagnostic
-
-	/*line question.goal:422*/
-	for _, site := range collectQuestionSites(body) {
+	/*line question.goal:422*/ for _, site := range collectQuestionSites(body) {
 		/*line question.goal:423*/ csig, key, known := resolveQuestionCallee(site.unwrap, info)
 		/*line question.goal:424*/ p := site.unwrap.Question
 		/*line question.goal:426*/ var calleeIsClosed bool
-		switch csig.Mode.(type) {
+		switch csig.Mode.Variant.(type) {
 		case Mode_ModeResultClosed:
 			calleeIsClosed = true
 		default:
@@ -397,14 +379,14 @@ func closedQuestionDiags(body *ast.BlockStmt, caller FuncSig, info *Info) []Diag
 			/*line question.goal:432*/ if label == "" {
 				/*line question.goal:433*/ label = "the `?` callee"
 			}
-			/*line question.goal:435*/ diags = append(diags, Diagnostic{Pos: p, Severity: Severity(Severity_Warning{}), Feature: "06-error-e", Code: "unresolved-question-error", Message: fmt.Sprintf("cannot verify the `?` error conversion: callee `%s` is not an in-file closed-E `Result`-returning function (its error type is unresolvable here) — From-totality deferred", label)})
+			/*line question.goal:435*/ diags = append(diags, Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Warning{}}, Feature: "06-error-e", Code: "unresolved-question-error", Message: fmt.Sprintf("cannot verify the `?` error conversion: callee `%s` is not an in-file closed-E `Result`-returning function (its error type is unresolvable here) — From-totality deferred", label)})
 			/*line question.goal:438*/ continue
 		}
 		/*line question.goal:440*/ if csig.E == caller.E {
 			/*line question.goal:441*/ continue
 		}
 		/*line question.goal:443*/ if _, found := info.FromRegistry[[2]string{csig.E, caller.E}]; !found {
-			/*line question.goal:444*/ diags = append(diags, Diagnostic{Pos: p, Severity: Severity(Severity_Error{}), Feature: "06-error-e", Code: "missing-from-conversion", Message: fmt.Sprintf("`?` propagates `%s` into a `Result[_, %s]` function but no `from func` converts `%s` to `%s` — declare `from func name(e %s) %s { … }`", csig.E, caller.E, csig.E, caller.E, csig.E, caller.E)})
+			/*line question.goal:444*/ diags = append(diags, Diagnostic{Pos: p, Severity: Severity{Variant: Severity_Error{}}, Feature: "06-error-e", Code: "missing-from-conversion", Message: fmt.Sprintf("`?` propagates `%s` into a `Result[_, %s]` function but no `from func` converts `%s` to `%s` — declare `from func name(e %s) %s { … }`", csig.E, caller.E, csig.E, caller.E, csig.E, caller.E)})
 		}
 	}
 	/*line question.goal:450*/ return diags
@@ -413,9 +395,7 @@ func closedQuestionDiags(body *ast.BlockStmt, caller FuncSig, info *Info) []Diag
 //line question.goal:458
 func closedErrDiags(body *ast.BlockStmt, caller FuncSig, info *Info) []Diagnostic {
 	/*line question.goal:459*/ var diags []Diagnostic
-
-	/*line question.goal:460*/
-	if body == nil {
+	/*line question.goal:460*/ if body == nil {
 		/*line question.goal:461*/ return diags
 	}
 	/*line question.goal:463*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
@@ -426,17 +406,17 @@ func closedErrDiags(body *ast.BlockStmt, caller FuncSig, info *Info) []Diagnosti
 		/*line question.goal:468*/ pos := call.Pos()
 		/*line question.goal:469*/ enumDecl := info.Enums[caller.E]
 		/*line question.goal:470*/ if enumDecl == nil {
-			/*line question.goal:471*/ diags = append(diags, Diagnostic{Pos: pos, Severity: Severity(Severity_Warning{}), Feature: "06-error-e", Code: "unresolved-error-enum", Message: fmt.Sprintf("cannot verify closedness of `Result.Err` in a `Result[_, %s]` function: enum `%s` is not declared in this file — closedness deferred", caller.E, caller.E)})
+			/*line question.goal:471*/ diags = append(diags, Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Warning{}}, Feature: "06-error-e", Code: "unresolved-error-enum", Message: fmt.Sprintf("cannot verify closedness of `Result.Err` in a `Result[_, %s]` function: enum `%s` is not declared in this file — closedness deferred", caller.E, caller.E)})
 			/*line question.goal:475*/ return true
 		}
 		/*line question.goal:477*/ qual, variant, isVariant := errVariantArg(call.Args[0])
 		/*line question.goal:478*/ switch {
 		case !isVariant:
-			diags = append(diags, Diagnostic{Pos: pos, Severity: Severity(Severity_Warning{}), Feature: "06-error-e", Code: "unresolved-err-value", Message: fmt.Sprintf("cannot verify the `Result.Err` value is a variant of `%s`: its argument is not a lexically-resolvable `%s.Variant` construction — closedness deferred", caller.E, caller.E)})
+			diags = append(diags, Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Warning{}}, Feature: "06-error-e", Code: "unresolved-err-value", Message: fmt.Sprintf("cannot verify the `Result.Err` value is a variant of `%s`: its argument is not a lexically-resolvable `%s.Variant` construction — closedness deferred", caller.E, caller.E)})
 		case qual != caller.E:
-			diags = append(diags, Diagnostic{Pos: pos, Severity: Severity(Severity_Error{}), Feature: "06-error-e", Code: "err-outside-closed-enum", Message: fmt.Sprintf("`Result.Err(%s.%s)` escapes the closed error type: this function's error enum is `%s`, not `%s` — wrap or convert the value to a `%s` variant", qual, variant, caller.E, qual, caller.E)})
+			diags = append(diags, Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Error{}}, Feature: "06-error-e", Code: "err-outside-closed-enum", Message: fmt.Sprintf("`Result.Err(%s.%s)` escapes the closed error type: this function's error enum is `%s`, not `%s` — wrap or convert the value to a `%s` variant", qual, variant, caller.E, qual, caller.E)})
 		case !enumDecl.VSet[variant]:
-			diags = append(diags, Diagnostic{Pos: pos, Severity: Severity(Severity_Error{}), Feature: "06-error-e", Code: "unknown-error-variant", Message: fmt.Sprintf("`Result.Err(%s.%s)` names `%s`, which is not a variant of enum `%s` — its variants are %s", qual, variant, variant, caller.E, semaVariantList(enumDecl))})
+			diags = append(diags, Diagnostic{Pos: pos, Severity: Severity{Variant: Severity_Error{}}, Feature: "06-error-e", Code: "unknown-error-variant", Message: fmt.Sprintf("`Result.Err(%s.%s)` names `%s`, which is not a variant of enum `%s` — its variants are %s", qual, variant, variant, caller.E, semaVariantList(enumDecl))})
 		}
 		/*line question.goal:495*/ return true
 	}), body)
@@ -451,15 +431,13 @@ type plainFunc struct {
 //line question.goal:506
 func plainResultFuncs(file *ast.File) []plainFunc {
 	/*line question.goal:507*/ var out []plainFunc
-
-	/*line question.goal:508*/
-	for _, d := range file.Decls {
+	/*line question.goal:508*/ for _, d := range file.Decls {
 		/*line question.goal:509*/ fn, ok := d.(*ast.FuncDecl)
 		/*line question.goal:510*/ if !ok {
 			/*line question.goal:511*/ continue
 		}
 		/*line question.goal:513*/ var plain bool
-		switch fn.Mod.(type) {
+		switch fn.Mod.Variant.(type) {
 		case ast.FuncMod_FuncPlain:
 			plain = true
 		case ast.FuncMod_FuncFrom:
@@ -467,7 +445,7 @@ func plainResultFuncs(file *ast.File) []plainFunc {
 		case ast.FuncMod_FuncDerive:
 			plain = false
 		default:
-			panic("unreachable: non-exhaustive ast.FuncMod (compiler invariant violated)")
+			/*line question.goal:513*/ panic("goal: a ast.FuncMod with no variant (a zero value) reached the match at question.goal:513")
 		}
 		/*line question.goal:518*/ if !plain || fn.Recv != nil || fn.Name == nil || fn.Type == nil || fn.Body == nil {
 			/*line question.goal:519*/ continue
@@ -480,9 +458,7 @@ func plainResultFuncs(file *ast.File) []plainFunc {
 //line question.goal:530
 func collectQuestionSites(body *ast.BlockStmt) []qsite {
 	/*line question.goal:531*/ var sites []qsite
-
-	/*line question.goal:532*/
-	if body == nil {
+	/*line question.goal:532*/ if body == nil {
 		/*line question.goal:533*/ return sites
 	}
 	/*line question.goal:535*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
@@ -515,7 +491,7 @@ func collectQuestionSites(body *ast.BlockStmt) []qsite {
 func resolveQuestionCallee(u *ast.UnwrapExpr, info *Info) (sig FuncSig, key string, known bool) {
 	/*line question.goal:562*/ call, ok := u.X.(*ast.CallExpr)
 	/*line question.goal:563*/ if !ok {
-		/*line question.goal:564*/ return FuncSig{Mode: Mode(Mode_ModeNone{})}, "", false
+		/*line question.goal:564*/ return FuncSig{Mode: Mode{Variant: Mode_ModeNone{}}}, "", false
 	}
 	/*line question.goal:566*/ switch v1 := call.Fun.(type) {
 	case *ast.Ident:
@@ -531,7 +507,7 @@ func resolveQuestionCallee(u *ast.UnwrapExpr, info *Info) (sig FuncSig, key stri
 		}
 	default:
 		{
-			/*line question.goal:583*/ return FuncSig{Mode: Mode(Mode_ModeNone{})}, "", false
+			/*line question.goal:583*/ return FuncSig{Mode: Mode{Variant: Mode_ModeNone{}}}, "", false
 		}
 	}
 }

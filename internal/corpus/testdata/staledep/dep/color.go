@@ -6,7 +6,7 @@
 // not from this stale reconstruction — otherwise a missing-Blue match would pass.
 package dep
 
-type Color interface{ isColor() }
+type Color struct{ Variant interface{ isColor() } }
 
 type Color_Red struct{}
 type Color_Green struct{}

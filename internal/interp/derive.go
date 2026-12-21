@@ -53,9 +53,7 @@ func (ip *Interp) evalDerive(decl *ast.FuncDecl, call *ast.CallExpr, scope *Env)
 	/*line derive.goal:79*/ out, err := ip.deriveConvert(decl.Name.Name, src, srcType, tgtType, fallible, overrides, convScope)
 	/*line derive.goal:80*/ if fallible {
 		/*line derive.goal:81*/ var de deriveErrVal
-
-		/*line derive.goal:82*/
-		if errors.As(err, &de) {
+		/*line derive.goal:82*/ if errors.As(err, &de) {
 			/*line derive.goal:83*/ return []Value{out, de.val}, nil
 		}
 		/*line derive.goal:85*/ if err != nil {
@@ -113,9 +111,7 @@ func (ip *Interp) deriveConvert(name string, src Value, srcType, tgtType string,
 		/*line derive.goal:150*/ v, err := ip.convertFieldValue(srcVal, sf.Type, f.Type, fallible)
 		/*line derive.goal:151*/ if err != nil {
 			/*line derive.goal:154*/ var de deriveErrVal
-
-			/*line derive.goal:155*/
-			if errors.As(err, &de) {
+			/*line derive.goal:155*/ if errors.As(err, &de) {
 				/*line derive.goal:156*/ return StructVal(tgtVal, out), err
 			}
 			/*line derive.goal:158*/ return NilVal(), fmt.Errorf("interp: derive %s, field %q: %w", name, f.Name, err)
@@ -213,9 +209,7 @@ func (ip *Interp) convertElements(v Value, se, te string) (Value, error) {
 		/*line derive.goal:264*/ cv, err := ip.convertFieldValue(ev, se, te, false)
 		/*line derive.goal:265*/ if err != nil {
 			/*line derive.goal:266*/ var de deriveErrVal
-
-			/*line derive.goal:267*/
-			if errors.As(err, &de) {
+			/*line derive.goal:267*/ if errors.As(err, &de) {
 				/*line derive.goal:268*/ return NilVal(), fmt.Errorf("no total element conversion %s -> %s for container recursion", se, te)
 			}
 			/*line derive.goal:270*/ return NilVal(), err
@@ -272,9 +266,7 @@ func deriveOverridesOf(body *ast.BlockStmt) []deriveOverride {
 			/*line derive.goal:328*/ continue
 		}
 		/*line derive.goal:330*/ var out []deriveOverride
-
-		/*line derive.goal:331*/
-		for _, el := range cl.Elts {
+		/*line derive.goal:331*/ for _, el := range cl.Elts {
 			/*line derive.goal:332*/ kv, ok := el.(*ast.KeyValueExpr)
 			/*line derive.goal:333*/ if !ok {
 				/*line derive.goal:334*/ continue
@@ -284,7 +276,7 @@ func deriveOverridesOf(body *ast.BlockStmt) []deriveOverride {
 				/*line derive.goal:338*/ continue
 			}
 			/*line derive.goal:340*/ if id, ok := kv.Value.(*ast.Ident); ok && id.Name == "_" {
-				/*line derive.goal:341*/ out = append(out, deriveOverride{Name: key.Name, Skip: true})
+				/*line derive.goal:341*/ out = append(out, deriveOverride{Value: nil, Name: key.Name, Skip: true})
 				/*line derive.goal:342*/ continue
 			}
 			/*line derive.goal:344*/ out = append(out, deriveOverride{Name: key.Name, Value: kv.Value})

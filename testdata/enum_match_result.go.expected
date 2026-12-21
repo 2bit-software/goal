@@ -1,20 +1,25 @@
 package app
 
+import (
+	"encoding/json"
+	"fmt"
+)
+
 import "errors"
 
 type Time = int64
 
-type Event interface{ isEvent() }
+type Event struct{ Variant interface{ isEvent() } }
 
 type Event_Login struct {
-	User string
+	User string `json:"user" yaml:"user"`
 }
 type Event_Logout struct {
-	User string
-	At   Time
+	User string `json:"user" yaml:"user"`
+	At   Time   `json:"at" yaml:"at"`
 }
 type Event_Failure struct {
-	Reason string
+	Reason string `json:"reason" yaml:"reason"`
 }
 
 func (Event_Login) isEvent()   {}
@@ -25,7 +30,7 @@ func classify(code int) (ok Event, err error) {
 	if code < 0 {
 		return ok, errors.New("bad code")
 	}
-	return Event(Event_Login{User: "alice"}), nil
+	return Event{Variant: Event_Login{User: "alice"}}, nil
 }
 
 func describe(code int) (ok string, err error) {
@@ -34,7 +39,7 @@ func describe(code int) (ok string, err error) {
 		return ok, err
 	}
 	var label string
-	switch v := ev.(type) {
+	switch v := ev.Variant.(type) {
 	case Event_Login:
 		label = v.User
 	case Event_Logout:
@@ -42,7 +47,122 @@ func describe(code int) (ok string, err error) {
 	case Event_Failure:
 		label = v.Reason
 	default:
-		panic("unreachable: non-exhaustive Event (compiler invariant violated)")
+		panic("goal: a Event with no variant (a zero value) reached the match at line 22")
 	}
 	return label, nil
+}
+
+func (x Event) goalWire() (any, error) {
+	switch v := x.Variant.(type) {
+	case Event_Login:
+		return map[string]Event_Login{"Login": v}, nil
+	case Event_Logout:
+		return map[string]Event_Logout{"Logout": v}, nil
+	case Event_Failure:
+		return map[string]Event_Failure{"Failure": v}, nil
+	}
+	return nil, fmt.Errorf("Event: no variant (zero value)")
+}
+
+func (x Event) MarshalJSON() ([]byte, error) {
+	w, err := x.goalWire()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(w)
+}
+
+func (x *Event) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	var name string
+	if json.Unmarshal(b, &name) == nil {
+		return fmt.Errorf("Event: unknown unit variant %q", name)
+	}
+	var tagged map[string]json.RawMessage
+	if err := json.Unmarshal(b, &tagged); err != nil {
+		return fmt.Errorf("Event: want a variant name or a one-key object: %w", err)
+	}
+	if len(tagged) != 1 {
+		return fmt.Errorf("Event: want a one-key object, got %d keys", len(tagged))
+	}
+	for name, raw := range tagged {
+		switch name {
+		case "Login":
+			var v Event_Login
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return fmt.Errorf("Event.Login: %w", err)
+			}
+			x.Variant = v
+			return nil
+		case "Logout":
+			var v Event_Logout
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return fmt.Errorf("Event.Logout: %w", err)
+			}
+			x.Variant = v
+			return nil
+		case "Failure":
+			var v Event_Failure
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return fmt.Errorf("Event.Failure: %w", err)
+			}
+			x.Variant = v
+			return nil
+		}
+		return fmt.Errorf("Event: unknown variant %q", name)
+	}
+	return nil
+}
+
+func (x Event) MarshalYAML() (any, error) {
+	return x.goalWire()
+}
+
+func (x *Event) UnmarshalYAML(unmarshal func(any) error) error {
+	var name string
+	if unmarshal(&name) == nil {
+		return fmt.Errorf("Event: unknown unit variant %q", name)
+	}
+	var keys map[string]any
+	if err := unmarshal(&keys); err != nil {
+		return fmt.Errorf("Event: want a variant name or a one-key mapping: %w", err)
+	}
+	if len(keys) != 1 {
+		return fmt.Errorf("Event: want a one-key mapping, got %d keys", len(keys))
+	}
+	for name := range keys {
+		switch name {
+		case "Login":
+			var t struct {
+				V Event_Login `yaml:"Login"`
+			}
+			if err := unmarshal(&t); err != nil {
+				return fmt.Errorf("Event.Login: %w", err)
+			}
+			x.Variant = t.V
+			return nil
+		case "Logout":
+			var t struct {
+				V Event_Logout `yaml:"Logout"`
+			}
+			if err := unmarshal(&t); err != nil {
+				return fmt.Errorf("Event.Logout: %w", err)
+			}
+			x.Variant = t.V
+			return nil
+		case "Failure":
+			var t struct {
+				V Event_Failure `yaml:"Failure"`
+			}
+			if err := unmarshal(&t); err != nil {
+				return fmt.Errorf("Event.Failure: %w", err)
+			}
+			x.Variant = t.V
+			return nil
+		}
+		return fmt.Errorf("Event: unknown variant %q", name)
+	}
+	return nil
 }
