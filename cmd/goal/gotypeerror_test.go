@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
+
+	"goal/internal/sema"
 )
 
 // goal check surfaces the plain-Go type errors the typed depth stage already
@@ -59,5 +62,23 @@ func add(a int, b int) int {
 	}
 	if strings.TrimSpace(out.String()) != "ok" {
 		t.Errorf("want ok, got stdout=%q stderr=%q", out.String(), errOut.String())
+	}
+}
+
+// An [internal-lowering] finding is a goal compiler bug, not the author's, so a check it
+// fails exits 3; a check failed by any other finding keeps exit 1.
+func TestCheckInternalLoweringExitsInternal(t *testing.T) {
+	failure := errors.New("1 checker error(s)")
+	finding := func(code string) []checkDiag {
+		return []checkDiag{{file: "a.goal", line: 1, col: 1, severity: sema.ErrorSeverity(), code: code, message: "m"}}
+	}
+	if got := exitCode(internalIfLowering(finding("internal-lowering"), failure)); got != 3 {
+		t.Errorf("[internal-lowering] check exit = %d, want 3", got)
+	}
+	if got := exitCode(internalIfLowering(finding("go-type-error"), failure)); got != 1 {
+		t.Errorf("[go-type-error] check exit = %d, want 1", got)
+	}
+	if got := internalIfLowering(nil, nil); got != nil {
+		t.Errorf("passing check became %v", got)
 	}
 }

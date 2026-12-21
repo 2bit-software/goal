@@ -1,0 +1,2 @@
+go test fuzz v1
+string("package A enum Shape{}func A(){match 0{Shape.A(A)=>0}var A}")

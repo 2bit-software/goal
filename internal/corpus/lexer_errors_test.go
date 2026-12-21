@@ -9,9 +9,9 @@ import (
 )
 
 // TestLexerReportsLocatedErrors is US-006: the lexer records unterminated
-// string/raw-string/rune literals and malformed numeric literals as located
-// lexer.Error values (surfaced downstream as `00-lex` diagnostics), instead of
-// silently emitting a malformed token. internal/lexer is an emitted package, so
+// string/raw-string/rune literals and block comments, malformed numeric literals, and
+// characters Go source may not hold as located lexer.Error values (surfaced downstream
+// as `00-lex` diagnostics), instead of silently emitting a malformed token. internal/lexer is an emitted package, so
 // this Go-only test lives in internal/corpus (per the repo's test-placement rule).
 func TestLexerReportsLocatedErrors(t *testing.T) {
 	cases := []struct {
@@ -22,9 +22,20 @@ func TestLexerReportsLocatedErrors(t *testing.T) {
 		{"unterminated string", `x := "abc`, "unterminated-string"},
 		{"unterminated raw string", "x := `abc", "unterminated-raw-string"},
 		{"unterminated rune", `x := 'a`, "unterminated-rune"},
+		{"unterminated block comment", "x := 1 /* abc", "unterminated-comment"},
 		{"octal out of radix", `x := 0o889`, "invalid-number-literal"},
 		{"binary out of radix", `x := 0b77`, "invalid-number-literal"},
 		{"empty hex prefix", `x := 0x`, "invalid-number-literal"},
+		{"legacy octal out of radix", `x := 089`, "invalid-number-literal"},
+		{"exponent without digits", `x := 1e`, "invalid-number-literal"},
+		{"hex mantissa without p exponent", `x := 0x1.8`, "invalid-number-literal"},
+		{"trailing digit separator", `x := 1_`, "invalid-number-literal"},
+		{"empty rune literal", `x := ''`, "invalid-literal"},
+		{"multi-character rune literal", `x := 'ab'`, "invalid-literal"},
+		{"unknown escape in a string", `x := "\q"`, "invalid-literal"},
+		{"invalid UTF-8 in a string", "x := \"\xff\"", "illegal-character"},
+		{"NUL in a comment", "x := 1 // \x00", "illegal-character"},
+		{"byte order mark after the start", "x := \"\uFEFF\"", "illegal-character"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -59,6 +70,19 @@ func TestValidLiteralsLexClean(t *testing.T) {
 		`x := 0xff`,
 		`x := 42`,
 		`x := 3.14`,
+		`x := 0755`,
+		`x := 0`,
+		`x := 08.5`,
+		`x := 09e1`,
+		`x := 089i`,
+		`x := 1_000`,
+		`x := 0x1.8p1`,
+		`x := 1e+9`,
+		`x := 0x_ff`,
+		`x := '\n'`,
+		`x := '\x41'`,
+		`x := "\u00e9\t"`,
+		`x := /* closed */ 1`,
 	} {
 		if _, errs := lexer.Scan(src); len(errs) != 0 {
 			t.Errorf("Scan(%q) unexpectedly reported errors: %+v", src, errs)

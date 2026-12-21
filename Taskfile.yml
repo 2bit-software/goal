@@ -33,6 +33,17 @@ tasks:
     cmds:
       - go test ./... -count=1
 
+  fuzz:
+    desc: "Fuzz the compiler pipeline (FuzzPipeline) for FUZZTIME, default 60s; a failing input is saved under internal/corpus/testdata/fuzz"
+    summary: |
+      Mutates the corpus inputs and checks every stage's promise: no panic, goalfmt
+      idempotent and token-preserving, checker-clean input lowers to Go that parses and
+      gofmts, and no [internal-lowering]. Longer run: task fuzz FUZZTIME=10m
+    vars:
+      FUZZTIME: '{{.FUZZTIME | default "60s"}}'
+    cmds:
+      - go test ./internal/corpus -run '^$' -fuzz '^FuzzPipeline$' -fuzztime {{.FUZZTIME}}
+
   vet:
     desc: Run go vet across all packages
     cmds:

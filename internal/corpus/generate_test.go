@@ -33,8 +33,8 @@ func TestGenerateCounts(t *testing.T) {
 		}
 	}
 
-	if transpile != 82 {
-		t.Errorf("file-mode transpile pairs = %d, want 82", transpile)
+	if transpile != 83 {
+		t.Errorf("file-mode transpile pairs = %d, want 83", transpile)
 	}
 	// Package-mode cases reify the formerly-inline cross-file and foreign-derive
 	// package tests as on-disk fixtures, plus the closed-result-match full-pipeline

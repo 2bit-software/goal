@@ -402,31 +402,60 @@ func (e *emitter) implementsMarkers(d *ast.GenDecl) {
 			continue
 		}
 		e.p("\n\n")
-		e.implementsMarker(ts.Name.Name, st.Implements)
+		e.implementsMarker(ts, st.Implements)
 	}
 }
 
-func (e *emitter) implementsMarker(typeName string, clause *ast.ImplementsClause) {
+// implementsMarker emits ts's marker or assertion. A generic T is named only
+// instantiated, by its own type parameters (`Box[T]`): its marker method takes that
+// receiver, and its assertion moves into a blank generic function declaring those
+// parameters, `func _[T any]() { var _ I = (*Box[T])(nil) }`, since a package-level
+// var cannot name a type parameter.
+func (e *emitter) implementsMarker(ts *ast.TypeSpec, clause *ast.ImplementsClause) {
+	typeName := ts.Name.Name
 	iface := typeExprName(clause.Type)
 	if iface == "" {
 		e.fail("implements clause on %s has an unsupported interface type %T", typeName, clause.Type)
 		return
 	}
-	switch {
-	case isSealed(e.info, iface):
-		e.p(genMarkerMethod(typeName, iface))
+	inst := typeName + typeArgs(ts.TypeParams)
+	if isSealed(e.info, iface) {
+		e.p(genMarkerMethod(inst, iface))
 		// A nested sealed hierarchy needs a marker per embedded sealed interface:
 		// `implements B` where sealed B embeds sealed A must also emit isA(), since
 		// B's Go interface folds in A's method set (including the isA() marker).
 		for _, emb := range sealedEmbeds(e.info, iface) {
 			e.p("\n\n")
-			e.p(genMarkerMethod(typeName, emb))
+			e.p(genMarkerMethod(inst, emb))
 		}
-	case e.pointerRecv[typeName]:
-		e.p(fmt.Sprintf("var _ %s = (*%s)(nil)", iface, typeName))
-	default:
-		e.p(fmt.Sprintf("var _ %s = %s{}", iface, typeName))
+		return
 	}
+	value := inst + "{}"
+	if e.pointerRecv[typeName] {
+		value = "(*" + inst + ")(nil)"
+	}
+	if ts.TypeParams == nil {
+		e.p(fmt.Sprintf("var _ %s = %s", iface, value))
+		return
+	}
+	e.p("func _")
+	e.fieldList(ts.TypeParams, "[", "]")
+	e.p(fmt.Sprintf("() {\nvar _ %s = %s\n}", iface, value))
+}
+
+// typeArgs instantiates a generic type by its own parameters: `[K, V]` for type
+// parameters `[K comparable, V any]`, "" for a non-generic type.
+func typeArgs(params *ast.FieldList) string {
+	if params == nil {
+		return ""
+	}
+	var names []string
+	for _, f := range params.List {
+		for _, n := range f.Names {
+			names = append(names, n.Name)
+		}
+	}
+	return "[" + strings.Join(names, ", ") + "]"
 }
 
 // typeExprName renders a (possibly qualified) type name expression — an *Ident
@@ -460,7 +489,9 @@ func typeExprName(x ast.Expr) string {
 func (e *emitter) genDecl(d *ast.GenDecl) {
 	e.p(d.Tok.String())
 	e.p(" ")
-	multi := len(d.Specs) > 1
+	// Only a single spec drops the parentheses: an empty group (`import ()`) is valid Go
+	// only with them.
+	multi := len(d.Specs) != 1
 	if multi {
 		e.p("(\n")
 	}

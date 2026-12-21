@@ -13,93 +13,108 @@ import (
 	"strings"
 )
 
-//line gotypes.goal:38
+//line gotypes.goal:42
 func goTypeDiags(p *Package) []Diagnostic {
-	/*line gotypes.goal:39*/ var diags []Diagnostic
-	/*line gotypes.goal:40*/ cascades := cascadeLitPositions(p)
-	/*line gotypes.goal:41*/ for _, e := range p.Errors {
-		/*line gotypes.goal:42*/ te, ok := e.(types.Error)
-		/*line gotypes.goal:43*/ if !ok {
-			/*line gotypes.goal:44*/ continue
+	/*line gotypes.goal:43*/ var diags []Diagnostic
+	/*line gotypes.goal:44*/ var generated []types.Error
+	/*line gotypes.goal:47*/ clean := true
+	/*line gotypes.goal:48*/ cascades := cascadeLitPositions(p)
+	/*line gotypes.goal:49*/ for _, e := range p.Errors {
+		/*line gotypes.goal:50*/ te, ok := e.(types.Error)
+		/*line gotypes.goal:51*/ if !ok {
+			/*line gotypes.goal:52*/ continue
 		}
-		/*line gotypes.goal:46*/ if te.Soft {
-			/*line gotypes.goal:47*/ continue
-		}
-		/*line gotypes.goal:49*/ if strings.HasPrefix(te.Msg, "could not import") {
-			/*line gotypes.goal:50*/ if o := depthImportDiag(p, te); o != nil {
+		/*line gotypes.goal:54*/ if strings.HasPrefix(te.Msg, "could not import") {
+			/*line gotypes.goal:55*/ clean = false
+			/*line gotypes.goal:56*/ if o := depthImportDiag(p, te); o != nil {
 				d := *o
-				/*line gotypes.goal:52*/ diags = append(diags, d)
+				/*line gotypes.goal:58*/ diags = append(diags, d)
 
 			} else {
 
 			}
-			/*line gotypes.goal:56*/ continue
+			/*line gotypes.goal:62*/ continue
 		}
-		/*line gotypes.goal:58*/ if te.Msg == "missing type in composite literal" && cascades[te.Pos] {
-			/*line gotypes.goal:59*/ continue
+		/*line gotypes.goal:64*/ pos := te.Fset.Position(te.Pos)
+		/*line gotypes.goal:65*/ if !strings.HasSuffix(pos.Filename, ".goal") {
+			/*line gotypes.goal:66*/ generated = append(generated, te)
+			/*line gotypes.goal:67*/ continue
 		}
-		/*line gotypes.goal:61*/ pos := te.Fset.Position(te.Pos)
-		/*line gotypes.goal:62*/ if !strings.HasSuffix(pos.Filename, ".goal") {
-			/*line gotypes.goal:63*/ continue
+		/*line gotypes.goal:69*/ if te.Soft {
+			/*line gotypes.goal:70*/ continue
 		}
-		/*line gotypes.goal:65*/ diags = append(diags, Diagnostic{Pos: pos, Severity: sema.Severity{Variant: sema.Severity_Error{}}, Feature: "go-types", Code: "go-type-error", Message: te.Msg})
+		/*line gotypes.goal:72*/ if te.Msg == "missing type in composite literal" && cascades[te.Pos] {
+			/*line gotypes.goal:73*/ continue
+		}
+		/*line gotypes.goal:75*/ clean = false
+		/*line gotypes.goal:76*/ diags = append(diags, Diagnostic{Pos: pos, Severity: sema.Severity{Variant: sema.Severity_Error{}}, Feature: "go-types", Code: "go-type-error", Message: te.Msg})
 	}
-	/*line gotypes.goal:73*/ return diags
+	/*line gotypes.goal:84*/ if !clean || len(generated) == 0 {
+		/*line gotypes.goal:85*/ return diags
+	}
+	/*line gotypes.goal:87*/ if o1 := loweringDiag(p, generated); o1 != nil {
+		d := *o1
+		/*line gotypes.goal:89*/ diags = append(diags, d)
+
+	} else {
+
+	}
+	/*line gotypes.goal:93*/ return diags
 }
 
-//line gotypes.goal:79
+//line gotypes.goal:99
 func depthImportDiag(p *Package, te types.Error) *Diagnostic {
-	/*line gotypes.goal:80*/ rest := strings.TrimPrefix(te.Msg, "could not import ")
-	/*line gotypes.goal:81*/ path, _, _ := strings.Cut(rest, " ")
-	/*line gotypes.goal:82*/ if p.imports == nil {
-		/*line gotypes.goal:83*/ return nil
+	/*line gotypes.goal:100*/ rest := strings.TrimPrefix(te.Msg, "could not import ")
+	/*line gotypes.goal:101*/ path, _, _ := strings.Cut(rest, " ")
+	/*line gotypes.goal:102*/ if p.imports == nil {
+		/*line gotypes.goal:103*/ return nil
 	}
-	/*line gotypes.goal:85*/ if _, ok := p.imports.goalDir(path); !ok {
-		/*line gotypes.goal:86*/ return nil
+	/*line gotypes.goal:105*/ if _, ok := p.imports.goalDir(path); !ok {
+		/*line gotypes.goal:106*/ return nil
 	}
-	/*line gotypes.goal:88*/ pos := te.Fset.Position(te.Pos)
-	/*line gotypes.goal:89*/ if !strings.HasSuffix(pos.Filename, ".goal") && p.Src != nil && len(p.Src.Files) > 0 {
-		/*line gotypes.goal:90*/ pos = token.Position{Filename: p.Src.Files[0].Name, Line: 1, Column: 1}
+	/*line gotypes.goal:108*/ pos := te.Fset.Position(te.Pos)
+	/*line gotypes.goal:109*/ if !strings.HasSuffix(pos.Filename, ".goal") && p.Src != nil && len(p.Src.Files) > 0 {
+		/*line gotypes.goal:110*/ pos = token.Position{Filename: p.Src.Files[0].Name, Line: 1, Column: 1}
 	}
-	/*line gotypes.goal:92*/ some := Diagnostic{Pos: pos, Severity: sema.Severity{Variant: sema.Severity_Warning{}}, Feature: "go-types", Code: "depth-import", Message: fmt.Sprintf("the typed depth stage could not load goal package %q, so this package's uses of it are unchecked: %s", path, rest)}
+	/*line gotypes.goal:112*/ some := Diagnostic{Pos: pos, Severity: sema.Severity{Variant: sema.Severity_Warning{}}, Feature: "go-types", Code: "depth-import", Message: fmt.Sprintf("the typed depth stage could not load goal package %q, so this package's uses of it are unchecked: %s", path, rest)}
 	return &some
 }
 
-//line gotypes.goal:105
+//line gotypes.goal:125
 func cascadeLitPositions(p *Package) map[token.Pos]bool {
-	/*line gotypes.goal:106*/ out := map[token.Pos]bool{}
-	/*line gotypes.goal:107*/ if p.Info == nil {
-		/*line gotypes.goal:108*/ return out
+	/*line gotypes.goal:126*/ out := map[token.Pos]bool{}
+	/*line gotypes.goal:127*/ if p.Info == nil {
+		/*line gotypes.goal:128*/ return out
 	}
-	/*line gotypes.goal:110*/ for _, f := range p.Files {
-		/*line gotypes.goal:111*/ ast.Inspect(f, func(n ast.Node) bool {
-			/*line gotypes.goal:112*/ cl, ok := n.(*ast.CompositeLit)
-			/*line gotypes.goal:113*/ if !ok || cl.Type == nil || !invalidType(p.Info.Types[cl].Type) {
-				/*line gotypes.goal:114*/ return true
+	/*line gotypes.goal:130*/ for _, f := range p.Files {
+		/*line gotypes.goal:131*/ ast.Inspect(f, func(n ast.Node) bool {
+			/*line gotypes.goal:132*/ cl, ok := n.(*ast.CompositeLit)
+			/*line gotypes.goal:133*/ if !ok || cl.Type == nil || !invalidType(p.Info.Types[cl].Type) {
+				/*line gotypes.goal:134*/ return true
 			}
-			/*line gotypes.goal:116*/ markElidedElts(cl, out)
-			/*line gotypes.goal:117*/ return true
+			/*line gotypes.goal:136*/ markElidedElts(cl, out)
+			/*line gotypes.goal:137*/ return true
 		})
 	}
-	/*line gotypes.goal:120*/ return out
+	/*line gotypes.goal:140*/ return out
 }
 
-//line gotypes.goal:124
+//line gotypes.goal:144
 func invalidType(t types.Type) bool {
-	/*line gotypes.goal:125*/ return t == nil || t == types.Typ[types.Invalid]
+	/*line gotypes.goal:145*/ return t == nil || t == types.Typ[types.Invalid]
 }
 
-//line gotypes.goal:130
+//line gotypes.goal:150
 func markElidedElts(cl *ast.CompositeLit, out map[token.Pos]bool) {
-	/*line gotypes.goal:131*/ for _, elt := range cl.Elts {
-		/*line gotypes.goal:132*/ if kv, ok := elt.(*ast.KeyValueExpr); ok {
-			/*line gotypes.goal:133*/ elt = kv.Value
+	/*line gotypes.goal:151*/ for _, elt := range cl.Elts {
+		/*line gotypes.goal:152*/ if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			/*line gotypes.goal:153*/ elt = kv.Value
 		}
-		/*line gotypes.goal:135*/ inner, ok := elt.(*ast.CompositeLit)
-		/*line gotypes.goal:136*/ if !ok || inner.Type != nil {
-			/*line gotypes.goal:137*/ continue
+		/*line gotypes.goal:155*/ inner, ok := elt.(*ast.CompositeLit)
+		/*line gotypes.goal:156*/ if !ok || inner.Type != nil {
+			/*line gotypes.goal:157*/ continue
 		}
-		/*line gotypes.goal:139*/ out[inner.Pos()] = true
-		/*line gotypes.goal:140*/ markElidedElts(inner, out)
+		/*line gotypes.goal:159*/ out[inner.Pos()] = true
+		/*line gotypes.goal:160*/ markElidedElts(inner, out)
 	}
 }

@@ -22,6 +22,7 @@
 package goalfmt
 
 import (
+	"fmt"
 	"strings"
 
 	"goal/internal/ast"
@@ -33,12 +34,18 @@ import (
 // Source formats goal source and returns the canonical form. It preserves every
 // comment and all intra-line content verbatim, normalizing only leading
 // indentation, trailing whitespace, and blank-line runs, expanding every `match`
-// block to one arm per line, and is idempotent. It returns the parse error (and ""
-// output) for source that does not parse — goalfmt never guesses at malformed input.
+// block to one arm per line, and is idempotent. It returns the error (and ""
+// output) for source that does not parse or holds a lexical error such as an
+// unterminated literal or comment — goalfmt never guesses at malformed input, whose
+// open literal or comment would otherwise absorb the whitespace it rewrites.
 func Source(src string) (string, error) {
 	file, err := parser.ParseFile(src)
 	if err != nil {
 		return "", err
+	}
+	if _, errs := lexer.Scan(src); len(errs) > 0 {
+		e := errs[0]
+		return "", fmt.Errorf("%d:%d: %s", e.Pos.Line, e.Pos.Col, e.Msg)
 	}
 	return reindent(expandMatchArms(src, file)), nil
 }

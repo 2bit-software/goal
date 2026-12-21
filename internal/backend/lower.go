@@ -756,7 +756,7 @@ func pointerReceiverSet(f *ast.File) map[string]bool {
 			/*line lower.goal:894*/ continue
 		}
 		/*line lower.goal:896*/ if star, ok := fd.Recv.List[0].Type.(*ast.StarExpr); ok {
-			/*line lower.goal:897*/ if id, ok := star.X.(*ast.Ident); ok {
+			/*line lower.goal:897*/ if id, ok := genericBase(star.X).(*ast.Ident); ok {
 				/*line lower.goal:898*/ set[id.Name] = true
 			}
 		}
@@ -764,72 +764,83 @@ func pointerReceiverSet(f *ast.File) map[string]bool {
 	/*line lower.goal:902*/ return set
 }
 
-//line lower.goal:906
+//line lower.goal:907
+func genericBase(x ast.Expr) ast.Expr {
+	/*line lower.goal:908*/ if ix, ok := x.(*ast.IndexExpr); ok {
+		/*line lower.goal:909*/ return ix.X
+	}
+	/*line lower.goal:911*/ if il, ok := x.(*ast.IndexListExpr); ok {
+		/*line lower.goal:912*/ return il.X
+	}
+	/*line lower.goal:914*/ return x
+}
+
+//line lower.goal:918
 func fileEnums(files []*ast.File, info *sema.Info) []*sema.Enum {
-	/*line lower.goal:907*/ var out []*sema.Enum
-	/*line lower.goal:908*/ for _, f := range files {
-		/*line lower.goal:909*/ if f == nil {
-			/*line lower.goal:910*/ continue
+	/*line lower.goal:919*/ var out []*sema.Enum
+	/*line lower.goal:920*/ for _, f := range files {
+		/*line lower.goal:921*/ if f == nil {
+			/*line lower.goal:922*/ continue
 		}
-		/*line lower.goal:912*/ for _, d := range f.Decls {
-			/*line lower.goal:913*/ if ed, ok := d.(*ast.EnumDecl); ok && ed.Name != nil {
-				/*line lower.goal:914*/ if en := enumOf(info, ed.Name.Name); en != nil {
-					/*line lower.goal:915*/ out = append(out, en)
+		/*line lower.goal:924*/ for _, d := range f.Decls {
+			/*line lower.goal:925*/ if ed, ok := d.(*ast.EnumDecl); ok && ed.Name != nil {
+				/*line lower.goal:926*/ if en := enumOf(info, ed.Name.Name); en != nil {
+					/*line lower.goal:927*/ out = append(out, en)
 				}
 			}
 		}
 	}
-	/*line lower.goal:920*/ return out
+	/*line lower.goal:932*/ return out
 }
 
-//line lower.goal:926
+//line lower.goal:938
 func importName(f *ast.File, path string) (string, bool) {
-	/*line lower.goal:927*/ if f == nil {
-		/*line lower.goal:928*/ return "", false
+	/*line lower.goal:939*/ if f == nil {
+		/*line lower.goal:940*/ return "", false
 	}
-	/*line lower.goal:930*/ quoted := strconv.Quote(path)
-	/*line lower.goal:931*/ for _, d := range f.Decls {
-		/*line lower.goal:932*/ gd, ok := d.(*ast.GenDecl)
-		/*line lower.goal:933*/ if !ok || gd.Tok.String() != "import" {
-			/*line lower.goal:934*/ continue
+	/*line lower.goal:942*/ quoted := strconv.Quote(path)
+	/*line lower.goal:943*/ for _, d := range f.Decls {
+		/*line lower.goal:944*/ gd, ok := d.(*ast.GenDecl)
+		/*line lower.goal:945*/ if !ok || gd.Tok.String() != "import" {
+			/*line lower.goal:946*/ continue
 		}
-		/*line lower.goal:936*/ for _, sp := range gd.Specs {
-			/*line lower.goal:937*/ is, ok := sp.(*ast.ImportSpec)
-			/*line lower.goal:938*/ if !ok || is.Path == nil || is.Path.Value != quoted {
-				/*line lower.goal:939*/ continue
+		/*line lower.goal:948*/ for _, sp := range gd.Specs {
+			/*line lower.goal:949*/ is, ok := sp.(*ast.ImportSpec)
+			/*line lower.goal:950*/ if !ok || is.Path == nil || is.Path.Value != quoted {
+				/*line lower.goal:951*/ continue
 			}
-			/*line lower.goal:941*/ if is.Name == nil {
-				/*line lower.goal:942*/ return path[strings.LastIndex(path, "/")+1:], true
+			/*line lower.goal:953*/ if is.Name == nil {
+				/*line lower.goal:954*/ return path[strings.LastIndex(path, "/")+1:], true
 			}
-			/*line lower.goal:944*/ if is.Name.Name != "_" && is.Name.Name != "." {
-				/*line lower.goal:945*/ return is.Name.Name, true
+			/*line lower.goal:956*/ if is.Name.Name != "_" && is.Name.Name != "." {
+				/*line lower.goal:957*/ return is.Name.Name, true
 			}
 		}
 	}
-	/*line lower.goal:949*/ return "", false
+	/*line lower.goal:961*/ return "", false
 }
 
-//line lower.goal:955
+//line lower.goal:967
 func genPackageEnumCodecs(pkgName string, files []*ast.File, info *sema.Info) string {
-	/*line lower.goal:956*/ enums := fileEnums(files, info)
-	/*line lower.goal:957*/ if len(enums) == 0 {
-		/*line lower.goal:958*/ return ""
+	/*line lower.goal:968*/ enums := fileEnums(files, info)
+	/*line lower.goal:969*/ if len(enums) == 0 {
+		/*line lower.goal:970*/ return ""
 	}
-	/*line lower.goal:960*/ var body strings.Builder
-	/*line lower.goal:961*/ usesJSON := false
-	/*line lower.goal:962*/ for _, en := range enums {
-		/*line lower.goal:963*/ if enumHasPayload(en) {
-			/*line lower.goal:964*/ usesJSON = true
+	/*line lower.goal:972*/ var body strings.Builder
+	/*line lower.goal:973*/ usesJSON := false
+	/*line lower.goal:974*/ for _, en := range enums {
+		/*line lower.goal:975*/ if enumHasPayload(en) {
+			/*line lower.goal:976*/ usesJSON = true
 		}
-		/*line lower.goal:966*/ body.WriteString(genEnumCodecs(en, "fmt", "json"))
+		/*line lower.goal:978*/ body.WriteString(genEnumCodecs(en, "fmt", "json"))
 	}
-	/*line lower.goal:968*/ var b strings.Builder
-	/*line lower.goal:969*/ b.WriteString("package " + pkgName + "\n\n")
-	/*line lower.goal:970*/ if usesJSON {
-		/*line lower.goal:971*/ b.WriteString("import (\n\"encoding/json\"\n\"fmt\"\n)\n\n")
+	/*line lower.goal:980*/ var b strings.Builder
+	/*line lower.goal:981*/ b.WriteString("package " + pkgName + "\n\n")
+	/*line lower.goal:982*/ if usesJSON {
+		/*line lower.goal:983*/ b.WriteString("import (\n\"encoding/json\"\n\"fmt\"\n)\n\n")
 	} else {
-		/*line lower.goal:973*/ b.WriteString("import \"fmt\"\n\n")
+		/*line lower.goal:985*/ b.WriteString("import \"fmt\"\n\n")
 	}
-	/*line lower.goal:975*/ b.WriteString(body.String())
-	/*line lower.goal:976*/ return b.String()
+	/*line lower.goal:987*/ b.WriteString(body.String())
+	/*line lower.goal:988*/ return b.String()
 }

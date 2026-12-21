@@ -65,3 +65,99 @@ func TestParseGate(t *testing.T) {
 			len(failures), len(inputs), strings.Join(failures, "\n"))
 	}
 }
+
+// An unqualified labeled-argument call is not variant construction — the enum must be
+// named (docs/DECISIONS.md, "Construction syntax") — so it is a syntax error rather
+// than a construction the backend cannot lower.
+func TestParseRejectsUnqualifiedVariantConstruction(t *testing.T) {
+	_, err := parser.ParseFile("package p\n\nfunc f() {\n\t_ = Active(since: 1)\n}\n")
+	if err == nil || !strings.Contains(err.Error(), "must name its enum") {
+		t.Fatalf("err = %v, want the unqualified construction rejected", err)
+	}
+	if _, err := parser.ParseFile("package p\n\nfunc f() {\n\t_ = Status.Active(since: 1)\n}\n"); err != nil {
+		t.Fatalf("qualified construction rejected: %v", err)
+	}
+}
+
+// A type argument in type position must be a type, so `Result[0, 0]` is a syntax error
+// rather than goal that lowers to Go that does not parse.
+func TestParseRejectsNonTypeTypeArgument(t *testing.T) {
+	if _, err := parser.ParseFile("package p\n\nfunc f() Result[0, 0] {\n}\n"); err == nil {
+		t.Fatal("a non-type type argument parsed")
+	}
+	if _, err := parser.ParseFile("package p\n\nfunc f() Result[map[string][]byte, error] {\n}\n"); err != nil {
+		t.Fatalf("a composite type argument was rejected: %v", err)
+	}
+}
+
+// A parameter list names every parameter or none, as in Go, so a mixed list is a syntax
+// error rather than goal that lowers to Go that does not parse.
+func TestParseRejectsMixedParameterNaming(t *testing.T) {
+	for _, src := range []string{
+		"package p\n\nfunc f(a int, string) {}\n",
+		"package p\n\nfunc f() (n int, error) {}\n",
+	} {
+		if _, err := parser.ParseFile(src); err == nil || !strings.Contains(err.Error(), "mixed named and unnamed") {
+			t.Errorf("ParseFile(%q) err = %v, want mixed naming rejected", src, err)
+		}
+	}
+	for _, src := range []string{
+		"package p\n\nfunc f(a, b int, s string) (n int, err error) {}\n",
+		"package p\n\nfunc f(int, string) (int, error) {}\n",
+	} {
+		if _, err := parser.ParseFile(src); err != nil {
+			t.Errorf("ParseFile(%q) rejected a consistent list: %v", src, err)
+		}
+	}
+}
+
+// A composite-literal spread is `...defaults` or `...derive(src)`, so any other operand
+// is a syntax error rather than goal the backend cannot lower.
+func TestParseRejectsUnknownSpread(t *testing.T) {
+	if _, err := parser.ParseFile("package p\n\nvar x = T{...(0)}\n"); err == nil {
+		t.Fatal("a spread of neither defaults nor derive(…) parsed")
+	}
+	for _, src := range []string{
+		"package p\n\nvar x = T{A: 1, ...defaults}\n",
+		"package p\n\nfunc f(s S) T {\n\treturn T{...derive(s)}\n}\n",
+	} {
+		if _, err := parser.ParseFile(src); err != nil {
+			t.Errorf("ParseFile(%q) rejected a valid spread: %v", src, err)
+		}
+	}
+}
+
+// An embedded struct field is a type name or a pointer to one, as in Go, so embedding
+// any other type is a syntax error rather than goal that lowers to Go that does not parse.
+func TestParseRejectsNonNameEmbeddedField(t *testing.T) {
+	if _, err := parser.ParseFile("package p\n\ntype T struct {\n\t[0]int\n}\n"); err == nil {
+		t.Fatal("an embedded array type parsed")
+	}
+	if _, err := parser.ParseFile("package p\n\ntype T struct {\n\t*io.Reader\n\tsync.Mutex\n\tName\n}\n"); err != nil {
+		t.Fatalf("a valid embedded field was rejected: %v", err)
+	}
+}
+
+// A var spec has a type or a value, and a const spec a value unless it repeats the one
+// before it, as in Go — so `var A` is a syntax error rather than goal that lowers to Go
+// that does not parse.
+func TestParseRejectsValuelessDeclarations(t *testing.T) {
+	for _, src := range []string{
+		"package p\n\nvar A\n",
+		"package p\n\nconst A\n",
+		"package p\n\nconst (\n\tA = 1\n\tB int\n)\n",
+	} {
+		if _, err := parser.ParseFile(src); err == nil {
+			t.Errorf("ParseFile(%q) accepted a valueless declaration", src)
+		}
+	}
+	for _, src := range []string{
+		"package p\n\nvar A int\n",
+		"package p\n\nvar A = 1\n",
+		"package p\n\nconst (\n\tA = iota\n\tB\n)\n",
+	} {
+		if _, err := parser.ParseFile(src); err != nil {
+			t.Errorf("ParseFile(%q) rejected a valid declaration: %v", src, err)
+		}
+	}
+}

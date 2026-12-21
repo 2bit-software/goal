@@ -19,29 +19,46 @@ func (p *parser) parseCallArg() ast.Expr {
 	/*line goal_construct.goal:31*/ return p.parseExpr()
 }
 
-//line goal_construct.goal:38
+//line goal_construct.goal:40
 func (p *parser) makeVariantLit(fun ast.Expr, lparen token.Pos, args []ast.Expr, rparen token.Pos) *ast.VariantLit {
-	/*line goal_construct.goal:39*/ vl := &ast.VariantLit{Enum: nil, Variant: nil, Lparen: lparen, Args: args, Rparen: rparen}
-	/*line goal_construct.goal:40*/ switch v := fun.(type) {
+	/*line goal_construct.goal:41*/ vl := &ast.VariantLit{Enum: nil, Variant: nil, Lparen: lparen, Args: args, Rparen: rparen}
+	/*line goal_construct.goal:42*/ switch v := fun.(type) {
 	case *ast.SelectorExpr:
 		{
-			/*line goal_construct.goal:42*/ vl.Enum = v.X
-			/*line goal_construct.goal:43*/ vl.Variant = v.Sel
+			/*line goal_construct.goal:44*/ vl.Enum = v.X
+			/*line goal_construct.goal:45*/ vl.Variant = v.Sel
 		}
 	case *ast.Ident:
 		{
-			/*line goal_construct.goal:46*/ vl.Variant = v
+			/*line goal_construct.goal:48*/ p.errorf(v.Pos(), "variant construction must name its enum: write `Enum.%s(…)`", v.Name)
 		}
 	default:
 		{
-			/*line goal_construct.goal:49*/ p.errorf(fun.Pos(), "invalid variant construction target %T", fun)
+			/*line goal_construct.goal:51*/ p.errorf(fun.Pos(), "invalid variant construction target %T", fun)
 		}
 	}
-	/*line goal_construct.goal:52*/ return vl
+	/*line goal_construct.goal:54*/ return vl
 }
 
-//line goal_construct.goal:58
+//line goal_construct.goal:61
 func (p *parser) parseSpreadElement() ast.Expr {
-	/*line goal_construct.goal:59*/ e := p.expect(token.ELLIPSIS)
-	/*line goal_construct.goal:60*/ return &ast.SpreadElement{Ellipsis: e.Pos, X: p.parseExpr()}
+	/*line goal_construct.goal:62*/ e := p.expect(token.ELLIPSIS)
+	/*line goal_construct.goal:63*/ x := p.parseExpr()
+	/*line goal_construct.goal:64*/ if !isSpreadOperand(x) {
+		/*line goal_construct.goal:65*/ p.errorf(x.Pos(), "a composite-literal spread is `...defaults` or `...derive(src)`")
+	}
+	/*line goal_construct.goal:67*/ return &ast.SpreadElement{Ellipsis: e.Pos, X: x}
+}
+
+//line goal_construct.goal:72
+func isSpreadOperand(x ast.Expr) bool {
+	/*line goal_construct.goal:73*/ if id, ok := x.(*ast.Ident); ok {
+		/*line goal_construct.goal:74*/ return id.Name == "defaults"
+	}
+	/*line goal_construct.goal:76*/ call, ok := x.(*ast.CallExpr)
+	/*line goal_construct.goal:77*/ if !ok {
+		/*line goal_construct.goal:78*/ return false
+	}
+	/*line goal_construct.goal:80*/ fn, ok := call.Fun.(*ast.Ident)
+	/*line goal_construct.goal:81*/ return ok && fn.Name == "derive"
 }

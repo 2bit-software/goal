@@ -1,0 +1,40 @@
+package generic
+
+// A generic struct's `implements` clause must name the type instantiated: a
+// package-level `var _ Closer = Box{}` is not valid Go. The assertion moves into a
+// blank generic function over the struct's own type parameters, and a sealed
+// marker method takes the instantiated receiver.
+
+type Closer interface {
+	Close() error
+}
+
+type Namer interface {
+	Name() string
+}
+
+sealed interface Token {}
+
+// Box's method has a pointer receiver, so its assertion takes a pointer.
+type Box[T any] struct implements Closer {
+	item T
+}
+
+func (b *Box[T]) Close() error {
+	return nil
+}
+
+// Pair has two constrained type parameters and a value-receiver method.
+type Pair[K comparable, V any] struct implements Namer {
+	key K
+	val V
+}
+
+func (p Pair[K, V]) Name() string {
+	return "pair"
+}
+
+// Word is a generic implementor of a sealed interface.
+type Word[T any] struct implements Token {
+	text T
+}

@@ -1,0 +1,326 @@
+package typecheck
+
+import (
+	"fmt"
+	"go/ast"
+	"go/token"
+	"go/types"
+	"strings"
+
+	goalast "goal/internal/ast"
+	"goal/internal/lexer"
+	goaltoken "goal/internal/token"
+	"goal/internal/sema"
+)
+
+// loweringDiag turns the go/types errors located outside every .goal file into one
+// [internal-lowering] diagnostic: lowered Go the author never wrote failed to type-check,
+// so the compiler is at fault (translation validation) — its lowering is wrong, or its
+// checker missed an error in the source it should have reported. It yields None
+// when none of them is a lowering fault. Only the first fault is reported, since the rest
+// are usually its cascade; the count of the others rides in the message.
+//
+// The caller must only call it when no go/types error sits at a .goal position: an
+// author's error there routinely cascades into code generated from the same declaration.
+func loweringDiag(p *Package, generated []types.Error) Option[Diagnostic] {
+	var faults []types.Error
+	names := authoredNames(p)
+	impls := implementsTypes(p)
+	for _, te := range generated {
+		if strings.HasPrefix(te.Msg, "\t") {
+			continue // a continuation line ("\tother declaration of x") of an error already seen
+		}
+		if loweringFault(p, te, names, impls) {
+			faults = append(faults, te)
+		}
+	}
+	if len(faults) == 0 {
+		return Option.None
+	}
+	first := faults[0]
+	gen := first.Fset.Position(first.Pos)
+	msg := fmt.Sprintf("internal compiler error: Go that goal generated from this code does not type-check at %s:%d: %s; goal should have rejected the construct behind it or lowered it correctly, so this is a goal compiler bug", gen.Filename, gen.Line, first.Msg)
+	if len(faults) > 1 {
+		msg += fmt.Sprintf(" (%d more lowering error(s) follow from it or beside it)", len(faults)-1)
+	}
+	return Option.Some(Diagnostic{
+		Pos:      goalAnchor(p, first.Pos),
+		Severity: sema.Severity.Error,
+		Feature:  "go-types",
+		Code:     "internal-lowering",
+		Message:  msg,
+	})
+}
+
+// loweringFault reports whether te, a go/types error located in generated code, is the
+// lowering's fault. Three kinds of generated-position error are the author's instead,
+// because the source map cannot anchor what they wrote there to a .goal line:
+//   - an error inside an `import` declaration: the author's imports are emitted verbatim,
+//     so a duplicate or conflicting import is theirs;
+//   - an error on an identifier the author spelled that is undefined there, or that a
+//     generated declaration also declares: the lowering carried their name faithfully
+//     (`implements Handler` with no Handler in view, or a method named after a codec goal
+//     generates), and the checker reports or defers it;
+//   - an error in a blank declaration (`var _ = …`) the author wrote, or in the
+//     `var _ I = T{}` assertion an `implements I` clause lowers to when T itself lowered
+//     to a valid value: the claim is false, which the implements check reports.
+//
+// Why not trust the position alone: //line anchors declarations by name, so imports and
+// blank declarations keep the generated file's name although the author wrote them.
+// Why not exempt every implements assertion: a T the lowering spells wrongly (a generic
+// type left uninstantiated) is exactly the fault this check exists to catch.
+func loweringFault(p *Package, te types.Error, names, impls map[string]bool) bool {
+	f := fileAt(p, te.Pos)
+	if f == nil {
+		return true
+	}
+	decl := declAt(f, te.Pos)
+	if isImportDecl(decl) {
+		return false
+	}
+	if id := identAt(f, te.Pos); id != nil && names[id.Name] && (undefinedIdent(p, id) || declaresName(decl, id)) {
+		return false
+	}
+	match blankAssertion(decl, impls) {
+		Option.Some(spec) => {
+			return invalidType(p.Info.Types[spec.Values[0]].Type)
+		}
+		Option.None => {}
+	}
+	return !isBlankDecl(decl)
+}
+
+// authoredNames is the set of identifier spellings in the package's goal source.
+func authoredNames(p *Package) map[string]bool {
+	out := map[string]bool{}
+	if p.Src == nil {
+		return out
+	}
+	for _, f := range p.Src.Files {
+		for _, t := range lexer.Tokens(f.Src) {
+			if t.Kind == goaltoken.IDENT {
+				out[t.Lit] = true
+			}
+		}
+	}
+	return out
+}
+
+// implementsTypes is the set of struct names whose goal declaration carries an
+// `implements` clause, the types the lowering emits a `var _ I = T{}` assertion for.
+func implementsTypes(p *Package) map[string]bool {
+	out := map[string]bool{}
+	for _, gf := range p.goalFiles {
+		if gf == nil {
+			continue
+		}
+		for _, d := range gf.Decls {
+			gd, ok := d.(*goalast.GenDecl)
+			if !ok {
+				continue
+			}
+			for _, s := range gd.Specs {
+				ts, ok := s.(*goalast.TypeSpec)
+				if !ok || ts.Name == nil {
+					continue
+				}
+				if st, ok := ts.Type.(*goalast.StructType); ok && st.Implements != nil {
+					out[ts.Name.Name] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+// fileAt returns the parsed generated file holding pos, or nil.
+func fileAt(p *Package, pos token.Pos) *ast.File {
+	for _, f := range p.Files {
+		if f.FileStart <= pos && pos <= f.FileEnd {
+			return f
+		}
+	}
+	return nil
+}
+
+// declAt returns f's top-level declaration enclosing pos, or nil (the package clause).
+func declAt(f *ast.File, pos token.Pos) ast.Decl {
+	for _, d := range f.Decls {
+		if d.Pos() <= pos && pos < d.End() {
+			return d
+		}
+	}
+	return nil
+}
+
+// identAt returns the identifier starting exactly at pos, or nil.
+func identAt(f *ast.File, pos token.Pos) *ast.Ident {
+	var found *ast.Ident
+	ast.Inspect(f, func(n ast.Node) bool {
+		if found != nil || n == nil || pos < n.Pos() || pos >= n.End() {
+			return false
+		}
+		if id, ok := n.(*ast.Ident); ok && id.Pos() == pos {
+			found = id
+		}
+		return true
+	})
+	return found
+}
+
+// undefinedIdent reports whether go/types resolved id to nothing: neither a use nor a
+// definition was recorded for it.
+func undefinedIdent(p *Package, id *ast.Ident) bool {
+	_, used := p.Info.Uses[id]
+	_, defined := p.Info.Defs[id]
+	return !used && !defined
+}
+
+// declaresName reports whether id is a name decl declares: a function's or method's name,
+// or a type, const or var spec's.
+func declaresName(decl ast.Decl, id *ast.Ident) bool {
+	switch d := decl.(type) {
+	case *ast.FuncDecl:
+		return d.Name == id
+	case *ast.GenDecl:
+		for _, s := range d.Specs {
+			if specDeclares(s, id) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// specDeclares reports whether id is one of the names spec s declares.
+func specDeclares(s ast.Spec, id *ast.Ident) bool {
+	if ts, ok := s.(*ast.TypeSpec); ok {
+		return ts.Name == id
+	}
+	if vs, ok := s.(*ast.ValueSpec); ok {
+		for _, n := range vs.Names {
+			if n == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isImportDecl reports whether decl is an `import` declaration.
+func isImportDecl(decl ast.Decl) bool {
+	gd, ok := decl.(*ast.GenDecl)
+	return ok && gd.Tok == token.IMPORT
+}
+
+// isBlankDecl reports whether decl declares only the blank identifier: `var _ = …`,
+// `const _ = …`, `type _ …` or `func _() …`.
+func isBlankDecl(decl ast.Decl) bool {
+	switch d := decl.(type) {
+	case *ast.FuncDecl:
+		return d.Recv == nil && d.Name.Name == "_"
+	case *ast.GenDecl:
+		for _, s := range d.Specs {
+			if !blankSpec(s) {
+				return false
+			}
+		}
+		return len(d.Specs) > 0
+	}
+	return false
+}
+
+// blankSpec reports whether spec s declares only the blank identifier.
+func blankSpec(s ast.Spec) bool {
+	if ts, ok := s.(*ast.TypeSpec); ok {
+		return ts.Name.Name == "_"
+	}
+	vs, ok := s.(*ast.ValueSpec)
+	if !ok {
+		return false
+	}
+	for _, n := range vs.Names {
+		if n.Name != "_" {
+			return false
+		}
+	}
+	return true
+}
+
+// blankAssertion returns the `var _ I = V` spec decl holds when it is the assertion the
+// lowering emits for a struct with an `implements` clause: V's base type is one of impls.
+// The assertion stands at the top level, or — for a generic struct, which an assertion
+// must instantiate — alone in the body of a blank generic function.
+func blankAssertion(decl ast.Decl, impls map[string]bool) Option[*ast.ValueSpec] {
+	gd, ok := decl.(*ast.GenDecl)
+	if fd, isFunc := decl.(*ast.FuncDecl); isFunc && isBlankDecl(fd) && fd.Body != nil && len(fd.Body.List) == 1 {
+		if ds, isDecl := fd.Body.List[0].(*ast.DeclStmt); isDecl {
+			gd, ok = ds.Decl.(*ast.GenDecl)
+		}
+	}
+	if !ok || gd.Tok != token.VAR || len(gd.Specs) != 1 {
+		return Option.None
+	}
+	vs, ok := gd.Specs[0].(*ast.ValueSpec)
+	if !ok || vs.Type == nil || len(vs.Names) != 1 || vs.Names[0].Name != "_" || len(vs.Values) != 1 {
+		return Option.None
+	}
+	if !impls[assertedTypeName(vs.Values[0])] {
+		return Option.None
+	}
+	return Option.Some(vs)
+}
+
+// assertedTypeName is the base type name of an implements assertion's value: `T` for
+// `T{}`, `(*T)(nil)`, `T[A]{}` or `(*T[A, B])(nil)`; "" for any other expression.
+func assertedTypeName(v ast.Expr) string {
+	switch x := v.(type) {
+	case *ast.CompositeLit:
+		return assertedTypeName(x.Type)
+	case *ast.CallExpr:
+		return assertedTypeName(x.Fun)
+	case *ast.ParenExpr:
+		return assertedTypeName(x.X)
+	case *ast.StarExpr:
+		return assertedTypeName(x.X)
+	case *ast.IndexExpr:
+		return assertedTypeName(x.X)
+	case *ast.IndexListExpr:
+		return assertedTypeName(x.X)
+	case *ast.Ident:
+		return x.Name
+	}
+	return ""
+}
+
+// goalAnchor locates a lowering fault at pos in the author's source: the .goal line of
+// the nearest declaration before it in the same generated file (the declaration whose
+// lowering most likely produced it), else line 1 of the goal file that generated file
+// came from, else of the package's first file.
+func goalAnchor(p *Package, pos token.Pos) token.Position {
+	anchor := token.Position{Filename: "", Line: 1, Column: 1}
+	if p.Src != nil && len(p.Src.Files) > 0 {
+		anchor.Filename = p.Src.Files[0].Name
+	}
+	f := fileAt(p, pos)
+	if f == nil {
+		return anchor
+	}
+	phys := p.Fset.File(pos).Name()
+	if p.Src != nil {
+		for _, sf := range p.Src.Files {
+			if strings.TrimSuffix(sf.Name, ".goal")+".go" == phys {
+				anchor.Filename = sf.Name
+			}
+		}
+	}
+	for _, d := range f.Decls {
+		if d.Pos() > pos {
+			break
+		}
+		if dp := p.Fset.Position(d.Pos()); strings.HasSuffix(dp.Filename, ".goal") {
+			anchor = token.Position{Filename: dp.Filename, Line: dp.Line, Column: 1}
+		}
+	}
+	return anchor
+}

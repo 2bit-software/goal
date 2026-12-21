@@ -21,7 +21,10 @@ var diagnosticCatalog = []diagDoc{
 	// 00-lex
 	{"unterminated-string", "00-lex", "error", "an interpreted `\"...\"` string literal reaches end-of-line or end-of-input without a closing quote."},
 	{"unterminated-raw-string", "00-lex", "error", "a raw `` `...` `` string literal reaches end-of-input without a closing backtick."},
+	{"unterminated-comment", "00-lex", "error", "a `/* ...` block comment reaches end-of-input without a closing `*/`, so it would silently swallow the rest of the file."},
 	{"unterminated-rune", "00-lex", "error", "a `'...'` rune literal reaches end-of-line or end-of-input without a closing quote."},
+	{"invalid-literal", "00-lex", "error", "a rune or interpreted string literal Go rejects: an empty or multi-character rune literal (`''`, `'ab'`), or an unknown or out-of-range escape sequence (`\"\\q\"`, `'\\400'`)."},
+	{"illegal-character", "00-lex", "error", "the source holds a byte Go source may not, anywhere (string literals and comments included): one that is not valid UTF-8, a NUL, or a byte order mark after the start of the file."},
 	{"invalid-number-literal", "00-lex", "error", "a numeric literal has a digit outside its radix (e.g. `0o889`, `0b77`) or no digits after its `0x`/`0o`/`0b` prefix."},
 	// 01-enums
 	{"unknown-variant", "01-enums", "error", "constructing an enum variant the enum doesn't declare (its closed set is enforced at construction, not only at `match`)."},
@@ -58,6 +61,7 @@ var diagnosticCatalog = []diagDoc{
 	// go-types (typed depth stage — go/types over the lowered Go)
 	{"go-type-error", "go-types", "error", "the lowered Go fails go/types type-checking (e.g. a type mismatch like `int + string`, or a call to an undefined function); the typed depth stage surfaces the go/types error at its `.goal` position so `ok` means the package actually compiles."},
 	{"depth-import", "go-types", "warning", "the typed depth stage could not load an imported goal package of the same module (it does not transpile, say), so every use of it in this package goes unchecked by the typed stage."},
+	{"internal-lowering", "go-types", "error", "an internal compiler error: the lowered Go fails go/types type-checking in code the author never wrote (the injected prelude, the enum codecs, or a declaration the lowering synthesized) while the author's own code type-checks. The lowering is wrong, or the checker missed an error it should have reported; either way it is a goal compiler bug, so `goal check` exits 3. Report it with the source that triggered it."},
 	// 07-implements
 	{"unimplemented-method", "07-implements", "error", "a `struct implements I` is missing a method required by interface `I`."},
 	{"method-signature-mismatch", "07-implements", "error", "a method exists but its signature doesn't satisfy the declared interface."},

@@ -27,6 +27,7 @@ import (
 	goalast "goal/internal/ast"
 	"goal/internal/backend"
 	goalparser "goal/internal/parser"
+	"goal/internal/pipeline"
 	"goal/internal/project"
 	"goal/internal/sema"
 )
@@ -251,7 +252,12 @@ func Load(pkg *project.Package, shared *Importers) Result[*Package, error] {
 	if err != nil {
 		return Result.Err(fmt.Errorf("transpile: %w", err))
 	}
+	return loadLowered(pkg, out, shared)
+}
 
+// loadLowered type-checks out, the lowered Go of pkg, as Load does after transpiling. It
+// is separate so a test can hand it lowered Go with a defect planted in it.
+func loadLowered(pkg *project.Package, out pipeline.PackageOutput, shared *Importers) Result[*Package, error] {
 	// Parse each file's goal AST and resolve the package's name-keyed facts. This is
 	// the same parse backend.TranspilePackage just performed, so it cannot fail here
 	// where transpile succeeded. The merged Info replaces analyze.BuildPackage's

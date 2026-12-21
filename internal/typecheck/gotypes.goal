@@ -28,25 +28,31 @@ import (
 //   - "missing type in composite literal" inside a literal whose own type did not
 //     resolve: an elided element has no type to infer then, so the error is always a
 //     cascade of the unresolved type, not a fault of the element.
-//   - a position outside a .goal file: an error whose //line-resolved filename is
-//     not user-authored goal source (the injected prelude goal_prelude.go, or
-//     lowered-only code) maps to no source the author can fix, so it is dropped.
-//     This mirrors isGoalDeclared's .goal-suffix discriminator (nozero.go).
 //
 // A surviving error becomes a [go-type-error] diagnostic located at its .goal
 // position (line-accurate via //line; column is generated-file best-effort).
+//
+// An error whose //line-resolved filename is not a .goal file sits in code the author
+// never wrote — the injected prelude (goal_prelude.go), the enum codecs, or a
+// declaration the lowering synthesized — and is a lowering bug: that is translation
+// validation. When the package has no .goal-located error and no failed import (either
+// can cascade into generated code), such errors become one [internal-lowering]
+// diagnostic (see loweringDiag), an internal compiler error. A lowering bug inside a
+// function body still lands on the statement's .goal line and reads as [go-type-error].
 func goTypeDiags(p *Package) []Diagnostic {
 	var diags []Diagnostic
+	var generated []types.Error
+	// clean stays true while nothing the author can fix (or a missing import) could
+	// explain an error in generated code.
+	clean := true
 	cascades := cascadeLitPositions(p)
 	for _, e := range p.Errors {
 		te, ok := e.(types.Error)
 		if !ok {
 			continue
 		}
-		if te.Soft {
-			continue
-		}
 		if strings.HasPrefix(te.Msg, "could not import") {
+			clean = false
 			match depthImportDiag(p, te) {
 				Option.Some(d) => {
 					diags = append(diags, d)
@@ -55,13 +61,18 @@ func goTypeDiags(p *Package) []Diagnostic {
 			}
 			continue
 		}
+		pos := te.Fset.Position(te.Pos)
+		if !strings.HasSuffix(pos.Filename, ".goal") {
+			generated = append(generated, te)
+			continue
+		}
+		if te.Soft {
+			continue
+		}
 		if te.Msg == "missing type in composite literal" && cascades[te.Pos] {
 			continue
 		}
-		pos := te.Fset.Position(te.Pos)
-		if !strings.HasSuffix(pos.Filename, ".goal") {
-			continue
-		}
+		clean = false
 		diags = append(diags, Diagnostic{
 			Pos:      pos,
 			Severity: sema.Severity.Error,
@@ -69,6 +80,15 @@ func goTypeDiags(p *Package) []Diagnostic {
 			Code:     "go-type-error",
 			Message:  te.Msg,
 		})
+	}
+	if !clean || len(generated) == 0 {
+		return diags
+	}
+	match loweringDiag(p, generated) {
+		Option.Some(d) => {
+			diags = append(diags, d)
+		}
+		Option.None => {}
 	}
 	return diags
 }

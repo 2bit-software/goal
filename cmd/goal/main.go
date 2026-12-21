@@ -1253,7 +1253,7 @@ func cmdCheck(root string, jsonMode, strict bool, out, errOut io.Writer) error {
 			warns++
 		}
 	}
-	failure := checkFailure(errs, warns, strict)
+	failure := internalIfLowering(all, checkFailure(errs, warns, strict))
 
 	if jsonMode {
 		// Machine-readable diagnostics go to stdout as one JSON array (empty ->
@@ -1279,6 +1279,18 @@ func cmdCheck(root string, jsonMode, strict bool, out, errOut io.Writer) error {
 	}
 	fmt.Fprintln(out, "ok")
 	return nil
+}
+
+// internalIfLowering classifies a failed check as goal-internal (exit 3) when any finding
+// is an [internal-lowering] compiler bug, so automation can tell a goal defect from a
+// fault in the checked code.
+func internalIfLowering(all []checkDiag, failure error) error {
+	for _, d := range all {
+		if d.code == "internal-lowering" {
+			return internalErr(failure)
+		}
+	}
+	return failure
 }
 
 // checkFailure is the error `goal check` exits with, or nil when the run passes: any

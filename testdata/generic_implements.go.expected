@@ -1,0 +1,42 @@
+package generic
+
+type Closer interface {
+	Close() error
+}
+
+type Namer interface {
+	Name() string
+}
+
+type Token interface{ isToken() }
+
+type Box[T any] struct {
+	item T
+}
+
+func _[T any]() {
+	var _ Closer = (*Box[T])(nil)
+}
+
+func (b *Box[T]) Close() error {
+	return nil
+}
+
+type Pair[K comparable, V any] struct {
+	key K
+	val V
+}
+
+func _[K comparable, V any]() {
+	var _ Namer = Pair[K, V]{}
+}
+
+func (p Pair[K, V]) Name() string {
+	return "pair"
+}
+
+type Word[T any] struct {
+	text T
+}
+
+func (Word[T]) isToken() {}

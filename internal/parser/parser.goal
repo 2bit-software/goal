@@ -299,7 +299,26 @@ func (p *parser) parseGenDecl(tok token.Kind) *ast.GenDecl {
 	} else {
 		d.Specs = append(d.Specs, p.parseSpec(tok))
 	}
+	if tok == token.CONST {
+		p.checkConstSpecs(d.Specs)
+	}
 	return d
+}
+
+// checkConstSpecs enforces Go's const rules on a declaration's specs: the first needs a
+// value (a later bare spec repeats the one before it), and a typed spec needs its own.
+func (p *parser) checkConstSpecs(specs []ast.Spec) {
+	for i, s := range specs {
+		vs, ok := s.(*ast.ValueSpec)
+		if !ok || len(vs.Values) > 0 {
+			continue
+		}
+		if i == 0 {
+			p.errorf(vs.Pos(), "a const declaration needs an initial value")
+		} else if vs.Type != nil {
+			p.errorf(vs.Pos(), "a typed const needs an initial value")
+		}
+	}
 }
 
 // parseSpec parses a single spec within a GenDecl, chosen by the declaration's
@@ -310,7 +329,13 @@ func (p *parser) parseSpec(tok token.Kind) ast.Spec {
 		return p.parseImportSpec()
 	case token.TYPE:
 		return p.parseTypeSpec()
-	default: // CONST, VAR
+	case token.VAR:
+		spec := p.parseValueSpec()
+		if spec.Type == nil && len(spec.Values) == 0 {
+			p.errorf(spec.Pos(), "a var declaration needs a type or an initial value")
+		}
+		return spec
+	default: // CONST
 		return p.parseValueSpec()
 	}
 }
@@ -532,9 +557,30 @@ func (p *parser) typeNameFrom(id *ast.Ident) ast.Expr {
 		x = &ast.SelectorExpr{X: id, Sel: p.ident()}
 	}
 	if p.at(token.LBRACK) {
-		x = p.parseIndexSuffix(x)
+		x = p.parseTypeArgs(x)
 	}
 	return x
+}
+
+// parseTypeArgs parses the "[...]" type-argument list instantiating the generic type x
+// in type position, into an *ast.IndexExpr (one argument) or *ast.IndexListExpr. Each
+// argument is a type, unlike an index in expression position, so `Result[0, 0]` is a
+// syntax error here rather than goal that lowers to Go that does not parse.
+func (p *parser) parseTypeArgs(x ast.Expr) ast.Expr {
+	lb := p.expect(token.LBRACK)
+	args := []ast.Expr{p.parseType()}
+	for p.at(token.COMMA) {
+		p.advance()
+		if p.at(token.RBRACK) { // tolerate a trailing comma
+			break
+		}
+		args = append(args, p.parseType())
+	}
+	rb := p.expect(token.RBRACK)
+	if len(args) == 1 {
+		return &ast.IndexExpr{X: x, Lbrack: lb.Pos, Index: args[0], Rbrack: rb.Pos}
+	}
+	return &ast.IndexListExpr{X: x, Lbrack: lb.Pos, Indices: args, Rbrack: rb.Pos}
 }
 
 // parseArrayOrSliceType parses [N]T, []T, or [...]T.
@@ -620,12 +666,33 @@ func (p *parser) parseField() *ast.Field {
 		}
 	} else {
 		f.Type = p.parseType()
+		if !embeddable(f.Type) {
+			p.errorf(f.Type.Pos(), "an embedded field must be a type name or a pointer to one")
+		}
 	}
 	if p.at(token.STRING) {
 		t := p.advance()
 		f.Tag = &ast.BasicLit{ValuePos: t.Pos, Kind: token.STRING, Value: t.Lit}
 	}
 	return f
+}
+
+// embeddable reports whether t can be an embedded field's type, as Go requires: a
+// possibly qualified or instantiated type name, or a pointer to one.
+func embeddable(t ast.Expr) bool {
+	if star, ok := t.(*ast.StarExpr); ok {
+		t = star.X
+	}
+	if ix, ok := t.(*ast.IndexExpr); ok {
+		t = ix.X
+	} else if il, ok := t.(*ast.IndexListExpr); ok {
+		t = il.X
+	}
+	if _, ok := t.(*ast.Ident); ok {
+		return true
+	}
+	_, ok := t.(*ast.SelectorExpr)
+	return ok
 }
 
 // parseInterfaceType parses interface{ ... } with its method/embedding list.
@@ -688,7 +755,26 @@ func (p *parser) parseParamList() *ast.FieldList {
 	}
 	rp := p.expect(token.RPAREN)
 	fl.Closing = rp.Pos
+	p.checkParamNaming(fl)
 	return fl
+}
+
+// checkParamNaming rejects a parameter list that names some parameters but not others
+// (`func f(a int, string)`), as Go does: either every parameter has a name or none does.
+func (p *parser) checkParamNaming(fl *ast.FieldList) {
+	named := false
+	for _, f := range fl.List {
+		named = named || len(f.Names) > 0
+	}
+	if !named {
+		return
+	}
+	for _, f := range fl.List {
+		if len(f.Names) == 0 {
+			p.errorf(f.Type.Pos(), "mixed named and unnamed parameters")
+			return
+		}
+	}
 }
 
 // parseParam parses one parameter: "name type", a bare type, or a variadic
@@ -1434,10 +1520,10 @@ func (p *parser) parseCallSuffix(fun ast.Expr) ast.Expr {
 // expression x[low?:high?] or x[low?:high:max] (any bound omittable), yielding an
 // *ast.SliceExpr; otherwise a single index yields an *ast.IndexExpr and a
 // comma-separated list (a multi-element generic type-argument list such as
-// Result[int, error]) yields an *ast.IndexListExpr. This single entry point
-// serves both type position (typeNameFrom) and expression position
-// (parsePostfix). Elements parse via parseExpr, which — because parseOperand
-// accepts type-literal starts — also covers type arguments like []byte.
+// Result[int, error]) yields an *ast.IndexListExpr. It serves expression position
+// (parsePostfix), where an index may also be a type argument: elements parse via
+// parseExpr, which — because parseOperand accepts type-literal starts — also covers
+// type arguments like []byte. Type position uses parseTypeArgs.
 func (p *parser) parseIndexSuffix(x ast.Expr) ast.Expr {
 	lb := p.expect(token.LBRACK)
 	prev := p.exprLev

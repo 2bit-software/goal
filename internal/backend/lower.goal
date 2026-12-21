@@ -894,12 +894,24 @@ func pointerReceiverSet(f *ast.File) map[string]bool {
 			continue
 		}
 		if star, ok := fd.Recv.List[0].Type.(*ast.StarExpr); ok {
-			if id, ok := star.X.(*ast.Ident); ok {
+			if id, ok := genericBase(star.X).(*ast.Ident); ok {
 				set[id.Name] = true
 			}
 		}
 	}
 	return set
+}
+
+// genericBase strips a receiver's type-parameter list, `Box[T]` or `Pair[K, V]`, to
+// the generic type it names; any other expression is returned as is.
+func genericBase(x ast.Expr) ast.Expr {
+	if ix, ok := x.(*ast.IndexExpr); ok {
+		return ix.X
+	}
+	if il, ok := x.(*ast.IndexListExpr); ok {
+		return il.X
+	}
+	return x
 }
 
 // fileEnums returns the enums declared in files, in source order.

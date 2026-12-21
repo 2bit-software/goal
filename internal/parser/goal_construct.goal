@@ -33,8 +33,10 @@ func (p *parser) parseCallArg() ast.Expr {
 
 // makeVariantLit converts an already-parsed call (a fun applied to a labeled
 // argument list) into an *ast.VariantLit. The construction target's final dotted
-// segment is the variant tag; the prefix (if any) is the enum reference (an
-// *ast.Ident or, when further qualified, an *ast.SelectorExpr).
+// segment is the variant tag; the prefix is the enum reference (an *ast.Ident or,
+// when further qualified, an *ast.SelectorExpr). An unqualified target
+// (`Active(since: now())`) is a syntax error: construction always names its enum
+// (docs/DECISIONS.md, "Construction syntax").
 func (p *parser) makeVariantLit(fun ast.Expr, lparen token.Pos, args []ast.Expr, rparen token.Pos) *ast.VariantLit {
 	vl := &ast.VariantLit{Enum: nil, Variant: nil, Lparen: lparen, Args: args, Rparen: rparen}
 	match fun {
@@ -43,7 +45,7 @@ func (p *parser) makeVariantLit(fun ast.Expr, lparen token.Pos, args []ast.Expr,
 			vl.Variant = f.Sel
 		}
 		*ast.Ident(f) => {
-			vl.Variant = f
+			p.errorf(f.Pos(), "variant construction must name its enum: write `Enum.%s(…)`", f.Name)
 		}
 		_ => {
 			p.errorf(fun.Pos(), "invalid variant construction target %T", fun)
@@ -54,8 +56,27 @@ func (p *parser) makeVariantLit(fun ast.Expr, lparen token.Pos, args []ast.Expr,
 
 // parseSpreadElement parses a `...X` composite-literal element into an
 // *ast.SpreadElement: `...defaults` (X is the `defaults` ident) or `...derive(e)`
-// (X is the `derive(e)` call).
+// (X is the `derive(e)` call). Those are the only spreads, so any other X is a syntax
+// error.
 func (p *parser) parseSpreadElement() ast.Expr {
 	e := p.expect(token.ELLIPSIS)
-	return &ast.SpreadElement{Ellipsis: e.Pos, X: p.parseExpr()}
+	x := p.parseExpr()
+	if !isSpreadOperand(x) {
+		p.errorf(x.Pos(), "a composite-literal spread is `...defaults` or `...derive(src)`")
+	}
+	return &ast.SpreadElement{Ellipsis: e.Pos, X: x}
+}
+
+// isSpreadOperand reports whether x can follow a composite literal's `...`: the
+// `defaults` identifier or a `derive(…)` call.
+func isSpreadOperand(x ast.Expr) bool {
+	if id, ok := x.(*ast.Ident); ok {
+		return id.Name == "defaults"
+	}
+	call, ok := x.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	fn, ok := call.Fun.(*ast.Ident)
+	return ok && fn.Name == "derive"
 }

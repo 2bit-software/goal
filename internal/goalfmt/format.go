@@ -5,6 +5,7 @@ package goalfmt
 
 //line format.go:4
 import (
+	"fmt"
 	"goal/internal/ast"
 	"goal/internal/lexer"
 	"goal/internal/parser"
@@ -12,156 +13,160 @@ import (
 	"strings"
 )
 
-//line format.goal:38
+//line format.goal:41
 func Source(src string) (string, error) {
-	/*line format.goal:39*/ file, err := parser.ParseFile(src)
-	/*line format.goal:40*/ if err != nil {
-		/*line format.goal:41*/ return "", err
+	/*line format.goal:42*/ file, err := parser.ParseFile(src)
+	/*line format.goal:43*/ if err != nil {
+		/*line format.goal:44*/ return "", err
 	}
-	/*line format.goal:43*/ return reindent(expandMatchArms(src, file)), nil
+	/*line format.goal:46*/ if _, errs := lexer.Scan(src); len(errs) > 0 {
+		/*line format.goal:47*/ e := errs[0]
+		/*line format.goal:48*/ return "", fmt.Errorf("%d:%d: %s", e.Pos.Line, e.Pos.Col, e.Msg)
+	}
+	/*line format.goal:50*/ return reindent(expandMatchArms(src, file)), nil
 }
 
-//line format.goal:54
+//line format.goal:61
 func expandMatchArms(src string, file *ast.File) string {
-	/*line format.goal:55*/ inserts := map[int]bool{}
-	/*line format.goal:56*/ for _, m := range collectMatches(file) {
-		/*line format.goal:57*/ for _, arm := range m.Arms {
-			/*line format.goal:58*/ markNewline(src, arm.Pos().Offset, inserts)
+	/*line format.goal:62*/ inserts := map[int]bool{}
+	/*line format.goal:63*/ for _, m := range collectMatches(file) {
+		/*line format.goal:64*/ for _, arm := range m.Arms {
+			/*line format.goal:65*/ markNewline(src, arm.Pos().Offset, inserts)
 		}
-		/*line format.goal:60*/ markNewline(src, m.Rbrace.Offset, inserts)
+		/*line format.goal:67*/ markNewline(src, m.Rbrace.Offset, inserts)
 	}
-	/*line format.goal:62*/ if len(inserts) == 0 {
-		/*line format.goal:63*/ return src
+	/*line format.goal:69*/ if len(inserts) == 0 {
+		/*line format.goal:70*/ return src
 	}
-	/*line format.goal:65*/ var b strings.Builder
-	/*line format.goal:66*/ for i := 0; i < len(src); i++ {
-		/*line format.goal:67*/ if inserts[i] {
-			/*line format.goal:68*/ b.WriteByte('\n')
+	/*line format.goal:72*/ var b strings.Builder
+	/*line format.goal:73*/ for i := 0; i < len(src); i++ {
+		/*line format.goal:74*/ if inserts[i] {
+			/*line format.goal:75*/ b.WriteByte('\n')
 		}
-		/*line format.goal:70*/ b.WriteByte(src[i])
+		/*line format.goal:77*/ b.WriteByte(src[i])
 	}
-	/*line format.goal:72*/ return b.String()
+	/*line format.goal:79*/ return b.String()
 }
 
-//line format.goal:80
+//line format.goal:87
 func markNewline(src string, off int, inserts map[int]bool) {
-	/*line format.goal:81*/ i := off - 1
-	/*line format.goal:82*/ for i >= 0 && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r') {
-		/*line format.goal:83*/ i--
+	/*line format.goal:88*/ i := off - 1
+	/*line format.goal:89*/ for i >= 0 && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r') {
+		/*line format.goal:90*/ i--
 	}
-	/*line format.goal:85*/ if i < 0 || src[i] == '\n' {
-		/*line format.goal:86*/ return
+	/*line format.goal:92*/ if i < 0 || src[i] == '\n' {
+		/*line format.goal:93*/ return
 	}
-	/*line format.goal:88*/ inserts[off] = true
+	/*line format.goal:95*/ inserts[off] = true
 }
 
-//line format.goal:93
+//line format.goal:100
 func collectMatches(file *ast.File) []*ast.MatchExpr {
-	/*line format.goal:94*/ var matches []*ast.MatchExpr
-	/*line format.goal:95*/ ast.Walk(matchCollector(func(n ast.Node) {
-		/*line format.goal:96*/ if m, ok := n.(*ast.MatchExpr); ok {
-			/*line format.goal:97*/ matches = append(matches, m)
+	/*line format.goal:101*/ var matches []*ast.MatchExpr
+	/*line format.goal:102*/ ast.Walk(matchCollector(func(n ast.Node) {
+		/*line format.goal:103*/ if m, ok := n.(*ast.MatchExpr); ok {
+			/*line format.goal:104*/ matches = append(matches, m)
 		}
 	}), file)
-	/*line format.goal:100*/ return matches
+	/*line format.goal:107*/ return matches
 }
 
-//line format.goal:105
+//line format.goal:112
 type matchCollector func(ast.Node)
 
-//line format.goal:107
+//line format.goal:114
 func (f matchCollector) Visit(n ast.Node) ast.Visitor {
-	/*line format.goal:108*/ if n == nil {
-		/*line format.goal:109*/ return nil
+	/*line format.goal:115*/ if n == nil {
+		/*line format.goal:116*/ return nil
 	}
-	/*line format.goal:111*/ f(n)
-	/*line format.goal:112*/ return f
+	/*line format.goal:118*/ f(n)
+	/*line format.goal:119*/ return f
 }
 
-//line format.goal:119
+//line format.goal:126
 func reindent(src string) string {
-	/*line format.goal:120*/ lines := strings.Split(src, "\n")
-	/*line format.goal:121*/ n := len(lines)
-	/*line format.goal:124*/ startDepth := make([]int, n+2)
-	/*line format.goal:125*/ firstCloser := make([]bool, n+2)
-	/*line format.goal:126*/ seen := make([]bool, n+2)
-	/*line format.goal:127*/ protected := make([]bool, n+2)
-	/*line format.goal:128*/ noTrimRight := make([]bool, n+2)
-	/*line format.goal:130*/ depth := 0
-	/*line format.goal:131*/ for _, t := range lexer.Tokens(src) {
-		/*line format.goal:132*/ if t.Kind == token.EOF {
-			/*line format.goal:133*/ break
+	/*line format.goal:127*/ lines := strings.Split(src, "\n")
+	/*line format.goal:128*/ n := len(lines)
+	/*line format.goal:131*/ startDepth := make([]int, n+2)
+	/*line format.goal:132*/ firstCloser := make([]bool, n+2)
+	/*line format.goal:133*/ seen := make([]bool, n+2)
+	/*line format.goal:134*/ protected := make([]bool, n+2)
+	/*line format.goal:135*/ noTrimRight := make([]bool, n+2)
+	/*line format.goal:137*/ depth := 0
+	/*line format.goal:138*/ for _, t := range lexer.Tokens(src) {
+		/*line format.goal:139*/ if t.Kind == token.EOF {
+			/*line format.goal:140*/ break
 		}
-		/*line format.goal:135*/ line := t.Pos.Line
-		/*line format.goal:136*/ if line >= 1 && line <= n && !seen[line] {
-			/*line format.goal:137*/ seen[line] = true
-			/*line format.goal:138*/ startDepth[line] = depth
-			/*line format.goal:139*/ firstCloser[line] = isCloser(t.Kind)
+		/*line format.goal:142*/ line := t.Pos.Line
+		/*line format.goal:143*/ if line >= 1 && line <= n && !seen[line] {
+			/*line format.goal:144*/ seen[line] = true
+			/*line format.goal:145*/ startDepth[line] = depth
+			/*line format.goal:146*/ firstCloser[line] = isCloser(t.Kind)
 		}
-		/*line format.goal:144*/ if nl := strings.Count(t.Lit, "\n"); nl > 0 && line >= 1 {
-			/*line format.goal:145*/ if line <= n {
-				/*line format.goal:146*/ noTrimRight[line] = true
+		/*line format.goal:151*/ if nl := strings.Count(t.Lit, "\n"); nl > 0 && line >= 1 {
+			/*line format.goal:152*/ if line <= n {
+				/*line format.goal:153*/ noTrimRight[line] = true
 			}
-			/*line format.goal:148*/ for i := 1; i <= nl && line+i <= n; i++ {
-				/*line format.goal:149*/ protected[line+i] = true
+			/*line format.goal:155*/ for i := 1; i <= nl && line+i <= n; i++ {
+				/*line format.goal:156*/ protected[line+i] = true
 			}
 		}
-		/*line format.goal:152*/ switch {
+		/*line format.goal:159*/ switch {
 		case isOpener(t.Kind):
 			depth++
 		case isCloser(t.Kind):
 			depth--
 		}
 	}
-	/*line format.goal:160*/ out := make([]string, 0, n)
-	/*line format.goal:161*/ for i := 1; i <= n; i++ {
-		/*line format.goal:162*/ raw := lines[i-1]
-		/*line format.goal:163*/ if protected[i] {
-			/*line format.goal:164*/ out = append(out, raw)
-			/*line format.goal:165*/ continue
+	/*line format.goal:167*/ out := make([]string, 0, n)
+	/*line format.goal:168*/ for i := 1; i <= n; i++ {
+		/*line format.goal:169*/ raw := lines[i-1]
+		/*line format.goal:170*/ if protected[i] {
+			/*line format.goal:171*/ out = append(out, raw)
+			/*line format.goal:172*/ continue
 		}
-		/*line format.goal:167*/ body := strings.TrimLeft(raw, " \t")
-		/*line format.goal:168*/ if !noTrimRight[i] {
-			/*line format.goal:169*/ body = strings.TrimRight(body, " \t")
+		/*line format.goal:174*/ body := strings.TrimLeft(raw, " \t")
+		/*line format.goal:175*/ if !noTrimRight[i] {
+			/*line format.goal:176*/ body = strings.TrimRight(body, " \t")
 		}
-		/*line format.goal:171*/ if body == "" {
-			/*line format.goal:172*/ out = append(out, "")
-			/*line format.goal:173*/ continue
+		/*line format.goal:178*/ if body == "" {
+			/*line format.goal:179*/ out = append(out, "")
+			/*line format.goal:180*/ continue
 		}
-		/*line format.goal:175*/ d := startDepth[i]
-		/*line format.goal:176*/ if firstCloser[i] && d > 0 {
-			/*line format.goal:177*/ d--
+		/*line format.goal:182*/ d := startDepth[i]
+		/*line format.goal:183*/ if firstCloser[i] && d > 0 {
+			/*line format.goal:184*/ d--
 		}
-		/*line format.goal:179*/ out = append(out, strings.Repeat("\t", d)+body)
+		/*line format.goal:186*/ out = append(out, strings.Repeat("\t", d)+body)
 	}
-	/*line format.goal:182*/ out = collapseBlanks(out)
-	/*line format.goal:183*/ return strings.Join(out, "\n") + "\n"
+	/*line format.goal:189*/ out = collapseBlanks(out)
+	/*line format.goal:190*/ return strings.Join(out, "\n") + "\n"
 }
 
-//line format.goal:189
+//line format.goal:196
 func collapseBlanks(lines []string) []string {
-	/*line format.goal:190*/ out := make([]string, 0, len(lines))
-	/*line format.goal:191*/ prevBlank := true
-	/*line format.goal:192*/ for _, ln := range lines {
-		/*line format.goal:193*/ blank := ln == ""
-		/*line format.goal:194*/ if blank && prevBlank {
-			/*line format.goal:195*/ continue
+	/*line format.goal:197*/ out := make([]string, 0, len(lines))
+	/*line format.goal:198*/ prevBlank := true
+	/*line format.goal:199*/ for _, ln := range lines {
+		/*line format.goal:200*/ blank := ln == ""
+		/*line format.goal:201*/ if blank && prevBlank {
+			/*line format.goal:202*/ continue
 		}
-		/*line format.goal:197*/ out = append(out, ln)
-		/*line format.goal:198*/ prevBlank = blank
+		/*line format.goal:204*/ out = append(out, ln)
+		/*line format.goal:205*/ prevBlank = blank
 	}
-	/*line format.goal:200*/ for len(out) > 0 && out[len(out)-1] == "" {
-		/*line format.goal:201*/ out = out[:len(out)-1]
+	/*line format.goal:207*/ for len(out) > 0 && out[len(out)-1] == "" {
+		/*line format.goal:208*/ out = out[:len(out)-1]
 	}
-	/*line format.goal:203*/ return out
+	/*line format.goal:210*/ return out
 }
 
-//line format.goal:207
+//line format.goal:214
 func isOpener(k token.Kind) bool {
-	/*line format.goal:208*/ return k == token.LPAREN || k == token.LBRACK || k == token.LBRACE
+	/*line format.goal:215*/ return k == token.LPAREN || k == token.LBRACK || k == token.LBRACE
 }
 
-//line format.goal:212
+//line format.goal:219
 func isCloser(k token.Kind) bool {
-	/*line format.goal:213*/ return k == token.RPAREN || k == token.RBRACK || k == token.RBRACE
+	/*line format.goal:220*/ return k == token.RPAREN || k == token.RBRACK || k == token.RBRACE
 }

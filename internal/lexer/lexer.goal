@@ -16,6 +16,8 @@
 package lexer
 
 import (
+	goscanner "go/scanner"
+	gotoken "go/token"
 	"unicode"
 	"unicode/utf8"
 
@@ -77,6 +79,22 @@ func (l *Lexer) next() {
 	r, w := utf8.DecodeRuneInString(l.src[l.rdOffset:])
 	l.rdOffset += w
 	l.ch = r
+	l.checkLegal(r, w)
+}
+
+// checkLegal records a character Go source may not hold anywhere, string literals and
+// comments included, exactly as Go's own scanner rejects it: a byte that is not UTF-8, a
+// NUL, or a byte order mark after the start of the file. The lowering copies literals
+// verbatim, so letting one through would hand the Go toolchain source it cannot read.
+func (l *Lexer) checkLegal(r rune, w int) {
+	switch {
+	case r == utf8.RuneError && w == 1:
+		l.errorf(l.pos(), "illegal-character", "illegal UTF-8 encoding")
+	case r == 0:
+		l.errorf(l.pos(), "illegal-character", "illegal character NUL")
+	case r == 0xFEFF && l.offset > 0:
+		l.errorf(l.pos(), "illegal-character", "illegal byte order mark")
+	}
 }
 
 // peek returns the rune one position ahead of ch without advancing, or eof.
@@ -157,11 +175,11 @@ func (l *Lexer) Next() token.Token {
 	case isDigit(ch) || (ch == '.' && isDigit(l.peek())):
 		return l.scanNumber(pos)
 	case ch == '"':
-		return l.scanString(pos)
+		return l.checkedLiteral(pos, l.scanString)
 	case ch == '`':
 		return l.scanRawString(pos)
 	case ch == '\'':
-		return l.scanRune(pos)
+		return l.checkedLiteral(pos, l.scanRune)
 	default:
 		return l.scanOperator(pos)
 	}
@@ -196,6 +214,7 @@ func (l *Lexer) scanIdentifier(pos token.Pos) token.Token {
 // digit separators.
 func (l *Lexer) scanNumber(pos token.Pos) token.Token {
 	start := l.offset
+	errsBefore := len(l.errs)
 	kind := token.INT
 
 	if l.ch == '0' && (l.peek() == 'x' || l.peek() == 'X') {
@@ -255,7 +274,47 @@ func (l *Lexer) scanNumber(pos token.Pos) token.Token {
 		l.next()
 	}
 
-	return token.Token{Kind: kind, Lit: l.src[start:l.offset], Pos: pos}
+	lit := l.src[start:l.offset]
+	if len(l.errs) == errsBefore {
+		if msg := goLiteralError(lit); msg != "" {
+			l.errorf(pos, "invalid-number-literal", msg)
+		}
+	}
+	return token.Token{Kind: kind, Lit: lit, Pos: pos}
+}
+
+// checkedLiteral scans a rune or interpreted string literal with scan and, when scan
+// recorded no error of its own, records the one Go's scanner finds in it: an empty or
+// multi-character rune literal (`''`, `'ab'`) or a bad escape (`"\q"`, `'\400'`).
+func (l *Lexer) checkedLiteral(pos token.Pos, scan func(token.Pos) token.Token) token.Token {
+	errsBefore := len(l.errs)
+	t := scan(pos)
+	if len(l.errs) == errsBefore {
+		if msg := goLiteralError(t.Lit); msg != "" {
+			l.errorf(pos, "invalid-literal", msg)
+		}
+	}
+	return t
+}
+
+// goLiteralError returns the error Go's own scanner reports for lit, one numeric, rune
+// or interpreted string literal, or "" when Go accepts it: an exponent with no digits
+// (`1e`), a hexadecimal mantissa with no `p` exponent (`0x1.8`), a misplaced `_` (`1_`),
+// an 8 or 9 in a legacy octal literal (`089`), an empty rune literal, an unknown escape.
+// The lowering copies a literal verbatim, so goal takes Go's rules whole rather than
+// restating each one.
+func goLiteralError(lit string) string {
+	fset := gotoken.NewFileSet()
+	file := fset.AddFile("", fset.Base(), len(lit))
+	msg := ""
+	var s goscanner.Scanner
+	s.Init(file, []byte(lit), func(_ gotoken.Position, m string) {
+		if msg == "" {
+			msg = m
+		}
+	}, 0)
+	s.Scan()
+	return msg
 }
 
 // scanDigits consumes a run of digits accepted by pred, allowing '_' separators.
@@ -567,18 +626,25 @@ func (l *Lexer) scanDocComment(pos token.Pos) token.Token {
 	return token.Token{Kind: token.DOC_COMMENT, Lit: l.src[start:l.offset], Pos: pos}
 }
 
-// scanBlockComment consumes a /* ... */ comment, which may span lines.
+// scanBlockComment consumes a /* ... */ comment, which may span lines. One left open
+// swallows the rest of the file, so it is recorded as an error rather than read as the
+// end of the program.
 func (l *Lexer) scanBlockComment(pos token.Pos) token.Token {
 	start := l.offset
 	l.next() // '/'
 	l.next() // '*'
+	terminated := false
 	for l.ch != eof {
 		if l.ch == '*' && l.peek() == '/' {
 			l.next() // '*'
 			l.next() // '/'
+			terminated = true
 			break
 		}
 		l.next()
+	}
+	if !terminated {
+		l.errorf(pos, "unterminated-comment", "block comment not terminated")
 	}
 	return token.Token{Kind: token.COMMENT, Lit: l.src[start:l.offset], Pos: pos}
 }

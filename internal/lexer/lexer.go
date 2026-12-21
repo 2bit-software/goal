@@ -5,15 +5,17 @@ package lexer
 
 //line lexer.go:4
 import (
+	goscanner "go/scanner"
+	gotoken "go/token"
 	"goal/internal/token"
 	"unicode"
 	"unicode/utf8"
 )
 
-//line lexer.goal:26
+//line lexer.goal:28
 const eof = -1
 
-//line lexer.goal:30
+//line lexer.goal:32
 type Lexer struct {
 	src       string
 	ch        rune
@@ -24,101 +26,114 @@ type Lexer struct {
 	errs      []Error
 }
 
-//line lexer.goal:44
+//line lexer.goal:46
 type Error struct {
 	Pos  token.Pos
 	Code string
 	Msg  string
 }
 
-//line lexer.goal:51
+//line lexer.goal:53
 func (l *Lexer) errorf(pos token.Pos, code, msg string) {
-	/*line lexer.goal:52*/ l.errs = append(l.errs, Error{Pos: pos, Code: code, Msg: msg})
+	/*line lexer.goal:54*/ l.errs = append(l.errs, Error{Pos: pos, Code: code, Msg: msg})
 }
 
-//line lexer.goal:56
+//line lexer.goal:58
 func New(src string) *Lexer {
-	/*line lexer.goal:57*/ l := &Lexer{src: src, line: 1}
-	/*line lexer.goal:58*/ l.next()
-	/*line lexer.goal:59*/ return l
+	/*line lexer.goal:59*/ l := &Lexer{src: src, line: 1}
+	/*line lexer.goal:60*/ l.next()
+	/*line lexer.goal:61*/ return l
 }
 
-//line lexer.goal:66
+//line lexer.goal:68
 func (l *Lexer) next() {
-	/*line lexer.goal:67*/ if l.ch == '\n' {
-		/*line lexer.goal:68*/ l.line++
-		/*line lexer.goal:69*/ l.lineStart = l.rdOffset
+	/*line lexer.goal:69*/ if l.ch == '\n' {
+		/*line lexer.goal:70*/ l.line++
+		/*line lexer.goal:71*/ l.lineStart = l.rdOffset
 	}
-	/*line lexer.goal:71*/ if l.rdOffset >= len(l.src) {
-		/*line lexer.goal:72*/ l.offset = len(l.src)
-		/*line lexer.goal:73*/ l.ch = eof
-		/*line lexer.goal:74*/ return
+	/*line lexer.goal:73*/ if l.rdOffset >= len(l.src) {
+		/*line lexer.goal:74*/ l.offset = len(l.src)
+		/*line lexer.goal:75*/ l.ch = eof
+		/*line lexer.goal:76*/ return
 	}
-	/*line lexer.goal:76*/ l.offset = l.rdOffset
-	/*line lexer.goal:77*/ r, w := utf8.DecodeRuneInString(l.src[l.rdOffset:])
-	/*line lexer.goal:78*/ l.rdOffset += w
-	/*line lexer.goal:79*/ l.ch = r
+	/*line lexer.goal:78*/ l.offset = l.rdOffset
+	/*line lexer.goal:79*/ r, w := utf8.DecodeRuneInString(l.src[l.rdOffset:])
+	/*line lexer.goal:80*/ l.rdOffset += w
+	/*line lexer.goal:81*/ l.ch = r
+	/*line lexer.goal:82*/ l.checkLegal(r, w)
 }
 
-//line lexer.goal:83
+//line lexer.goal:89
+func (l *Lexer) checkLegal(r rune, w int) {
+	/*line lexer.goal:90*/ switch {
+	case r == utf8.RuneError && w == 1:
+		l.errorf(l.pos(), "illegal-character", "illegal UTF-8 encoding")
+	case r == 0:
+		l.errorf(l.pos(), "illegal-character", "illegal character NUL")
+	case r == 0xFEFF && l.offset > 0:
+		l.errorf(l.pos(), "illegal-character", "illegal byte order mark")
+	}
+}
+
+//line lexer.goal:101
 func (l *Lexer) peek() rune {
-	/*line lexer.goal:84*/ if l.rdOffset >= len(l.src) {
-		/*line lexer.goal:85*/ return eof
+	/*line lexer.goal:102*/ if l.rdOffset >= len(l.src) {
+		/*line lexer.goal:103*/ return eof
 	}
-	/*line lexer.goal:87*/ r, _ := utf8.DecodeRuneInString(l.src[l.rdOffset:])
-	/*line lexer.goal:88*/ return r
+	/*line lexer.goal:105*/ r, _ := utf8.DecodeRuneInString(l.src[l.rdOffset:])
+	/*line lexer.goal:106*/ return r
 }
 
-//line lexer.goal:94
+//line lexer.goal:112
 func (l *Lexer) peek2() rune {
-	/*line lexer.goal:95*/ if l.rdOffset >= len(l.src) {
-		/*line lexer.goal:96*/ return eof
+	/*line lexer.goal:113*/ if l.rdOffset >= len(l.src) {
+		/*line lexer.goal:114*/ return eof
 	}
-	/*line lexer.goal:98*/ _, w := utf8.DecodeRuneInString(l.src[l.rdOffset:])
-	/*line lexer.goal:99*/ next := l.rdOffset + w
-	/*line lexer.goal:100*/ if next >= len(l.src) {
-		/*line lexer.goal:101*/ return eof
+	/*line lexer.goal:116*/ _, w := utf8.DecodeRuneInString(l.src[l.rdOffset:])
+	/*line lexer.goal:117*/ next := l.rdOffset + w
+	/*line lexer.goal:118*/ if next >= len(l.src) {
+		/*line lexer.goal:119*/ return eof
 	}
-	/*line lexer.goal:103*/ r, _ := utf8.DecodeRuneInString(l.src[next:])
-	/*line lexer.goal:104*/ return r
+	/*line lexer.goal:121*/ r, _ := utf8.DecodeRuneInString(l.src[next:])
+	/*line lexer.goal:122*/ return r
 }
 
-//line lexer.goal:111
+//line lexer.goal:129
 func (l *Lexer) pos() token.Pos {
-	/*line lexer.goal:112*/ return token.Pos{Offset: l.offset, Line: l.line, Col: token.ColFor(l.src, l.lineStart, l.offset)}
+	/*line lexer.goal:130*/ return token.Pos{Offset: l.offset, Line: l.line, Col: token.ColFor(l.src, l.lineStart, l.offset)}
 }
 
-//line lexer.goal:117
+//line lexer.goal:135
 func Tokens(src string) []token.Token {
-	/*line lexer.goal:118*/ l := New(src)
-	/*line lexer.goal:119*/ var toks []token.Token
-	/*line lexer.goal:120*/ for {
-		/*line lexer.goal:121*/ t := l.Next()
-		/*line lexer.goal:122*/ toks = append(toks, t)
-		/*line lexer.goal:123*/ if t.Kind == token.EOF {
-			/*line lexer.goal:124*/ return toks
+	/*line lexer.goal:136*/ l := New(src)
+	/*line lexer.goal:137*/ var toks []token.Token
+	/*line lexer.goal:138*/ for {
+		/*line lexer.goal:139*/ t := l.Next()
+		/*line lexer.goal:140*/ toks = append(toks, t)
+		/*line lexer.goal:141*/ if t.Kind == token.EOF {
+			/*line lexer.goal:142*/ return toks
 		}
 	}
 }
 
-//line lexer.goal:134
+//line lexer.goal:152
 func Scan(src string) ([]token.Token, []Error) {
-	/*line lexer.goal:135*/ l := New(src)
-	/*line lexer.goal:136*/ var toks []token.Token
-	/*line lexer.goal:137*/ for {
-		/*line lexer.goal:138*/ t := l.Next()
-		/*line lexer.goal:139*/ toks = append(toks, t)
-		/*line lexer.goal:140*/ if t.Kind == token.EOF {
-			/*line lexer.goal:141*/ return toks, l.errs
+	/*line lexer.goal:153*/ l := New(src)
+	/*line lexer.goal:154*/ var toks []token.Token
+	/*line lexer.goal:155*/ for {
+		/*line lexer.goal:156*/ t := l.Next()
+		/*line lexer.goal:157*/ toks = append(toks, t)
+		/*line lexer.goal:158*/ if t.Kind == token.EOF {
+			/*line lexer.goal:159*/ return toks, l.errs
 		}
 	}
 }
 
-//line lexer.goal:148
+//line lexer.goal:166
 func (l *Lexer) Next() token.Token {
-	/*line lexer.goal:149*/ l.skipWhitespace()
-	/*line lexer.goal:151*/ pos := l.pos()
-	/*line lexer.goal:152*/ switch ch := l.ch; {
+	/*line lexer.goal:167*/ l.skipWhitespace()
+	/*line lexer.goal:169*/ pos := l.pos()
+	/*line lexer.goal:170*/ switch ch := l.ch; {
 	case ch == eof:
 		return token.Token{Kind: token.EOF, Pos: pos}
 	case isLetter(ch):
@@ -126,196 +141,230 @@ func (l *Lexer) Next() token.Token {
 	case isDigit(ch) || (ch == '.' && isDigit(l.peek())):
 		return l.scanNumber(pos)
 	case ch == '"':
-		return l.scanString(pos)
+		return l.checkedLiteral(pos, l.scanString)
 	case ch == '`':
 		return l.scanRawString(pos)
 	case ch == '\'':
-		return l.scanRune(pos)
+		return l.checkedLiteral(pos, l.scanRune)
 	default:
 		return l.scanOperator(pos)
 	}
 }
 
-//line lexer.goal:172
+//line lexer.goal:190
 func (l *Lexer) skipWhitespace() {
-	/*line lexer.goal:173*/ for l.ch == ' ' || l.ch == '\t' || l.ch == '\r' || l.ch == '\n' {
-		/*line lexer.goal:174*/ l.next()
+	/*line lexer.goal:191*/ for l.ch == ' ' || l.ch == '\t' || l.ch == '\r' || l.ch == '\n' {
+		/*line lexer.goal:192*/ l.next()
 	}
 }
 
-//line lexer.goal:181
+//line lexer.goal:199
 func (l *Lexer) scanIdentifier(pos token.Pos) token.Token {
-	/*line lexer.goal:182*/ start := l.offset
-	/*line lexer.goal:183*/ for isLetter(l.ch) || isDigit(l.ch) {
-		/*line lexer.goal:184*/ l.next()
+	/*line lexer.goal:200*/ start := l.offset
+	/*line lexer.goal:201*/ for isLetter(l.ch) || isDigit(l.ch) {
+		/*line lexer.goal:202*/ l.next()
 	}
-	/*line lexer.goal:186*/ lit := l.src[start:l.offset]
-	/*line lexer.goal:187*/ if k, ok := token.Lookup(lit); ok && k.IsKeyword() {
-		/*line lexer.goal:188*/ return token.Token{Kind: k, Lit: lit, Pos: pos}
+	/*line lexer.goal:204*/ lit := l.src[start:l.offset]
+	/*line lexer.goal:205*/ if k, ok := token.Lookup(lit); ok && k.IsKeyword() {
+		/*line lexer.goal:206*/ return token.Token{Kind: k, Lit: lit, Pos: pos}
 	}
-	/*line lexer.goal:190*/ return token.Token{Kind: token.IDENT, Lit: lit, Pos: pos}
+	/*line lexer.goal:208*/ return token.Token{Kind: token.IDENT, Lit: lit, Pos: pos}
 }
 
-//line lexer.goal:197
+//line lexer.goal:215
 func (l *Lexer) scanNumber(pos token.Pos) token.Token {
-	/*line lexer.goal:198*/ start := l.offset
-	/*line lexer.goal:199*/ kind := token.INT
-	/*line lexer.goal:201*/ if l.ch == '0' && (l.peek() == 'x' || l.peek() == 'X') {
-		/*line lexer.goal:202*/ l.next()
-		/*line lexer.goal:203*/ l.next()
-		/*line lexer.goal:204*/ digitStart := l.offset
-		/*line lexer.goal:205*/ l.scanDigits(isHexDigit)
-		/*line lexer.goal:207*/ if l.ch == '.' {
-			/*line lexer.goal:208*/ kind = token.FLOAT
-			/*line lexer.goal:209*/ l.next()
-			/*line lexer.goal:210*/ l.scanDigits(isHexDigit)
-		}
-		/*line lexer.goal:212*/ if l.ch == 'p' || l.ch == 'P' {
-			/*line lexer.goal:213*/ kind = token.FLOAT
-			/*line lexer.goal:214*/ l.scanExponent()
-		}
-		/*line lexer.goal:216*/ if kind == token.INT && l.offset == digitStart {
-			/*line lexer.goal:217*/ l.errorf(pos, "invalid-number-literal", "hexadecimal literal has no digits")
-		}
-	} else if l.ch == '0' && (l.peek() == 'o' || l.peek() == 'O' || l.peek() == 'b' || l.peek() == 'B') {
-		/*line lexer.goal:220*/ isBin := l.peek() == 'b' || l.peek() == 'B'
+	/*line lexer.goal:216*/ start := l.offset
+	/*line lexer.goal:217*/ errsBefore := len(l.errs)
+	/*line lexer.goal:218*/ kind := token.INT
+	/*line lexer.goal:220*/ if l.ch == '0' && (l.peek() == 'x' || l.peek() == 'X') {
 		/*line lexer.goal:221*/ l.next()
 		/*line lexer.goal:222*/ l.next()
 		/*line lexer.goal:223*/ digitStart := l.offset
-		/*line lexer.goal:224*/ if isBin {
-			/*line lexer.goal:225*/ l.scanDigits(isBinaryDigit)
-		} else {
-			/*line lexer.goal:227*/ l.scanDigits(isOctalDigit)
+		/*line lexer.goal:224*/ l.scanDigits(isHexDigit)
+		/*line lexer.goal:226*/ if l.ch == '.' {
+			/*line lexer.goal:227*/ kind = token.FLOAT
+			/*line lexer.goal:228*/ l.next()
+			/*line lexer.goal:229*/ l.scanDigits(isHexDigit)
 		}
-		/*line lexer.goal:232*/ if l.offset == digitStart || isDigit(l.ch) {
-			/*line lexer.goal:233*/ if isBin {
-				/*line lexer.goal:234*/ l.errorf(pos, "invalid-number-literal", "invalid digit in binary literal")
+		/*line lexer.goal:231*/ if l.ch == 'p' || l.ch == 'P' {
+			/*line lexer.goal:232*/ kind = token.FLOAT
+			/*line lexer.goal:233*/ l.scanExponent()
+		}
+		/*line lexer.goal:235*/ if kind == token.INT && l.offset == digitStart {
+			/*line lexer.goal:236*/ l.errorf(pos, "invalid-number-literal", "hexadecimal literal has no digits")
+		}
+	} else if l.ch == '0' && (l.peek() == 'o' || l.peek() == 'O' || l.peek() == 'b' || l.peek() == 'B') {
+		/*line lexer.goal:239*/ isBin := l.peek() == 'b' || l.peek() == 'B'
+		/*line lexer.goal:240*/ l.next()
+		/*line lexer.goal:241*/ l.next()
+		/*line lexer.goal:242*/ digitStart := l.offset
+		/*line lexer.goal:243*/ if isBin {
+			/*line lexer.goal:244*/ l.scanDigits(isBinaryDigit)
+		} else {
+			/*line lexer.goal:246*/ l.scanDigits(isOctalDigit)
+		}
+		/*line lexer.goal:251*/ if l.offset == digitStart || isDigit(l.ch) {
+			/*line lexer.goal:252*/ if isBin {
+				/*line lexer.goal:253*/ l.errorf(pos, "invalid-number-literal", "invalid digit in binary literal")
 			} else {
-				/*line lexer.goal:236*/ l.errorf(pos, "invalid-number-literal", "invalid digit in octal literal")
+				/*line lexer.goal:255*/ l.errorf(pos, "invalid-number-literal", "invalid digit in octal literal")
 			}
-			/*line lexer.goal:238*/ l.scanDigits(isDigit)
+			/*line lexer.goal:257*/ l.scanDigits(isDigit)
 		}
 	} else {
-		/*line lexer.goal:241*/ l.scanDigits(isDigit)
-		/*line lexer.goal:242*/ if l.ch == '.' {
-			/*line lexer.goal:243*/ kind = token.FLOAT
-			/*line lexer.goal:244*/ l.next()
-			/*line lexer.goal:245*/ l.scanDigits(isDigit)
+		/*line lexer.goal:260*/ l.scanDigits(isDigit)
+		/*line lexer.goal:261*/ if l.ch == '.' {
+			/*line lexer.goal:262*/ kind = token.FLOAT
+			/*line lexer.goal:263*/ l.next()
+			/*line lexer.goal:264*/ l.scanDigits(isDigit)
 		}
-		/*line lexer.goal:247*/ if l.ch == 'e' || l.ch == 'E' {
-			/*line lexer.goal:248*/ kind = token.FLOAT
-			/*line lexer.goal:249*/ l.scanExponent()
+		/*line lexer.goal:266*/ if l.ch == 'e' || l.ch == 'E' {
+			/*line lexer.goal:267*/ kind = token.FLOAT
+			/*line lexer.goal:268*/ l.scanExponent()
 		}
 	}
-	/*line lexer.goal:253*/ if l.ch == 'i' {
-		/*line lexer.goal:254*/ kind = token.IMAG
-		/*line lexer.goal:255*/ l.next()
+	/*line lexer.goal:272*/ if l.ch == 'i' {
+		/*line lexer.goal:273*/ kind = token.IMAG
+		/*line lexer.goal:274*/ l.next()
 	}
-	/*line lexer.goal:258*/ return token.Token{Kind: kind, Lit: l.src[start:l.offset], Pos: pos}
+	/*line lexer.goal:277*/ lit := l.src[start:l.offset]
+	/*line lexer.goal:278*/ if len(l.errs) == errsBefore {
+		/*line lexer.goal:279*/ if msg := goLiteralError(lit); msg != "" {
+			/*line lexer.goal:280*/ l.errorf(pos, "invalid-number-literal", msg)
+		}
+	}
+	/*line lexer.goal:283*/ return token.Token{Kind: kind, Lit: lit, Pos: pos}
 }
 
-//line lexer.goal:262
+//line lexer.goal:289
+func (l *Lexer) checkedLiteral(pos token.Pos, scan func(token.Pos) token.Token) token.Token {
+	/*line lexer.goal:290*/ errsBefore := len(l.errs)
+	/*line lexer.goal:291*/ t := scan(pos)
+	/*line lexer.goal:292*/ if len(l.errs) == errsBefore {
+		/*line lexer.goal:293*/ if msg := goLiteralError(t.Lit); msg != "" {
+			/*line lexer.goal:294*/ l.errorf(pos, "invalid-literal", msg)
+		}
+	}
+	/*line lexer.goal:297*/ return t
+}
+
+//line lexer.goal:306
+func goLiteralError(lit string) string {
+	/*line lexer.goal:307*/ fset := gotoken.NewFileSet()
+	/*line lexer.goal:308*/ file := fset.AddFile("", fset.Base(), len(lit))
+	/*line lexer.goal:309*/ msg := ""
+	/*line lexer.goal:310*/ var s goscanner.Scanner
+	/*line lexer.goal:311*/ s.Init(file, []byte(lit), func(_ gotoken.Position, m string) {
+		/*line lexer.goal:312*/ if msg == "" {
+			/*line lexer.goal:313*/ msg = m
+		}
+	}, 0)
+	/*line lexer.goal:316*/ s.Scan()
+	/*line lexer.goal:317*/ return msg
+}
+
+//line lexer.goal:321
 func (l *Lexer) scanDigits(pred func(rune) bool) {
-	/*line lexer.goal:263*/ for pred(l.ch) || l.ch == '_' {
-		/*line lexer.goal:264*/ l.next()
+	/*line lexer.goal:322*/ for pred(l.ch) || l.ch == '_' {
+		/*line lexer.goal:323*/ l.next()
 	}
 }
 
-//line lexer.goal:270
+//line lexer.goal:329
 func (l *Lexer) scanExponent() {
-	/*line lexer.goal:271*/ l.next()
-	/*line lexer.goal:272*/ if l.ch == '+' || l.ch == '-' {
-		/*line lexer.goal:273*/ l.next()
+	/*line lexer.goal:330*/ l.next()
+	/*line lexer.goal:331*/ if l.ch == '+' || l.ch == '-' {
+		/*line lexer.goal:332*/ l.next()
 	}
-	/*line lexer.goal:275*/ l.scanDigits(isDigit)
+	/*line lexer.goal:334*/ l.scanDigits(isDigit)
 }
 
-//line lexer.goal:283
+//line lexer.goal:342
 func (l *Lexer) scanString(pos token.Pos) token.Token {
-	/*line lexer.goal:284*/ start := l.offset
-	/*line lexer.goal:285*/ l.next()
-	/*line lexer.goal:286*/ terminated := false
-	/*line lexer.goal:287*/ for l.ch != eof && l.ch != '\n' {
-		/*line lexer.goal:288*/ if l.ch == '\\' {
-			/*line lexer.goal:289*/ l.next()
-			/*line lexer.goal:292*/ if l.ch == eof || l.ch == '\n' {
-				/*line lexer.goal:293*/ break
+	/*line lexer.goal:343*/ start := l.offset
+	/*line lexer.goal:344*/ l.next()
+	/*line lexer.goal:345*/ terminated := false
+	/*line lexer.goal:346*/ for l.ch != eof && l.ch != '\n' {
+		/*line lexer.goal:347*/ if l.ch == '\\' {
+			/*line lexer.goal:348*/ l.next()
+			/*line lexer.goal:351*/ if l.ch == eof || l.ch == '\n' {
+				/*line lexer.goal:352*/ break
 			}
-			/*line lexer.goal:295*/ l.next()
-			/*line lexer.goal:296*/ continue
+			/*line lexer.goal:354*/ l.next()
+			/*line lexer.goal:355*/ continue
 		}
-		/*line lexer.goal:298*/ if l.ch == '"' {
-			/*line lexer.goal:299*/ l.next()
-			/*line lexer.goal:300*/ terminated = true
-			/*line lexer.goal:301*/ break
+		/*line lexer.goal:357*/ if l.ch == '"' {
+			/*line lexer.goal:358*/ l.next()
+			/*line lexer.goal:359*/ terminated = true
+			/*line lexer.goal:360*/ break
 		}
-		/*line lexer.goal:303*/ l.next()
+		/*line lexer.goal:362*/ l.next()
 	}
-	/*line lexer.goal:305*/ if !terminated {
-		/*line lexer.goal:306*/ l.errorf(pos, "unterminated-string", "unterminated string literal")
+	/*line lexer.goal:364*/ if !terminated {
+		/*line lexer.goal:365*/ l.errorf(pos, "unterminated-string", "unterminated string literal")
 	}
-	/*line lexer.goal:308*/ return token.Token{Kind: token.STRING, Lit: l.src[start:l.offset], Pos: pos}
+	/*line lexer.goal:367*/ return token.Token{Kind: token.STRING, Lit: l.src[start:l.offset], Pos: pos}
 }
 
-//line lexer.goal:314
+//line lexer.goal:373
 func (l *Lexer) scanRawString(pos token.Pos) token.Token {
-	/*line lexer.goal:315*/ start := l.offset
-	/*line lexer.goal:316*/ l.next()
-	/*line lexer.goal:317*/ terminated := false
-	/*line lexer.goal:318*/ for l.ch != eof {
-		/*line lexer.goal:319*/ if l.ch == '`' {
-			/*line lexer.goal:320*/ l.next()
-			/*line lexer.goal:321*/ terminated = true
-			/*line lexer.goal:322*/ break
+	/*line lexer.goal:374*/ start := l.offset
+	/*line lexer.goal:375*/ l.next()
+	/*line lexer.goal:376*/ terminated := false
+	/*line lexer.goal:377*/ for l.ch != eof {
+		/*line lexer.goal:378*/ if l.ch == '`' {
+			/*line lexer.goal:379*/ l.next()
+			/*line lexer.goal:380*/ terminated = true
+			/*line lexer.goal:381*/ break
 		}
-		/*line lexer.goal:324*/ l.next()
+		/*line lexer.goal:383*/ l.next()
 	}
-	/*line lexer.goal:326*/ if !terminated {
-		/*line lexer.goal:327*/ l.errorf(pos, "unterminated-raw-string", "unterminated raw string literal")
+	/*line lexer.goal:385*/ if !terminated {
+		/*line lexer.goal:386*/ l.errorf(pos, "unterminated-raw-string", "unterminated raw string literal")
 	}
-	/*line lexer.goal:329*/ return token.Token{Kind: token.STRING, Lit: l.src[start:l.offset], Pos: pos}
+	/*line lexer.goal:388*/ return token.Token{Kind: token.STRING, Lit: l.src[start:l.offset], Pos: pos}
 }
 
-//line lexer.goal:336
+//line lexer.goal:395
 func (l *Lexer) scanRune(pos token.Pos) token.Token {
-	/*line lexer.goal:337*/ start := l.offset
-	/*line lexer.goal:338*/ l.next()
-	/*line lexer.goal:339*/ terminated := false
-	/*line lexer.goal:340*/ for l.ch != eof && l.ch != '\n' {
-		/*line lexer.goal:341*/ if l.ch == '\\' {
-			/*line lexer.goal:342*/ l.next()
-			/*line lexer.goal:343*/ if l.ch == eof || l.ch == '\n' {
-				/*line lexer.goal:344*/ break
+	/*line lexer.goal:396*/ start := l.offset
+	/*line lexer.goal:397*/ l.next()
+	/*line lexer.goal:398*/ terminated := false
+	/*line lexer.goal:399*/ for l.ch != eof && l.ch != '\n' {
+		/*line lexer.goal:400*/ if l.ch == '\\' {
+			/*line lexer.goal:401*/ l.next()
+			/*line lexer.goal:402*/ if l.ch == eof || l.ch == '\n' {
+				/*line lexer.goal:403*/ break
 			}
-			/*line lexer.goal:346*/ l.next()
-			/*line lexer.goal:347*/ continue
+			/*line lexer.goal:405*/ l.next()
+			/*line lexer.goal:406*/ continue
 		}
-		/*line lexer.goal:349*/ if l.ch == '\'' {
-			/*line lexer.goal:350*/ l.next()
-			/*line lexer.goal:351*/ terminated = true
-			/*line lexer.goal:352*/ break
+		/*line lexer.goal:408*/ if l.ch == '\'' {
+			/*line lexer.goal:409*/ l.next()
+			/*line lexer.goal:410*/ terminated = true
+			/*line lexer.goal:411*/ break
 		}
-		/*line lexer.goal:354*/ l.next()
+		/*line lexer.goal:413*/ l.next()
 	}
-	/*line lexer.goal:356*/ if !terminated {
-		/*line lexer.goal:357*/ l.errorf(pos, "unterminated-rune", "unterminated rune literal")
+	/*line lexer.goal:415*/ if !terminated {
+		/*line lexer.goal:416*/ l.errorf(pos, "unterminated-rune", "unterminated rune literal")
 	}
-	/*line lexer.goal:359*/ return token.Token{Kind: token.CHAR, Lit: l.src[start:l.offset], Pos: pos}
+	/*line lexer.goal:418*/ return token.Token{Kind: token.CHAR, Lit: l.src[start:l.offset], Pos: pos}
 }
 
-//line lexer.goal:367
+//line lexer.goal:426
 func (l *Lexer) scanOperator(pos token.Pos) token.Token {
-	/*line lexer.goal:368*/ ch := l.ch
-	/*line lexer.goal:369*/ switch ch {
+	/*line lexer.goal:427*/ ch := l.ch
+	/*line lexer.goal:428*/ switch ch {
 	case '/':
 		if l.peek() == '/' {
-			/*line lexer.goal:375*/ if l.peek2() == '/' {
-				/*line lexer.goal:376*/ return l.scanDocComment(pos)
+			/*line lexer.goal:434*/ if l.peek2() == '/' {
+				/*line lexer.goal:435*/ return l.scanDocComment(pos)
 			}
-			/*line lexer.goal:378*/ return l.scanLineComment(pos)
+			/*line lexer.goal:437*/ return l.scanLineComment(pos)
 		}
 		if l.peek() == '*' {
-			/*line lexer.goal:381*/ return l.scanBlockComment(pos)
+			/*line lexer.goal:440*/ return l.scanBlockComment(pos)
 		}
 		return l.op2(pos, token.QUO, '=', token.QUO_ASSIGN)
 	case '+':
@@ -358,8 +407,8 @@ func (l *Lexer) scanOperator(pos token.Pos) token.Token {
 		case '^':
 			l.next()
 			if l.ch == '=' {
-				/*line lexer.goal:424*/ l.next()
-				/*line lexer.goal:425*/ return tok(token.AND_NOT_ASSIGN, pos)
+				/*line lexer.goal:483*/ l.next()
+				/*line lexer.goal:484*/ return tok(token.AND_NOT_ASSIGN, pos)
 			}
 			return tok(token.AND_NOT, pos)
 		}
@@ -387,8 +436,8 @@ func (l *Lexer) scanOperator(pos token.Pos) token.Token {
 		case '<':
 			l.next()
 			if l.ch == '=' {
-				/*line lexer.goal:453*/ l.next()
-				/*line lexer.goal:454*/ return tok(token.SHL_ASSIGN, pos)
+				/*line lexer.goal:512*/ l.next()
+				/*line lexer.goal:513*/ return tok(token.SHL_ASSIGN, pos)
 			}
 			return tok(token.SHL, pos)
 		}
@@ -402,8 +451,8 @@ func (l *Lexer) scanOperator(pos token.Pos) token.Token {
 		case '>':
 			l.next()
 			if l.ch == '=' {
-				/*line lexer.goal:468*/ l.next()
-				/*line lexer.goal:469*/ return tok(token.SHR_ASSIGN, pos)
+				/*line lexer.goal:527*/ l.next()
+				/*line lexer.goal:528*/ return tok(token.SHR_ASSIGN, pos)
 			}
 			return tok(token.SHR, pos)
 		}
@@ -452,89 +501,94 @@ func (l *Lexer) scanOperator(pos token.Pos) token.Token {
 		return tok(token.SEMICOLON, pos)
 	case '.':
 		if l.peek() == '.' && l.peek2() == '.' {
-			/*line lexer.goal:524*/ l.next()
-			/*line lexer.goal:525*/ l.next()
-			/*line lexer.goal:526*/ l.next()
-			/*line lexer.goal:527*/ return tok(token.ELLIPSIS, pos)
+			/*line lexer.goal:583*/ l.next()
+			/*line lexer.goal:584*/ l.next()
+			/*line lexer.goal:585*/ l.next()
+			/*line lexer.goal:586*/ return tok(token.ELLIPSIS, pos)
 		}
 		l.next()
 		return tok(token.PERIOD, pos)
 	}
-	/*line lexer.goal:534*/ lit := string(l.ch)
-	/*line lexer.goal:535*/ l.next()
-	/*line lexer.goal:536*/ return token.Token{Kind: token.ILLEGAL, Lit: lit, Pos: pos}
+	/*line lexer.goal:593*/ lit := string(l.ch)
+	/*line lexer.goal:594*/ l.next()
+	/*line lexer.goal:595*/ return token.Token{Kind: token.ILLEGAL, Lit: lit, Pos: pos}
 }
 
-//line lexer.goal:541
+//line lexer.goal:600
 func (l *Lexer) op2(pos token.Pos, single token.Kind, next2 rune, double token.Kind) token.Token {
-	/*line lexer.goal:542*/ l.next()
-	/*line lexer.goal:543*/ if l.ch == next2 {
-		/*line lexer.goal:544*/ l.next()
-		/*line lexer.goal:545*/ return tok(double, pos)
+	/*line lexer.goal:601*/ l.next()
+	/*line lexer.goal:602*/ if l.ch == next2 {
+		/*line lexer.goal:603*/ l.next()
+		/*line lexer.goal:604*/ return tok(double, pos)
 	}
-	/*line lexer.goal:547*/ return tok(single, pos)
+	/*line lexer.goal:606*/ return tok(single, pos)
 }
 
-//line lexer.goal:551
+//line lexer.goal:610
 func (l *Lexer) scanLineComment(pos token.Pos) token.Token {
-	/*line lexer.goal:552*/ start := l.offset
-	/*line lexer.goal:553*/ for l.ch != eof && l.ch != '\n' {
-		/*line lexer.goal:554*/ l.next()
+	/*line lexer.goal:611*/ start := l.offset
+	/*line lexer.goal:612*/ for l.ch != eof && l.ch != '\n' {
+		/*line lexer.goal:613*/ l.next()
 	}
-	/*line lexer.goal:556*/ return token.Token{Kind: token.COMMENT, Lit: l.src[start:l.offset], Pos: pos}
+	/*line lexer.goal:615*/ return token.Token{Kind: token.COMMENT, Lit: l.src[start:l.offset], Pos: pos}
 }
 
-//line lexer.goal:562
+//line lexer.goal:621
 func (l *Lexer) scanDocComment(pos token.Pos) token.Token {
-	/*line lexer.goal:563*/ start := l.offset
-	/*line lexer.goal:564*/ for l.ch != eof && l.ch != '\n' {
-		/*line lexer.goal:565*/ l.next()
+	/*line lexer.goal:622*/ start := l.offset
+	/*line lexer.goal:623*/ for l.ch != eof && l.ch != '\n' {
+		/*line lexer.goal:624*/ l.next()
 	}
-	/*line lexer.goal:567*/ return token.Token{Kind: token.DOC_COMMENT, Lit: l.src[start:l.offset], Pos: pos}
+	/*line lexer.goal:626*/ return token.Token{Kind: token.DOC_COMMENT, Lit: l.src[start:l.offset], Pos: pos}
 }
 
-//line lexer.goal:571
+//line lexer.goal:632
 func (l *Lexer) scanBlockComment(pos token.Pos) token.Token {
-	/*line lexer.goal:572*/ start := l.offset
-	/*line lexer.goal:573*/ l.next()
-	/*line lexer.goal:574*/ l.next()
-	/*line lexer.goal:575*/ for l.ch != eof {
-		/*line lexer.goal:576*/ if l.ch == '*' && l.peek() == '/' {
-			/*line lexer.goal:577*/ l.next()
-			/*line lexer.goal:578*/ l.next()
-			/*line lexer.goal:579*/ break
+	/*line lexer.goal:633*/ start := l.offset
+	/*line lexer.goal:634*/ l.next()
+	/*line lexer.goal:635*/ l.next()
+	/*line lexer.goal:636*/ terminated := false
+	/*line lexer.goal:637*/ for l.ch != eof {
+		/*line lexer.goal:638*/ if l.ch == '*' && l.peek() == '/' {
+			/*line lexer.goal:639*/ l.next()
+			/*line lexer.goal:640*/ l.next()
+			/*line lexer.goal:641*/ terminated = true
+			/*line lexer.goal:642*/ break
 		}
-		/*line lexer.goal:581*/ l.next()
+		/*line lexer.goal:644*/ l.next()
 	}
-	/*line lexer.goal:583*/ return token.Token{Kind: token.COMMENT, Lit: l.src[start:l.offset], Pos: pos}
+	/*line lexer.goal:646*/ if !terminated {
+		/*line lexer.goal:647*/ l.errorf(pos, "unterminated-comment", "block comment not terminated")
+	}
+	/*line lexer.goal:649*/ return token.Token{Kind: token.COMMENT, Lit: l.src[start:l.offset], Pos: pos}
 }
 
-//line lexer.goal:587
+//line lexer.goal:653
 func tok(k token.Kind, pos token.Pos) token.Token {
-	/*line lexer.goal:588*/ return token.Token{Kind: k, Pos: pos}
+	/*line lexer.goal:654*/ return token.Token{Kind: k, Pos: pos}
 }
 
-//line lexer.goal:591
+//line lexer.goal:657
 func isLetter(ch rune) bool {
-	/*line lexer.goal:592*/ return ch == '_' || unicode.IsLetter(ch)
+	/*line lexer.goal:658*/ return ch == '_' || unicode.IsLetter(ch)
 }
 
-//line lexer.goal:595
+//line lexer.goal:661
 func isDigit(ch rune) bool {
-	/*line lexer.goal:596*/ return '0' <= ch && ch <= '9'
+	/*line lexer.goal:662*/ return '0' <= ch && ch <= '9'
 }
 
-//line lexer.goal:599
+//line lexer.goal:665
 func isHexDigit(ch rune) bool {
-	/*line lexer.goal:600*/ return isDigit(ch) || ('a' <= ch && ch <= 'f') || ('A' <= ch && ch <= 'F')
+	/*line lexer.goal:666*/ return isDigit(ch) || ('a' <= ch && ch <= 'f') || ('A' <= ch && ch <= 'F')
 }
 
-//line lexer.goal:603
+//line lexer.goal:669
 func isOctalDigit(ch rune) bool {
-	/*line lexer.goal:604*/ return '0' <= ch && ch <= '7'
+	/*line lexer.goal:670*/ return '0' <= ch && ch <= '7'
 }
 
-//line lexer.goal:607
+//line lexer.goal:673
 func isBinaryDigit(ch rune) bool {
-	/*line lexer.goal:608*/ return ch == '0' || ch == '1'
+	/*line lexer.goal:674*/ return ch == '0' || ch == '1'
 }

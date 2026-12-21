@@ -1145,16 +1145,16 @@
       "normalize": "none"
     },
     {
-      "id": "testdata-closure_result-doctest",
-      "kind": "doctest",
+      "id": "testdata-closure_result",
+      "kind": "transpile",
       "input": "testdata/closure_result.goal",
       "expected": "testdata/closure_result.go.expected",
       "mode": "file",
       "normalize": "gofmt"
     },
     {
-      "id": "testdata-closure_result",
-      "kind": "transpile",
+      "id": "testdata-closure_result-doctest",
+      "kind": "doctest",
       "input": "testdata/closure_result.goal",
       "expected": "testdata/closure_result.go.expected",
       "mode": "file",
@@ -1213,6 +1213,14 @@
       "kind": "transpile",
       "input": "testdata/enum_match_result.goal",
       "expected": "testdata/enum_match_result.go.expected",
+      "mode": "file",
+      "normalize": "gofmt"
+    },
+    {
+      "id": "testdata-generic_implements",
+      "kind": "transpile",
+      "input": "testdata/generic_implements.goal",
+      "expected": "testdata/generic_implements.go.expected",
       "mode": "file",
       "normalize": "gofmt"
     },
