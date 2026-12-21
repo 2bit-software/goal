@@ -336,6 +336,23 @@ Entry kinds:
 
 ---
 
+### `break` in a match arm exits the enclosing loop, switch or select
+- **Kind:** decision
+- **Chose:** an unlabeled `break` inside a match arm exits the innermost enclosing `for`,
+  `switch` or `select` in the source, as if the `match` were not there. The lowering reuses the
+  author's label on that statement, or adds a reserved one, and emits `break <label>`. A `break`
+  in an arm with no such statement around it is a located backend error.
+- **Over:** `break` exits the match (Go/Swift `switch` semantics); reject an unlabeled `break`
+  in an arm.
+- **Why:** user chose via AskUserQuestion (2026-12-20). Before this, the meaning depended on the
+  lowering: enum, sealed and closed-E Result matches become a Go `switch`, so `break` left only
+  the switch; Option and open-E Result matches become `if`/`else`, so `break` left the loop. Both
+  were checker-clean (audit finding F3). `match` follows Rust's shape, where `break` targets the
+  loop, and exiting a match early is rarely useful, since nothing runs after an arm. The goscript
+  interpreter already gives this result for enum, Option and both Result matches (checked by
+  running the same program); it does not yet support `&` or labeled statements, so the sealed
+  and labeled cases could not be compared.
+
 ## 03-result — Result[T, error] (open-E keystone)
 
 ### Construction/arms qualified: `Result.Ok(v)` / `Result.Err(e)`

@@ -264,6 +264,108 @@ func usesIdent(n ast.Node, name string) bool {
 	return found
 }
 
+// armBinding returns the name an arm's variant or type pattern binds, or "" when it
+// binds nothing or the blank `_` (declaring `_ := v` is never legal Go).
+func armBinding(arm *ast.MatchArm) string {
+	match arm.Pattern {
+		*ast.VariantPattern(p) => {
+			if p.Binding != nil && p.Binding.Name != "_" {
+				return p.Binding.Name
+			}
+		}
+		*ast.TypePattern(p) => {
+			if p.Binding != nil && p.Binding.Name != "_" {
+				return p.Binding.Name
+			}
+		}
+		_ => {
+		}
+	}
+	return ""
+}
+
+// bindingUsed reports whether n refers to a match-arm binding named name. Unlike
+// usesIdent it skips the identifiers that cannot be such a reference — a selector's
+// field name, a struct-literal key, and anything inside a function literal that
+// redeclares name as a parameter or result — so a declared binding is never left
+// unused, which Go rejects. A map literal's keys are expressions and still count.
+func bindingUsed(n ast.Node, name string) bool {
+	found := false
+	ast.Walk(identFinder(func(node ast.Node) bool {
+		if found {
+			return false
+		}
+		match node {
+			*ast.Ident(id) => {
+				if id.Name == name {
+					found = true
+				}
+			}
+			*ast.SelectorExpr(sel) => {
+				found = bindingUsed(sel.X, name)
+				return false
+			}
+			*ast.CompositeLit(cl) => {
+				found = compositeUsesBinding(cl, name)
+				return false
+			}
+			*ast.FuncLit(fl) => {
+				return !declaresName(fl.Type, name)
+			}
+			_ => {
+			}
+		}
+		return !found
+	}), n)
+	return found
+}
+
+// compositeUsesBinding reports whether a composite literal's elements refer to name.
+// A bare-identifier key outside a map literal is a struct field name, not a use.
+func compositeUsesBinding(cl *ast.CompositeLit, name string) bool {
+	_, isMap := cl.Type.(*ast.MapType)
+	for _, el := range cl.Elts {
+		kv, keyed := el.(*ast.KeyValueExpr)
+		if !keyed {
+			if bindingUsed(el, name) {
+				return true
+			}
+			continue
+		}
+		if _, fieldKey := kv.Key.(*ast.Ident); isMap || !fieldKey {
+			if bindingUsed(kv.Key, name) {
+				return true
+			}
+		}
+		if bindingUsed(kv.Value, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// declaresName reports whether a function signature declares name as a parameter or
+// a named result, shadowing any outer binding of that name in its body.
+func declaresName(ft *ast.FuncType, name string) bool {
+	if ft == nil {
+		return false
+	}
+	lists := []*ast.FieldList{ft.Params, ft.Results}
+	for _, fl := range lists {
+		if fl == nil {
+			continue
+		}
+		for _, f := range fl.List {
+			for _, id := range f.Names {
+				if id.Name == name {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // identFinder adapts a func to the ast.Visitor interface; it keeps descending
 // while the func returns true.
 type identFinder func(ast.Node) bool

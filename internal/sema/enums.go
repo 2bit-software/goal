@@ -96,20 +96,24 @@ func recvPointerBase(t ast.Expr) (string, bool) {
 func typeBaseName(x ast.Expr) string {
 	/*line enums.goal:164*/ switch v := x.(type) {
 	case *ast.Ident:
+		id := v
 		{
-			/*line enums.goal:166*/ return v.Name
+			/*line enums.goal:166*/ return id.Name
 		}
 	case *ast.IndexExpr:
+		ix := v
 		{
-			/*line enums.goal:169*/ return typeBaseName(v.X)
+			/*line enums.goal:169*/ return typeBaseName(ix.X)
 		}
 	case *ast.IndexListExpr:
+		ix := v
 		{
-			/*line enums.goal:172*/ return typeBaseName(v.X)
+			/*line enums.goal:172*/ return typeBaseName(ix.X)
 		}
 	case *ast.StarExpr:
+		s := v
 		{
-			/*line enums.goal:175*/ return typeBaseName(v.X)
+			/*line enums.goal:175*/ return typeBaseName(s.X)
 		}
 	default:
 		{

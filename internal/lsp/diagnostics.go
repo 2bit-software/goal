@@ -63,26 +63,28 @@ func (s *Server) compile(uri, text string, version int) {
 	/*line diagnostics.goal:87*/ for i := range views {
 		/*line diagnostics.goal:88*/ if o1 := views[i].open; o1 != nil {
 			of := *o1
-			/*line diagnostics.goal:93*/ if s.superseded(of.uri, of.version) {
-				/*line diagnostics.goal:94*/ continue
-			}
-			/*line diagnostics.goal:96*/ base := filepath.Base(of.path)
-			/*line diagnostics.goal:97*/ tokEnd := tokenEnds(of.text)
-			/*line diagnostics.goal:98*/ out := make([]Diagnostic, 0, len(perFile[i]))
-			/*line diagnostics.goal:99*/ for _, d := range perFile[i] {
-				/*line diagnostics.goal:100*/ if suppress[dedupKey(base, d.Pos.Line, d.Feature)] {
-					/*line diagnostics.goal:101*/ continue
+			{
+				/*line diagnostics.goal:93*/ if s.superseded(of.uri, of.version) {
+					/*line diagnostics.goal:94*/ continue
 				}
-				/*line diagnostics.goal:103*/ out = append(out, toLSP(of.text, tokEnd, d))
+				/*line diagnostics.goal:96*/ base := filepath.Base(of.path)
+				/*line diagnostics.goal:97*/ tokEnd := tokenEnds(of.text)
+				/*line diagnostics.goal:98*/ out := make([]Diagnostic, 0, len(perFile[i]))
+				/*line diagnostics.goal:99*/ for _, d := range perFile[i] {
+					/*line diagnostics.goal:100*/ if suppress[dedupKey(base, d.Pos.Line, d.Feature)] {
+						/*line diagnostics.goal:101*/ continue
+					}
+					/*line diagnostics.goal:103*/ out = append(out, toLSP(of.text, tokEnd, d))
+				}
+				/*line diagnostics.goal:105*/ for _, d := range depthByBase[base] {
+					/*line diagnostics.goal:106*/ out = append(out, depthToLSP(of.text, d))
+				}
+				/*line diagnostics.goal:108*/ s.publish(of.uri, of.version, out)
 			}
-			/*line diagnostics.goal:105*/ for _, d := range depthByBase[base] {
-				/*line diagnostics.goal:106*/ out = append(out, depthToLSP(of.text, d))
-			}
-			/*line diagnostics.goal:108*/ s.publish(of.uri, of.version, out)
-
 		} else {
-			/*line diagnostics.goal:90*/ continue
-
+			{
+				/*line diagnostics.goal:90*/ continue
+			}
 		}
 	}
 }

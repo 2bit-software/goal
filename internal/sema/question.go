@@ -115,15 +115,16 @@ func questionAssignFormDiags(body *ast.BlockStmt, nativeMulti bool) []Diagnostic
 	/*line question.goal:148*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
 		/*line question.goal:149*/ switch v1 := n.(type) {
 		case *ast.AssignStmt:
+			s := v1
 			{
-				/*line question.goal:151*/ for i, rhs := range v1.Rhs {
+				/*line question.goal:151*/ for i, rhs := range s.Rhs {
 					/*line question.goal:152*/ u, ok := rhs.(*ast.UnwrapExpr)
 					/*line question.goal:153*/ if !ok {
 						/*line question.goal:154*/ continue
 					}
-					/*line question.goal:156*/ if len(v1.Lhs) != len(v1.Rhs) {
-						/*line question.goal:160*/ if nativeMulti && len(v1.Rhs) == 1 {
-							/*line question.goal:161*/ for _, lhs := range v1.Lhs {
+					/*line question.goal:156*/ if len(s.Lhs) != len(s.Rhs) {
+						/*line question.goal:160*/ if nativeMulti && len(s.Rhs) == 1 {
+							/*line question.goal:161*/ for _, lhs := range s.Lhs {
 								/*line question.goal:162*/ if !isSimpleAssignTarget(lhs) {
 									/*line question.goal:163*/ diags = append(diags, questionAssignUnsupported(u.Question, "`?` can only assign to a simple variable or `_`, not through a field, index, or other expression"))
 								}
@@ -133,7 +134,7 @@ func questionAssignFormDiags(body *ast.BlockStmt, nativeMulti bool) []Diagnostic
 						/*line question.goal:169*/ diags = append(diags, questionAssignUnsupported(u.Question, "the left-hand side has a different number of variables than the `?` results on the right"))
 						/*line question.goal:171*/ continue
 					}
-					/*line question.goal:173*/ if !isSimpleAssignTarget(v1.Lhs[i]) {
+					/*line question.goal:173*/ if !isSimpleAssignTarget(s.Lhs[i]) {
 						/*line question.goal:174*/ diags = append(diags, questionAssignUnsupported(u.Question, "`?` can only assign to a simple variable or `_`, not through a field, index, or other expression"))
 					}
 				}
@@ -226,14 +227,16 @@ func isFailureType(e ast.Expr) bool {
 func genericHead(e ast.Expr) string {
 	/*line question.goal:292*/ switch v1 := e.(type) {
 	case *ast.IndexExpr:
+		x := v1
 		{
-			/*line question.goal:294*/ if id, ok := v1.X.(*ast.Ident); ok {
+			/*line question.goal:294*/ if id, ok := x.X.(*ast.Ident); ok {
 				/*line question.goal:295*/ return id.Name
 			}
 		}
 	case *ast.IndexListExpr:
+		x := v1
 		{
-			/*line question.goal:299*/ if id, ok := v1.X.(*ast.Ident); ok {
+			/*line question.goal:299*/ if id, ok := x.X.(*ast.Ident); ok {
 				/*line question.goal:300*/ return id.Name
 			}
 		}
@@ -464,17 +467,19 @@ func collectQuestionSites(body *ast.BlockStmt) []qsite {
 	/*line question.goal:535*/ ast.Walk(visitorFunc(func(n ast.Node) bool {
 		/*line question.goal:536*/ switch v1 := n.(type) {
 		case *ast.AssignStmt:
+			s := v1
 			{
-				/*line question.goal:538*/ for i, rhs := range v1.Rhs {
+				/*line question.goal:538*/ for i, rhs := range s.Rhs {
 					/*line question.goal:539*/ if u, ok := rhs.(*ast.UnwrapExpr); ok {
-						/*line question.goal:540*/ discard := i < len(v1.Lhs) && isBlank(v1.Lhs[i])
+						/*line question.goal:540*/ discard := i < len(s.Lhs) && isBlank(s.Lhs[i])
 						/*line question.goal:541*/ sites = append(sites, qsite{unwrap: u, discard: discard})
 					}
 				}
 			}
 		case *ast.ExprStmt:
+			s := v1
 			{
-				/*line question.goal:546*/ if u, ok := v1.X.(*ast.UnwrapExpr); ok {
+				/*line question.goal:546*/ if u, ok := s.X.(*ast.UnwrapExpr); ok {
 					/*line question.goal:547*/ sites = append(sites, qsite{unwrap: u, discard: true})
 				}
 			}
@@ -495,13 +500,15 @@ func resolveQuestionCallee(u *ast.UnwrapExpr, info *Info) (sig FuncSig, key stri
 	}
 	/*line question.goal:566*/ switch v1 := call.Fun.(type) {
 	case *ast.Ident:
+		f := v1
 		{
-			/*line question.goal:568*/ s, ok := info.FuncSignatures[v1.Name]
-			/*line question.goal:569*/ return s, v1.Name, ok
+			/*line question.goal:568*/ s, ok := info.FuncSignatures[f.Name]
+			/*line question.goal:569*/ return s, f.Name, ok
 		}
 	case *ast.SelectorExpr:
+		f := v1
 		{
-			/*line question.goal:578*/ key := exprName(v1)
+			/*line question.goal:578*/ key := exprName(f)
 			/*line question.goal:579*/ s, ok := info.FuncSignatures[key]
 			/*line question.goal:580*/ return s, key, ok
 		}
@@ -526,20 +533,22 @@ func isResultErr(fun ast.Expr) bool {
 func errVariantArg(arg ast.Expr) (qual, variant string, ok bool) {
 	/*line question.goal:603*/ switch v1 := arg.(type) {
 	case *ast.SelectorExpr:
+		a := v1
 		{
-			/*line question.goal:605*/ base := exprName(v1.X)
-			/*line question.goal:606*/ if base == "" || v1.Sel == nil {
+			/*line question.goal:605*/ base := exprName(a.X)
+			/*line question.goal:606*/ if base == "" || a.Sel == nil {
 				/*line question.goal:607*/ return "", "", false
 			}
-			/*line question.goal:609*/ return base, v1.Sel.Name, true
+			/*line question.goal:609*/ return base, a.Sel.Name, true
 		}
 	case *ast.VariantLit:
+		a := v1
 		{
-			/*line question.goal:612*/ base := exprName(v1.Enum)
-			/*line question.goal:613*/ if base == "" || v1.Variant == nil {
+			/*line question.goal:612*/ base := exprName(a.Enum)
+			/*line question.goal:613*/ if base == "" || a.Variant == nil {
 				/*line question.goal:614*/ return "", "", false
 			}
-			/*line question.goal:616*/ return base, v1.Variant.Name, true
+			/*line question.goal:616*/ return base, a.Variant.Name, true
 		}
 	default:
 		{

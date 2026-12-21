@@ -20,9 +20,11 @@ func (Shape_Square) isShape() {}
 func area(s Shape) int {
 	switch v := s.Variant.(type) {
 	case Shape_Circle:
-		return v.Radius * v.Radius * 3
+		c := v
+		return c.Radius * c.Radius * 3
 	case Shape_Square:
-		return v.Side * v.Side
+		q := v
+		return q.Side * q.Side
 	default:
 		panic("goal: a Shape with no variant (a zero value) reached the match at line 9")
 	}

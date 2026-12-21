@@ -36,9 +36,11 @@ func handle(s Status) {
 	case Status_Pending:
 		startOnboarding()
 	case Status_Active:
-		render(v.Since)
+		a := v
+		render(a.Since)
 	case Status_Cancelled:
-		logEvent(v.Reason, v.At)
+		c := v
+		logEvent(c.Reason, c.At)
 	default:
 		panic("goal: a Status with no variant (a zero value) reached the match at line 16")
 	}

@@ -179,7 +179,8 @@ func (Status_Cancelled) isStatus() {}
 func handle2(s Status) {
 	switch v := s.Variant.(type) {
 	case Status_Active:
-		render(v.Since)
+		a := v
+		render(a.Since)
 	default:
 		showPlaceholder()
 	}
@@ -1097,9 +1098,11 @@ func (Shape_Rect) isShape()   {}
 func (s Shape) Area() float64 {
 	switch v := s.Variant.(type) {
 	case Shape_Circle:
-		return 3.14 * v.R * v.R
+		c := v
+		return 3.14 * c.R * c.R
 	case Shape_Rect:
-		return v.W * v.H
+		r := v
+		return r.W * r.H
 	default:
 		panic("goal: a Shape with no variant (a zero value) reached the match at line 11")
 	}

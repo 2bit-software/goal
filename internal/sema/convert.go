@@ -146,9 +146,10 @@ func convertOverrides(body *ast.BlockStmt) map[string]bool {
 				/*line convert.goal:222*/ return false
 			}
 		case *ast.ReturnStmt:
+			ret := v
 			{
-				/*line convert.goal:225*/ if len(v.Results) == 1 {
-					/*line convert.goal:226*/ if cl, ok := v.Results[0].(*ast.CompositeLit); ok {
+				/*line convert.goal:225*/ if len(ret.Results) == 1 {
+					/*line convert.goal:226*/ if cl, ok := ret.Results[0].(*ast.CompositeLit); ok {
 						/*line convert.goal:227*/ for _, el := range cl.Elts {
 							/*line convert.goal:228*/ if kv, ok := el.(*ast.KeyValueExpr); ok {
 								/*line convert.goal:229*/ if key, ok := kv.Key.(*ast.Ident); ok {

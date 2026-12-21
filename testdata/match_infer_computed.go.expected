@@ -39,7 +39,8 @@ func arity(v Value) int64 {
 	case Value_Int:
 		x = 1
 	case Value_List:
-		x = int64(len(v1.Items))
+		a := v1
+		x = int64(len(a.Items))
 	default:
 		panic("goal: a Value with no variant (a zero value) reached the match at line 24")
 	}
@@ -50,11 +51,14 @@ func render(v Value) string {
 	var x string
 	switch v1 := v.Variant.(type) {
 	case Value_Str:
-		x = fmt.Sprintf("%q", v1.S)
+		a := v1
+		x = fmt.Sprintf("%q", a.S)
 	case Value_Int:
-		x = fmt.Sprint(v1.N)
+		a := v1
+		x = fmt.Sprint(a.N)
 	case Value_List:
-		x = boolLabel(len(v1.Items) == 0)
+		a := v1
+		x = boolLabel(len(a.Items) == 0)
 	default:
 		panic("goal: a Value with no variant (a zero value) reached the match at line 35")
 	}

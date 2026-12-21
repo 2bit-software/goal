@@ -25,16 +25,19 @@ func done() {
 func handle(input string) {
 	v, err := parse(input)
 	if err != nil {
-		report(err)
+		e := err
+		report(e)
 	} else {
-		run(v)
+		cfg := v
+		run(cfg)
 	}
 }
 
 func handle2(input string) {
 	_, err := parse(input)
 	if err != nil {
-		report(err)
+		e := err
+		report(e)
 	} else {
 		done()
 	}
