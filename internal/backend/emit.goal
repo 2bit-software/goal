@@ -1008,7 +1008,13 @@ func (e *emitter) assertStmt(s *ast.AssertStmt) {
 	condText := e.exprText(s.Cond)
 	e.p("if !(")
 	e.expr(s.Cond)
-	e.p(") { panic(")
+	e.p(") {\n")
+	if e.srcFile != "" && s.Pos().IsValid() {
+		// gofmt puts the panic on the line below the `if`, so the statement's own
+		// directive would name the assert's line + 1 in the panic frame.
+		e.p(fmt.Sprintf("/*line %s:%d*/", e.srcFile, s.Pos().Line))
+	}
+	e.p("panic(")
 	if s.Msg == nil {
 		e.p(strconv.Quote("assertion failed: " + condText))
 	} else {
@@ -1021,7 +1027,7 @@ func (e *emitter) assertStmt(s *ast.AssertStmt) {
 		}
 		e.p(")")
 	}
-	e.p(") }")
+	e.p(")\n}")
 }
 
 func (e *emitter) ifStmt(s *ast.IfStmt) {

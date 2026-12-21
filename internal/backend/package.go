@@ -144,24 +144,40 @@ func emitPackage(pkg *project.Package, files []*ast.File, info *sema.Info, probe
 		}
 		/*line package.goal:191*/ out.Files = append(out.Files, pipeline.GoFile{Name: "goal_options.go", Go: string(optionGo)})
 	}
-	/*line package.goal:193*/ return out, unresolved, nil
-}
-
-//line package.goal:206
-func enrichForeign(info *sema.Info, files []*ast.File, dir string) {
-	/*line package.goal:207*/ var imports []*ast.ImportSpec
-	/*line package.goal:208*/ for _, f := range files {
-		/*line package.goal:209*/ imports = append(imports, f.Imports...)
+	/*line package.goal:193*/ if err := checkUniqueNames(out); err != nil {
+		/*line package.goal:194*/ return pipeline.PackageOutput{}, nil, err
 	}
-	/*line package.goal:211*/ sema.EnrichForeign(info, imports, dir, nil)
+	/*line package.goal:196*/ return out, unresolved, nil
 }
 
-//line package.goal:215
+//line package.goal:209
+func enrichForeign(info *sema.Info, files []*ast.File, dir string) {
+	/*line package.goal:210*/ var imports []*ast.ImportSpec
+	/*line package.goal:211*/ for _, f := range files {
+		/*line package.goal:212*/ imports = append(imports, f.Imports...)
+	}
+	/*line package.goal:214*/ sema.EnrichForeign(info, imports, dir, nil)
+}
+
+//line package.goal:218
 func goName(goalName string) string {
-	/*line package.goal:216*/ return strings.TrimSuffix(goalName, project.Ext) + ".go"
+	/*line package.goal:219*/ return strings.TrimSuffix(goalName, project.Ext) + ".go"
 }
 
-//line package.goal:220
+//line package.goal:226
 func testName(goalName string) string {
-	/*line package.goal:221*/ return strings.TrimSuffix(goalName, project.Ext) + "_test.go"
+	/*line package.goal:227*/ return strings.TrimSuffix(goalName, project.Ext) + "_doctest_test.go"
+}
+
+//line package.goal:234
+func checkUniqueNames(out pipeline.PackageOutput) error {
+	/*line package.goal:235*/ all := append(append([]pipeline.GoFile{}, out.Files...), out.Tests...)
+	/*line package.goal:236*/ seen := map[string]bool{}
+	/*line package.goal:237*/ for _, f := range all {
+		/*line package.goal:238*/ if seen[f.Name] {
+			/*line package.goal:239*/ return fmt.Errorf("two generated Go files would both be named %s; rename the .goal file that produces one of them", f.Name)
+		}
+		/*line package.goal:241*/ seen[f.Name] = true
+	}
+	/*line package.goal:243*/ return nil
 }

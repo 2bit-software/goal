@@ -190,6 +190,9 @@ func emitPackage(pkg *project.Package, files []*ast.File, info *sema.Info, probe
 		}
 		out.Files = append(out.Files, pipeline.GoFile{Name: "goal_options.go", Go: string(optionGo)})
 	}
+	if err := checkUniqueNames(out); err != nil {
+		return pipeline.PackageOutput{}, nil, err
+	}
 	return out, unresolved, nil
 }
 
@@ -216,7 +219,26 @@ func goName(goalName string) string {
 	return strings.TrimSuffix(goalName, project.Ext) + ".go"
 }
 
-// testName maps a source file name to its doctest sidecar: foo.goal -> foo_test.go.
+// testName maps a source file name to its doctest sidecar: foo.goal ->
+// foo_doctest_test.go. Not foo_test.go: that is what a hand-written foo_test.goal
+// lowers to, and the build overlays generated files by name, so the sidecar would
+// silently replace the hand-written tests.
 func testName(goalName string) string {
-	return strings.TrimSuffix(goalName, project.Ext) + "_test.go"
+	return strings.TrimSuffix(goalName, project.Ext) + "_doctest_test.go"
+}
+
+// checkUniqueNames fails when two generated files share a name. The build overlays
+// generated files by name, so a duplicate would silently replace the other file
+// (for example, foo.goal's doctest sidecar and a hand-written foo_doctest_test.goal),
+// and its tests or declarations would quietly vanish instead of failing.
+func checkUniqueNames(out pipeline.PackageOutput) error {
+	all := append(append([]pipeline.GoFile{}, out.Files...), out.Tests...)
+	seen := map[string]bool{}
+	for _, f := range all {
+		if seen[f.Name] {
+			return fmt.Errorf("two generated Go files would both be named %s; rename the .goal file that produces one of them", f.Name)
+		}
+		seen[f.Name] = true
+	}
+	return nil
 }

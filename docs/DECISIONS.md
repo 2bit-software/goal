@@ -3799,3 +3799,15 @@ options; question 6 was answered by the user: enums must round-trip JSON.
   they are fixed (or it builds with `--nocheck`).
 - **Over:** §3.5's fallback, a Warning for one release. The user chose the Error on
   2026-12-20, knowing it breaks morse-code's build until its owner fixes those literals.
+
+### 2026-12-20 — Doctest sidecars are `<base>_doctest_test.go`; duplicate generated names fail
+- **Kind:** fix (supersedes the `foo_test.go` naming in U4).
+- **Chose:** package mode names a file's doctest sidecar `foo_doctest_test.go`, as the spec
+  §8.6 sample, by-example §11 and feature 11's TRANSPILE.md already said. The package backend
+  also refuses a package whose generated files would share a name (`checkUniqueNames`).
+- **Why:** U4 named the sidecar `foo_test.go`, which is also what a hand-written
+  `foo_test.goal` lowers to. The build overlays generated files by name, so the sidecar
+  silently replaced the hand-written tests: a failing test never ran and `goal test` exited
+  0, breaking §8.6's rule that no test may silently skip. The new name avoids the common
+  case; the name check turns any remaining clash (for example a hand-written
+  `foo_doctest_test.goal`) into an error instead of a dropped file.

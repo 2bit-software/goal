@@ -1703,7 +1703,7 @@ func writeOverlay(ts []transpiled) (path string, cleanup func(), err error) {
 			return "", nil, err
 		}
 		// Package Go and the doctest sidecars are both overlaid. The sidecars
-		// (`<file>_test.go`) are harmless for build/run — the Go tool ignores
+		// (`<file>_doctest_test.go`) are harmless for build/run — the Go tool ignores
 		// `_test.go` outside `go test` — and are what `goal test` runs.
 		for _, gf := range append(append([]pipeline.GoFile{}, t.out.Files...), t.out.Tests...) {
 			content := filepath.Join(tmp, fmt.Sprintf("%d_%s", n, gf.Name))
